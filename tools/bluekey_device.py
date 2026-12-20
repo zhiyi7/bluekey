@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Daily BlueKey device and firmware workflow. Never provisions permanent bits."""
 import argparse
+import os
 from pathlib import Path
 import re
 import shutil
@@ -154,6 +155,7 @@ def parser_and_args(argv=None):
     step_arguments(parser)
     parser.add_argument("--profile", choices=("production", "development"))
     parser.add_argument("--flash-mib", type=int, choices=(2, 4, 8))
+    parser.add_argument("--firmware-version", help="Build version (overrides BLUEKEY_FIRMWARE_VERSION, default dev)")
     parser.add_argument("--unsigned", action="store_true",
                         help="S3 only: build and verify without Secure Boot signing or signature checks")
     parser.add_argument("--port", help="exact S3 ROM serial-device path")
@@ -182,6 +184,13 @@ def parser_and_args(argv=None):
         parser.error(S3_MANUAL_RESET)
     plan = steps(args, parser, ordered, ())
     selected = set(plan)
+    if args.firmware_version is not None and "build" not in selected:
+        parser.error("--firmware-version requires the build step")
+    if "build" in selected:
+        if args.firmware_version is None:
+            args.firmware_version = os.environ.get("BLUEKEY_FIRMWARE_VERSION", "dev")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.+_-]{0,30}", args.firmware_version):
+            parser.error("Firmware version must be 1-31 ASCII characters (letters, digits, . + _ -) starting with a letter or digit")
     if args.board == "rp2350":
         args.flash_mib = args.flash_mib or 4
         if args.flash_mib not in (2, 4) or args.profile is not None or args.unsigned:
@@ -244,7 +253,8 @@ def main():
                 if is_rp:
                     rp.build(args)
                 else:
-                    s3.build_firmware(args.profile, args.flash_mib, unsigned=args.unsigned)
+                    s3.build_firmware(args.profile, args.flash_mib, unsigned=args.unsigned,
+                                      firmware_version=args.firmware_version)
             elif step == "sign":
                 if is_rp:
                     rp.sign_image(args)

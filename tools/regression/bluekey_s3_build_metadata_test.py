@@ -16,7 +16,7 @@ class S3BuildMetadataTests(unittest.TestCase):
             previous.write_bytes(b"old")
             stages = []
 
-            def failed_build(profile, capacity, directory, log, *, unsigned=False):
+            def failed_build(profile, capacity, directory, log, *, unsigned=False, firmware_version=None):
                 self.assertEqual(list(directory.iterdir()), [])
                 stages.append(directory)
                 (directory / "build.ninja").touch()
@@ -45,6 +45,8 @@ class S3BuildMetadataTests(unittest.TestCase):
             start = datetime(2026, 12, 14, 0, 57, 0, tzinfo=timezone.utc)
             end = start.replace(second=34)
             self.assertEqual(s3.check_build_metadata(out, start, end), "0.1.1, 2026-12-14T00:57:08+00:00")
+            with self.assertRaisesRegex(AssertionError, "expected version"):
+                s3.check_build_metadata(out, start, end, expected_version="1.0.0")
             with self.assertRaisesRegex(AssertionError, "outside this build"):
                 s3.check_build_metadata(out, start.replace(second=12), end)
             header[52] = ord("0")

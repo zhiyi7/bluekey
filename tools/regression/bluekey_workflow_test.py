@@ -69,7 +69,7 @@ class ArtifactTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp) / "s3-supermini-factory-4m-quiet-unsigned"
 
-            def build(profile, capacity, staging, log, *, unsigned=False):
+            def build(profile, capacity, staging, log, *, unsigned=False, firmware_version=None):
                 self.assertTrue(unsigned)
                 for name in (*s3.S3_UNSIGNED, s3.S3_PARTITION, s3.S3_MANIFEST):
                     path = staging / name
@@ -169,7 +169,7 @@ class ArtifactTests(unittest.TestCase):
                     path.parent.mkdir(exist_ok=True, parents=True)
                     path.write_bytes(b"fixture")
 
-            def build(profile, capacity, staging, log, *, unsigned=False):
+            def build(profile, capacity, staging, log, *, unsigned=False, firmware_version=None):
                 self.assertFalse(unsigned)
                 write_files(staging, (*s3.S3_UNSIGNED, s3.S3_PARTITION, "log/compile.log", "bluekey.elf"))
                 return "fake metadata"
@@ -204,6 +204,18 @@ class ArtifactTests(unittest.TestCase):
 
 
 class DailyTests(unittest.TestCase):
+    def test_firmware_version_precedence_and_bounds(self):
+        for board in (["rp2350"], ["esp32-s3", "--flash-mib", "8", "--profile", "production"]):
+            base = ["--board", *board, "--only", "build"]
+            with patch.dict(daily.os.environ, {"BLUEKEY_FIRMWARE_VERSION": "1.2.3-rc.1"}):
+                self.assertEqual(daily.parser_and_args(base)[1].firmware_version, "1.2.3-rc.1")
+                cli = [*base, "--firmware-version"]
+                self.assertEqual(daily.parser_and_args([*cli, "1.0.0"])[1].firmware_version, "1.0.0")
+                self.assertEqual(daily.parser_and_args([*cli, "x" * 31])[1].firmware_version, "x" * 31)
+                for bad in ("", "x" * 32, "1.0;other", "1.0\n"):
+                    with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                        daily.parser_and_args([*cli, bad])
+
     def test_absent_steps_never_select_a_default(self):
         for board in ("esp32-s3", "rp2350"):
             for extra in ([], ["--except", "verify"], ["--serial", "0123456789ABCDEF"]):

@@ -115,6 +115,8 @@ pico_set_linker_script(bluekey_rp2350_zero "${CMAKE_CURRENT_BINARY_DIR}/bluekey_
 set_target_properties(bluekey_rp2350_zero PROPERTIES PICOTOOL_EXTRA_UF2_ARGS
     "--abs-block;0x100fff00")
 pico_set_program_name(bluekey_rp2350_zero "bluekey-rp2350-zero-${BLUEKEY_FLASH_MIB}m")
+include("../../cmake/firmware-version.cmake")
+pico_set_program_version(bluekey_rp2350_zero "${BLUEKEY_FIRMWARE_VERSION}")
 pico_add_extra_outputs(bluekey_rp2350_zero)
 
 

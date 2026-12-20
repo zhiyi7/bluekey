@@ -7,38 +7,47 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing tag name to build and publish (e.g. v0.1.4)"
+        description: "Existing release tag (vX.Y.Z)"
         required: true
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   meta:
     runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
     outputs:
       tag: ${{ steps.vars.outputs.tag }}
       version: ${{ steps.vars.outputs.version }}
       commit: ${{ steps.vars.outputs.commit }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.tag || github.ref }}
-      - id: vars
+      - name: Validate firmware tag
         run: |
-          TAG="${{ inputs.tag || github.ref_name }}"
           VER="${TAG#v}"
-          if ! echo "$VER" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'; then
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ || ${#VER} -gt 31 ]]; then
             echo "Invalid release tag format: $TAG (expected vX.Y.Z)" >&2
             exit 1
           fi
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "version=$VER" >> "$GITHUB_OUTPUT"
-          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - id: vars
+        run: |
+          COMMIT=$(git rev-parse HEAD)
+          {
+            echo "tag=$TAG"
+            echo "version=${TAG#v}"
+            echo "commit=$COMMIT"
+          } >> "$GITHUB_OUTPUT"
 
   build-s3:
     name: Build ESP32-S3 (${{ matrix.flash_mib }} MiB, ${{ matrix.mode }})
     needs: meta
+    env:
+      BLUEKEY_FIRMWARE_VERSION: ${{ needs.meta.outputs.version }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -59,27 +68,13 @@ jobs:
           path: flasher
           sparse-checkout: keys
 
-      - name: Set firmware version from tag
-        working-directory: bluekey
-        run: |
-          python3 - "${{ needs.meta.outputs.version }}" <<'PY'
-          import re, sys
-          from pathlib import Path
-          ver = sys.argv[1]
-          p = Path("firmware/CMakeLists.txt")
-          txt, n = re.subn(r'^set\(PROJECT_VER "[^"]*"\)', f'set(PROJECT_VER "{ver}")', p.read_text(), count=1, flags=re.M)
-          assert n == 1, "PROJECT_VER line not found"
-          p.write_text(txt)
-          PY
-
-      - name: Pull ESP-IDF container
-        run: docker pull espressif/idf:v6.1.1
-
       - name: Install uv and esptool
+        if: matrix.mode == 'signed'
         uses: astral-sh/setup-uv@v5
-      - run: uv tool run --from 'esptool==5.7.0' espsecure --help >/dev/null
+      - if: matrix.mode == 'signed'
+        run: uv tool run --from 'esptool==5.7.0' espsecure --help >/dev/null
 
-      - name: Install LittleFS dependency
+      - name: Install ESP-IDF and LittleFS
         working-directory: bluekey
         run: python3 tools/bluekey_device.py --board esp32-s3 --only sdk-install
 
@@ -91,7 +86,16 @@ jobs:
             --flash-mib ${{ matrix.flash_mib }} --profile production --unsigned \
             --only sdk-check,build,verify
 
-      - name: Build, sign & verify ESP32-S3 (community signed)
+      - name: Build ESP32-S3 with community public key
+        if: matrix.mode == 'signed'
+        working-directory: bluekey
+        env:
+          BLUEKEY_S3_SIGNING_PUBKEY: ${{ github.workspace }}/flasher/keys/community-s3.pub.pem
+        run: |
+          python3 tools/bluekey_device.py --board esp32-s3 \
+            --flash-mib ${{ matrix.flash_mib }} --profile production --only sdk-check,build
+
+      - name: Sign & verify ESP32-S3
         if: matrix.mode == 'signed'
         working-directory: bluekey
         env:
@@ -105,7 +109,7 @@ jobs:
             BLUEKEY_S3_SIGNING_PUBKEY="$PUB" \
             python3 tools/bluekey_device.py --board esp32-s3 \
               --flash-mib ${{ matrix.flash_mib }} --profile production \
-              --only sdk-check,build,sign,verify
+              --only sign,verify
 
       - name: Stage flat release assets
         run: |
@@ -139,6 +143,8 @@ jobs:
   build-rp2350:
     name: Build RP2350-Zero (${{ matrix.flash_mib }} MiB, ${{ matrix.mode }})
     needs: meta
+    env:
+      BLUEKEY_FIRMWARE_VERSION: ${{ needs.meta.outputs.version }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -159,34 +165,43 @@ jobs:
           path: flasher
           sparse-checkout: keys
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Install ARM toolchain & build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib cmake ninja-build build-essential pkg-config libusb-1.0-0-dev libmbedtls-dev
+          sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib cmake ninja-build build-essential pkg-config libusb-1.0-0-dev
+          python3 -m pip install Jinja2 jsonschema
+
+      - name: Install RP2350 SDK sources and submodules
+        working-directory: bluekey
+        run: python3 tools/bluekey_device.py --board rp2350 --only sdk-install
 
       - name: Build picotool with Mbed TLS
         run: |
-          git clone --depth 1 --branch 2.2.0 https://github.com/raspberrypi/pico-sdk.git /tmp/pico-sdk
+          SDK="$GITHUB_WORKSPACE/bluekey/firmware/build/rp2350-deps/pico-sdk"
+          test -f "$SDK/lib/mbedtls/library/aes.c"
           git clone --depth 1 --branch 2.2.0 https://github.com/raspberrypi/picotool.git /tmp/picotool
-          PICO_SDK_PATH=/tmp/pico-sdk cmake -S /tmp/picotool -B /tmp/picotool-build -G Ninja -DHAS_MBEDTLS=1
-          cmake --build /tmp/picotool-build -j
-          sudo cp /tmp/picotool-build/picotool /usr/local/bin/picotool
+          cmake -S /tmp/picotool -B /tmp/picotool-build -G Ninja -DPICO_SDK_PATH="$SDK"
+          cmake --build /tmp/picotool-build --parallel 2
+          sudo cmake --install /tmp/picotool-build
+          /usr/local/bin/picotool help seal
 
-      - name: Install RP2350 SDK sources
+      - name: Build RP2350-Zero
         working-directory: bluekey
-        run: python3 tools/bluekey_device.py --board rp2350 --flash-mib ${{ matrix.flash_mib }} --picotool /usr/local/bin/picotool --only sdk-install
+        run: |
+          python3 tools/bluekey_device.py --board rp2350 --flash-mib ${{ matrix.flash_mib }} --picotool /usr/local/bin/picotool \
+            --build-dir "$PWD/firmware/build/rp2350-zero-${{ matrix.mode }}" --only sdk-check,build
 
-      - name: Build RP2350-Zero (unsigned)
+      - name: Convert unsigned RP2350-Zero to UF2
         if: matrix.mode == 'unsigned'
         working-directory: bluekey
         run: |
-          set -euo pipefail
-          python3 tools/bluekey_device.py --board rp2350 --flash-mib ${{ matrix.flash_mib }} --picotool /usr/local/bin/picotool \
-            --build-dir "$PWD/firmware/build/rp2350-zero-unsigned" --only sdk-check,build
           /usr/local/bin/picotool uf2 convert firmware/build/rp2350-zero-unsigned/bluekey_rp2350_zero.elf \
             firmware/build/rp2350-zero-unsigned/bluekey_rp2350_zero.uf2 --abs-block 0x100fff00
 
-      - name: Build, sign & verify RP2350-Zero (community signed)
+      - name: Sign & verify RP2350-Zero
         if: matrix.mode == 'signed'
         working-directory: bluekey
         env:
@@ -199,7 +214,7 @@ jobs:
             BLUEKEY_RP2350_SIGNING_KEY=- \
             BLUEKEY_RP2350_SIGNING_PUBKEY="$PUB" \
             python3 tools/bluekey_device.py --board rp2350 --flash-mib ${{ matrix.flash_mib }} --picotool /usr/local/bin/picotool \
-              --build-dir "$PWD/firmware/build/rp2350-zero-signed" --only sdk-check,build,sign,verify
+              --build-dir "$PWD/firmware/build/rp2350-zero-signed" --only sign,verify
 
       - name: Stage flat release asset
         run: |
@@ -220,6 +235,8 @@ jobs:
           path: out/rp2350-${{ matrix.flash_mib }}m-${{ matrix.mode }}
 
   publish:
+    permissions:
+      contents: write
     name: Publish GitHub Release & Trigger Web Flasher
     needs: [meta, build-s3, build-rp2350]
     runs-on: ubuntu-latest
@@ -267,13 +284,14 @@ jobs:
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           TAG="${{ needs.meta.outputs.tag }}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release-assets/* --clobber
           else
-            gh release create "$TAG" release-assets/* \
+            gh release create "$TAG" release-assets/* --verify-tag \
               --title "BlueKey $TAG" \
               --generate-notes
           fi

@@ -209,7 +209,7 @@ def check_observability_pair(production, development):
     return f"PASS {development.name}: only logging and timing configuration differs"
 
 
-def check_build_metadata(directory, started, finished):
+def check_build_metadata(directory, started, finished, expected_version=None):
     # ESP-IDF app descriptor follows the 24-byte image and 8-byte segment
     # headers. Version, time and date have fixed offsets in esp_app_desc_t.
     with (directory / "bluekey.bin").open("rb") as image:
@@ -221,18 +221,22 @@ def check_build_metadata(directory, started, finished):
     version, clock, date = field(48, 80), field(112, 128), field(128, 144)
     configured = json.loads((directory / "project_description.json").read_text())["project_version"]
     check(bool(version) and version == configured, f"{directory.name}: application version does not match the build")
+    if expected_version is not None:
+        check(version == expected_version, f"{directory.name}: expected version {expected_version}, got {version}")
     built = datetime.strptime(f"{date} {clock}", "%b %d %Y %H:%M:%S").replace(tzinfo=timezone.utc)
     check(started.replace(microsecond=0) <= built <= finished,
           f"{directory.name}: descriptor timestamp {built.isoformat()} is outside this build")
     return f"{version}, {built.isoformat()}"
 
 
-def _build_firmware(profile, capacity, directory, log, *, profile_test_digest=None, unsigned=False):
+def _build_firmware(profile, capacity, directory, log, *, profile_test_digest=None, unsigned=False, firmware_version=None):
     target, toolchain = "esp32s3", "xtensa-esp32s3-elf"
     firmware = ROOT / "firmware"
     build = "/project/" + directory.relative_to(firmware).as_posix()
     directory.mkdir(exist_ok=True)
     extra_cmake = ["-D", "BLUEKEY_UNSIGNED=ON"] if unsigned else []
+    if firmware_version is not None:
+        extra_cmake.extend(["-D", f"BLUEKEY_FIRMWARE_VERSION={firmware_version}"])
     pin = None
     if not unsigned:
         pin = _boot_digest() if profile_test_digest is None else profile_test_digest
@@ -242,7 +246,7 @@ def _build_firmware(profile, capacity, directory, log, *, profile_test_digest=No
         "-D", "BLUEKEY_BOARD=esp32-s3", "-D", f"BLUEKEY_FLASH_MIB={capacity}",
         "-D", "BLUEKEY_ALLOW_TEST_FIRMWARE=OFF",
         "-D", f"BLUEKEY_PROFILE={profile}", *extra_cmake, "build"], timeout=600, log=log)
-    metadata = check_build_metadata(directory, started, datetime.now(timezone.utc))
+    metadata = check_build_metadata(directory, started, datetime.now(timezone.utc), firmware_version)
     config = (directory / UNIFIED_SDKCONFIG).read_text()
     settings = unsigned_security_config(directory) if unsigned else shared_security_config(directory)
     check(("CONFIG_BLUEKEY_OBSERVABILITY=y" in settings) == (profile == "development"),
@@ -267,13 +271,13 @@ def _build_firmware(profile, capacity, directory, log, *, profile_test_digest=No
     return metadata
 
 
-def build_firmware(profile, capacity=4, *, unsigned=False):
+def build_firmware(profile, capacity=4, *, unsigned=False, firmware_version=None):
     directory = directory_for(profile, capacity, unsigned=unsigned)
     directory.parent.mkdir(parents=True, exist_ok=True)
     log = directory.parent / f"{directory.name}-failure.log"
     with tempfile.TemporaryDirectory(prefix=".bluekey-s3-build-", dir=directory.parent) as temporary:
         staging = Path(temporary)
-        metadata = _build_firmware(profile, capacity, staging, log, unsigned=unsigned)
+        metadata = _build_firmware(profile, capacity, staging, log, unsigned=unsigned, firmware_version=firmware_version)
         if unsigned:
             publish_artifacts(staging, directory, (*S3_UNSIGNED, S3_PARTITION, S3_MANIFEST), S3_SIGNED)
         else:

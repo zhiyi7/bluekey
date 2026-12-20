@@ -44,6 +44,8 @@ openssl pkey -in "$BLUEKEY_S3_SIGNING_KEY" -pubout -out "$BLUEKEY_S3_SIGNING_PUB
 
 ### 3. 编译目标板
 
+两种板型都可在含 `build` 的命令中加 `--firmware-version 1.2.3`，或在环境中设置 `BLUEKEY_FIRMWARE_VERSION`。命令行优先，未指定时显示 `dev`。版本长度为 1 至 31 个 ASCII 字符，以字母或数字开头，其余字符可用字母、数字和 `.+_-`。单独签名沿用编译时写入的版本。GitHub Actions 从 `vX.Y.Z` 标签去掉开头的 `v`，两种板型使用同一版本。
+
 **ESP32-S3** 使用容器工具链。下面以 4 MiB 为例，8 MiB 板将容量参数改为 8。若后续要签名，两个步骤的容量和 profile 要保持一致。若仅需编译无签名版本（不需要公钥，跳过 Secure Boot V2 签名检查，输出到独立的 `*-unsigned` 目录），追加 `--unsigned`：
 
 ```sh

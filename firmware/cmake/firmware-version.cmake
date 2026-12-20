@@ -1,0 +1,12 @@
+# ESP-IDF stores the version in a 32-byte NUL-terminated descriptor field.
+if(NOT DEFINED BLUEKEY_FIRMWARE_VERSION)
+    if(DEFINED ENV{BLUEKEY_FIRMWARE_VERSION})
+        set(BLUEKEY_FIRMWARE_VERSION "$ENV{BLUEKEY_FIRMWARE_VERSION}")
+    else()
+        set(BLUEKEY_FIRMWARE_VERSION "dev")
+    endif()
+endif()
+string(LENGTH "${BLUEKEY_FIRMWARE_VERSION}" version_length)
+if(version_length GREATER 31 OR NOT "${BLUEKEY_FIRMWARE_VERSION}" MATCHES "^[A-Za-z0-9][A-Za-z0-9.+_-]*$")
+    message(FATAL_ERROR "Invalid BLUEKEY_FIRMWARE_VERSION (1-31 ASCII version characters required)")
+endif()

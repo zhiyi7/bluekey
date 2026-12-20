@@ -167,9 +167,8 @@ def _sign_image(args):
         finally:
             _secure_wipe_file(key_file)
         otp_data = json.loads(otp_json.read_text(encoding="utf-8"))
-        emitted_rows = [int(str(v), 0) for v in otp_data.get("data", {}).get("BOOTKEY0", [])]
-        expected_rows = [int.from_bytes(expected_digest[i:i + 2], "little") for i in range(0, 32, 2)]
-        if emitted_rows and emitted_rows != expected_rows:
+        # picotool 2.2.0 emits the digest as 32 bytes at the top level.
+        if otp_data.get("bootkey0") != list(expected_digest):
             raise ValueError("picotool seal BOOTKEY0 digest does not match public key")
     run_buffered([args.picotool, "uf2", "convert", str(signed_elf), str(signed_uf2), "--abs-block", hex(E10_ADDRESS)])
     run_buffered([objcopy_for(args), "-O", "binary", str(signed_elf), str(signed_bin)])
@@ -278,7 +277,8 @@ def _build(args, log):
     started = datetime.now(timezone.utc)
     fixture = args.ccid_fixture or args.oath_fixture or args.piv_fixture or args.openpgp_fixture
     run_buffered(["cmake", "-S", str(SOURCE), "-B", str(args.build_dir), "-G", "Ninja",
-        f"-DBLUEKEY_FLASH_MIB={args.flash_mib}", "-DCMAKE_BUILD_TYPE=Release", f"-DPython3_EXECUTABLE={sys.executable}",
+        f"-DBLUEKEY_FLASH_MIB={args.flash_mib}", f"-DBLUEKEY_FIRMWARE_VERSION={args.firmware_version}",
+        "-DCMAKE_BUILD_TYPE=Release", f"-DPython3_EXECUTABLE={sys.executable}",
         f"-DBLUEKEY_ALLOW_TEST_FIRMWARE={'ON' if fixture else 'OFF'}",
         f"-DPICO_SDK_PATH={args.pico_sdk.resolve()}",
         f"-DTF_PSA_CRYPTO_SOURCE={args.psa_crypto.resolve()}",
@@ -290,7 +290,9 @@ def _build(args, log):
         f"-DBLUEKEY_DISABLE_USB_BOOTSEL={'ON' if args.disable_usb_bootsel else 'OFF'}"], env=env, timeout=600, log=log)
     run_buffered(["cmake", "--build", str(args.build_dir)], env=env, timeout=600, log=log)
     check_image(args.build_dir, flash_mib=args.flash_mib)
-    info = run_buffered([args.picotool, "info", "-l", str(args.build_dir / f"{PRODUCT}.bin")])
+    info = run_buffered([args.picotool, "info", "-b", "-l", str(args.build_dir / f"{PRODUCT}.bin")])
+    if not re.search(rf"^\s*version:\s+{re.escape(args.firmware_version)}\s*$", info, re.M):
+        raise ValueError("RP2350 binary version does not match the requested version")
     dates = {f"{date:%b} {date.day} {date:%Y}" for date in (started, datetime.now(timezone.utc))}
     match = re.search(r"^\s*build date:\s+([A-Za-z]{3} +\d{1,2} +\d{4})\s*$", info, re.M)
     if not match or " ".join(match[1].split()) not in dates:

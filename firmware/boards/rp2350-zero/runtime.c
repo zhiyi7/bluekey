@@ -46,7 +46,7 @@ void platform_read_device_info(platform_device_info *info)
 {
     memset(info, 0, sizeof(*info));
     *info = (platform_device_info){
-        .version = "rp2350-zero", .date = __DATE__, .time = __TIME__,
+        .version = PICO_PROGRAM_VERSION_STRING, .date = __DATE__, .time = __TIME__,
         .sdk = PICO_SDK_VERSION_STRING, .model = "RP2350A",
         .reset_reason = watchdog_caused_reboot() ? "watchdog" : "power-on",
         .cores = 1, .image_confirmed = true, .storage_backend = "LittleFS",
