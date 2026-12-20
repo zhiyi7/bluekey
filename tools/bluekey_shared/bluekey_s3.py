@@ -271,13 +271,14 @@ def build_firmware(profile, capacity=4, *, unsigned=False):
     directory = directory_for(profile, capacity, unsigned=unsigned)
     directory.parent.mkdir(parents=True, exist_ok=True)
     log = directory.parent / f"{directory.name}-failure.log"
+    extra = ("ota_data_initial.bin",) if capacity == 8 else ()
     with tempfile.TemporaryDirectory(prefix=".bluekey-s3-build-", dir=directory.parent) as temporary:
         staging = Path(temporary)
         metadata = _build_firmware(profile, capacity, staging, log, unsigned=unsigned)
         if unsigned:
-            publish_artifacts(staging, directory, (*S3_UNSIGNED, S3_PARTITION, S3_MANIFEST), S3_SIGNED)
+            publish_artifacts(staging, directory, (*S3_UNSIGNED, S3_PARTITION, *extra, S3_MANIFEST), S3_SIGNED)
         else:
-            publish_artifacts(staging, directory, (*S3_UNSIGNED, S3_PARTITION), (*S3_SIGNED, S3_MANIFEST))
+            publish_artifacts(staging, directory, (*S3_UNSIGNED, S3_PARTITION, *extra), (*S3_SIGNED, S3_MANIFEST))
     log.unlink(missing_ok=True)
     label = "unsigned build" if unsigned else "full build"
     return f"PASS {directory.name}: {label} ({metadata}); startup guards and RNG linkage verified"
@@ -334,9 +335,10 @@ def sign_build(profile, capacity):
     directory = directory_for(profile, capacity)
     if not (directory / UNIFIED_SDKCONFIG).exists() and (directory / S3_MANIFEST).is_file():
         return verify_signed(profile, capacity)
+    extra = ("ota_data_initial.bin",) if capacity == 8 else ()
     with tempfile.TemporaryDirectory(prefix=".bluekey-s3-sign-", dir=directory.parent) as temporary:
         staging = Path(temporary)
-        for name in (*S3_UNSIGNED, S3_PARTITION):
+        for name in (*S3_UNSIGNED, S3_PARTITION, *extra):
             target = staging / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(directory / name, target)
@@ -344,5 +346,5 @@ def sign_build(profile, capacity):
         shared_security_config(staging)
         sign_firmware(staging, config)
         size = _verify_signed(staging, capacity, unsigned=True)
-        publish_artifacts(staging, directory, (*S3_SIGNED, S3_PARTITION, S3_MANIFEST), S3_UNSIGNED)
+        publish_artifacts(staging, directory, (*S3_SIGNED, S3_PARTITION, *extra, S3_MANIFEST), S3_UNSIGNED)
     return f"PASS {directory.name}: signatures, build correspondence, board and layout; {size} bytes"

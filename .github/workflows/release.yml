@@ -1,0 +1,297 @@
+name: Release Firmware
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag name to build and publish (e.g. v0.1.4)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.vars.outputs.tag }}
+      version: ${{ steps.vars.outputs.version }}
+      commit: ${{ steps.vars.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - id: vars
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          VER="${TAG#v}"
+          if ! echo "$VER" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'; then
+            echo "Invalid release tag format: $TAG (expected vX.Y.Z)" >&2
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  build-s3:
+    name: Build ESP32-S3 (${{ matrix.flash_mib }} MiB, ${{ matrix.mode }})
+    needs: meta
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        flash_mib: [4, 8]
+        mode: [signed, unsigned]
+    steps:
+      - name: Checkout bluekey
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.commit }}
+          path: bluekey
+
+      - name: Checkout community public keys
+        uses: actions/checkout@v4
+        with:
+          repository: zhiyi7/bluekey-web-flasher
+          path: flasher
+          sparse-checkout: keys
+
+      - name: Set firmware version from tag
+        working-directory: bluekey
+        run: |
+          python3 - "${{ needs.meta.outputs.version }}" <<'PY'
+          import re, sys
+          from pathlib import Path
+          ver = sys.argv[1]
+          p = Path("firmware/CMakeLists.txt")
+          txt, n = re.subn(r'^set\(PROJECT_VER "[^"]*"\)', f'set(PROJECT_VER "{ver}")', p.read_text(), count=1, flags=re.M)
+          assert n == 1, "PROJECT_VER line not found"
+          p.write_text(txt)
+          PY
+
+      - name: Pull ESP-IDF container
+        run: docker pull espressif/idf:v6.1.1
+
+      - name: Install uv and esptool
+        uses: astral-sh/setup-uv@v5
+      - run: uv tool run --from 'esptool==5.7.0' espsecure --help >/dev/null
+
+      - name: Install LittleFS dependency
+        working-directory: bluekey
+        run: python3 tools/bluekey_device.py --board esp32-s3 --only sdk-install
+
+      - name: Build & verify ESP32-S3 (unsigned)
+        if: matrix.mode == 'unsigned'
+        working-directory: bluekey
+        run: |
+          python3 tools/bluekey_device.py --board esp32-s3 \
+            --flash-mib ${{ matrix.flash_mib }} --profile production --unsigned \
+            --only sdk-check,build,verify
+
+      - name: Build, sign & verify ESP32-S3 (community signed)
+        if: matrix.mode == 'signed'
+        working-directory: bluekey
+        env:
+          BLUEKEY_COMMUNITY_S3_SIGNING_KEY: ${{ secrets.BLUEKEY_COMMUNITY_S3_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$BLUEKEY_COMMUNITY_S3_SIGNING_KEY"
+          PUB="$GITHUB_WORKSPACE/flasher/keys/community-s3.pub.pem"
+          printf '%s' "$BLUEKEY_COMMUNITY_S3_SIGNING_KEY" | \
+            BLUEKEY_S3_SIGNING_KEY=- \
+            BLUEKEY_S3_SIGNING_PUBKEY="$PUB" \
+            python3 tools/bluekey_device.py --board esp32-s3 \
+              --flash-mib ${{ matrix.flash_mib }} --profile production \
+              --only sdk-check,build,sign,verify
+
+      - name: Stage flat release assets
+        run: |
+          set -euo pipefail
+          TAG="${{ needs.meta.outputs.tag }}"
+          MIB="${{ matrix.flash_mib }}"
+          MODE="${{ matrix.mode }}"
+          OUT="$GITHUB_WORKSPACE/out/s3-${MIB}m-${MODE}"
+          mkdir -p "$OUT"
+          if [ "$MIB" = "4" ]; then
+            SRC="$GITHUB_WORKSPACE/bluekey/firmware/build/s3-supermini-factory-4m-quiet"
+          else
+            SRC="$GITHUB_WORKSPACE/bluekey/firmware/build/s3-supermini-8m-quiet"
+          fi
+          PREFIX="bluekey-${TAG}-esp32-s3-${MIB}m-${MODE}"
+          if [ "$MODE" = "unsigned" ]; then
+            SRC="${SRC}-unsigned"
+            cp "$SRC/bootloader/bootloader.bin" "$OUT/${PREFIX}-bootloader.bin"
+            cp "$SRC/bluekey.bin" "$OUT/${PREFIX}-app.bin"
+          else
+            cp "$SRC/bootloader/bootloader.signed.bin" "$OUT/${PREFIX}-bootloader.bin"
+            cp "$SRC/bluekey.signed.bin" "$OUT/${PREFIX}-app.bin"
+          fi
+          cp "$SRC/partition_table/partition-table.bin" "$OUT/${PREFIX}-partition-table.bin"
+          if [ "$MIB" = "8" ]; then
+            cp "$SRC/ota_data_initial.bin" "$OUT/${PREFIX}-ota_data_initial.bin"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: s3-${{ matrix.flash_mib }}m-${{ matrix.mode }}
+          path: out/s3-${{ matrix.flash_mib }}m-${{ matrix.mode }}
+
+  build-rp2350:
+    name: Build RP2350-Zero (4 MiB, ${{ matrix.mode }})
+    needs: meta
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [signed, unsigned]
+    steps:
+      - name: Checkout bluekey
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.commit }}
+          path: bluekey
+
+      - name: Checkout community public keys
+        uses: actions/checkout@v4
+        with:
+          repository: zhiyi7/bluekey-web-flasher
+          path: flasher
+          sparse-checkout: keys
+
+      - name: Install ARM toolchain & build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib cmake ninja-build build-essential pkg-config libusb-1.0-0-dev libmbedtls-dev
+
+      - name: Build picotool with Mbed TLS
+        run: |
+          git clone --depth 1 --branch 2.2.0 https://github.com/raspberrypi/pico-sdk.git /tmp/pico-sdk
+          git clone --depth 1 --branch 2.2.0 https://github.com/raspberrypi/picotool.git /tmp/picotool
+          PICO_SDK_PATH=/tmp/pico-sdk cmake -S /tmp/picotool -B /tmp/picotool-build -G Ninja -DHAS_MBEDTLS=1
+          cmake --build /tmp/picotool-build -j
+          sudo cp /tmp/picotool-build/picotool /usr/local/bin/picotool
+
+      - name: Install RP2350 SDK sources
+        working-directory: bluekey
+        run: python3 tools/bluekey_device.py --board rp2350 --picotool /usr/local/bin/picotool --only sdk-install
+
+      - name: Build RP2350-Zero (unsigned)
+        if: matrix.mode == 'unsigned'
+        working-directory: bluekey
+        run: |
+          set -euo pipefail
+          python3 tools/bluekey_device.py --board rp2350 --picotool /usr/local/bin/picotool \
+            --build-dir "$PWD/firmware/build/rp2350-zero-unsigned" --only sdk-check,build
+          /usr/local/bin/picotool uf2 convert firmware/build/rp2350-zero-unsigned/bluekey_rp2350_zero.elf \
+            firmware/build/rp2350-zero-unsigned/bluekey_rp2350_zero.uf2 --abs-block 0x100fff00
+
+      - name: Build, sign & verify RP2350-Zero (community signed)
+        if: matrix.mode == 'signed'
+        working-directory: bluekey
+        env:
+          BLUEKEY_COMMUNITY_RP2350_SIGNING_KEY: ${{ secrets.BLUEKEY_COMMUNITY_RP2350_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$BLUEKEY_COMMUNITY_RP2350_SIGNING_KEY"
+          PUB="$GITHUB_WORKSPACE/flasher/keys/community-rp2350.pub.pem"
+          printf '%s' "$BLUEKEY_COMMUNITY_RP2350_SIGNING_KEY" | \
+            BLUEKEY_RP2350_SIGNING_KEY=- \
+            BLUEKEY_RP2350_SIGNING_PUBKEY="$PUB" \
+            python3 tools/bluekey_device.py --board rp2350 --picotool /usr/local/bin/picotool \
+              --build-dir "$PWD/firmware/build/rp2350-zero-signed" --only sdk-check,build,sign,verify
+
+      - name: Stage flat release asset
+        run: |
+          set -euo pipefail
+          TAG="${{ needs.meta.outputs.tag }}"
+          MODE="${{ matrix.mode }}"
+          OUT="$GITHUB_WORKSPACE/out/rp2350-4m-${MODE}"
+          mkdir -p "$OUT"
+          if [ "$MODE" = "unsigned" ]; then
+            cp "$GITHUB_WORKSPACE/bluekey/firmware/build/rp2350-zero-unsigned/bluekey_rp2350_zero.uf2" "$OUT/bluekey-${TAG}-rp2350-zero-4m-unsigned.uf2"
+          else
+            cp "$GITHUB_WORKSPACE/bluekey/firmware/build/rp2350-zero-signed/bluekey_rp2350_zero.signed.uf2" "$OUT/bluekey-${TAG}-rp2350-zero-4m-signed.uf2"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rp2350-4m-${{ matrix.mode }}
+          path: out/rp2350-4m-${{ matrix.mode }}
+
+  publish:
+    name: Publish GitHub Release & Trigger Web Flasher
+    needs: [meta, build-s3, build-rp2350]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate release-manifest.json
+        run: |
+          python3 - <<'PY'
+          import hashlib, json
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          tag = "${{ needs.meta.outputs.tag }}"
+          commit = "${{ needs.meta.outputs.commit }}"
+          now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+          root = Path("release-assets")
+
+          def sha(name):
+              return hashlib.sha256((root / name).read_bytes()).hexdigest()
+
+          builds = []
+          for mib in (4, 8):
+              for mode, signed in (("signed", True), ("unsigned", False)):
+                  p = f"bluekey-{tag}-esp32-s3-{mib}m-{mode}"
+                  files = [
+                      {"role": "bootloader", "name": f"{p}-bootloader.bin", "address": 0x0, "sha256": sha(f"{p}-bootloader.bin")},
+                      {"role": "partition_table", "name": f"{p}-partition-table.bin", "address": 0xF000 if mib == 4 else 0x10000, "sha256": sha(f"{p}-partition-table.bin")},
+                  ]
+                  if mib == 8:
+                      files.append({"role": "otadata", "name": f"{p}-ota_data_initial.bin", "address": 0x1D000, "sha256": sha(f"{p}-ota_data_initial.bin")})
+                  files.append({"role": "app", "name": f"{p}-app.bin", "address": 0x10000 if mib == 4 else 0x20000, "sha256": sha(f"{p}-app.bin")})
+                  builds.append({"board": "esp32-s3", "flash_mib": mib, "identity": "bluekey", "profile": "production", "signed": signed, "built_at_utc": now, "files": files})
+
+          for mode, signed in (("signed", True), ("unsigned", False)):
+              fn = f"bluekey-{tag}-rp2350-zero-4m-{mode}.uf2"
+              builds.append({"board": "rp2350-zero", "flash_mib": 4, "identity": "bluekey", "profile": "release", "signed": signed, "built_at_utc": now, "files": [{"role": "uf2", "name": fn, "sha256": sha(fn)}]})
+
+          manifest = {"schema_version": 1, "version": tag, "channel": "stable", "commit": commit, "built_at_utc": now, "builds": builds}
+          (root / "release-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+          PY
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${{ needs.meta.outputs.tag }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            gh release create "$TAG" release-assets/* \
+              --title "BlueKey $TAG" \
+              --generate-notes
+          fi
+
+      - name: Trigger bluekey-web-flasher sync & deploy
+        env:
+          DISPATCH_TOKEN: ${{ secrets.FLASHER_DISPATCH_TOKEN }}
+        run: |
+          if [ -z "${DISPATCH_TOKEN:-}" ]; then
+            echo "FLASHER_DISPATCH_TOKEN not set; skipping automatic dispatch to zhiyi7/bluekey-web-flasher."
+            exit 0
+          fi
+          curl -sfL -X POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer $DISPATCH_TOKEN" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            https://api.github.com/repos/zhiyi7/bluekey-web-flasher/dispatches \
+            -d '{"event_type":"bluekey-release","client_payload":{"tag":"${{ needs.meta.outputs.tag }}"}}'
