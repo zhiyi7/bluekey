@@ -171,8 +171,18 @@ jobs:
       - name: Install ARM toolchain & build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib cmake ninja-build build-essential pkg-config libusb-1.0-0-dev
+          sudo apt-get install -y cmake ninja-build build-essential pkg-config libusb-1.0-0-dev
           python3 -m pip install Jinja2 jsonschema
+
+      - name: Install Arm GNU Toolchain with matching newlib headers
+        working-directory: ${{ runner.temp }}
+        run: |
+          ARCHIVE=arm-gnu-toolchain-15.2.rel1-x86_64-arm-none-eabi.tar.xz
+          curl -fLsS --retry 3 -o "$ARCHIVE" \
+            "https://developer.arm.com/-/media/Files/downloads/gnu/15.2.rel1/binrel/$ARCHIVE"
+          echo "597893282ac8c6ab1a4073977f2362990184599643b4c5ee34870a8215783a16  $ARCHIVE" | sha256sum --check
+          tar -xf "$ARCHIVE"
+          echo "$PWD/${ARCHIVE%.tar.xz}/bin" >> "$GITHUB_PATH"
 
       - name: Install RP2350 SDK sources and submodules
         working-directory: bluekey
