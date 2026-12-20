@@ -15,7 +15,7 @@
 
 不想配置编译环境？可以直接打开 **[BlueKey 在线网页刷机工具](https://bluekey-flasher.zhiyi-25c.workers.dev)**（建议使用 Chrome / Edge 等 Chromium 浏览器），无需安装工具链即可在浏览器内刷入固件：
 
-1. 选择开发板与 Flash 容量：**ESP32-S3 SuperMini（4 MiB / 8 MiB）** 或 **RP2350-Zero（4 MiB）**。
+1. 选择开发板与 Flash 容量：**ESP32-S3 SuperMini（4 MiB / 8 MiB）** 或 **RP2350-Zero（2 MiB / 4 MiB）**。
 2. 将开发板进入下载模式：
    - **ESP32-S3**：按住 `BOOT` → 短按 `RESET` → 松开 `BOOT`，通过 Web Serial 选择设备。全新板或从其他固件迁入时选「**首次全分区刷写**」，已有对应 BlueKey 分区布局、只想升级固件并保留数据时选「**仅刷应用固件**」。
    - **RP2350-Zero**：按住 `BOOTSEL` 插入 USB，出现 `RP2350` 盘符后直接在网页选择盘符写入（或下载 `.uf2` 文件手动拖入）。
@@ -72,7 +72,7 @@
 | 开发板 | 说明 |
 | --- | --- |
 | **优先：[NoLogo ESP32-S3 SuperMini](docs/design/platforms/esp32-s3/README.md)** | 支持触摸确认、原生 USB 与蓝牙双栈，4 MiB（默认）或 8 MiB Flash，带 GPIO0 `BOOT` 键和 GPIO48 状态灯 |
-| **备选：[Waveshare RP2350-Zero](docs/design/platforms/rp2350/bluekey-production-protection-design.md)** | 手头已有时可直接作为纯 USB 安全密钥使用，4 MiB 外置 Flash；如计划启用芯片级物理保护，优先选择 A4 步进芯片 |
+| **备选：[Waveshare RP2350-Zero](docs/design/platforms/rp2350/bluekey-production-protection-design.md)** | 手头已有时可直接作为纯 USB 安全密钥使用，2 或 4 MiB 外置 Flash；如计划启用芯片级物理保护，优先选择 A4 步进芯片 |
 
 基础使用**无需焊接**，直接用板载 `BOOT` 键即可完成确认；ESP32-S3 外接一根触摸电极（默认 GPIO7）即可获得接近 YubiKey 5C 的轻触体验。另备一根支持数据传输的 USB 线即可开始。
 

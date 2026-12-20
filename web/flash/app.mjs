@@ -273,7 +273,7 @@ async function selectFirmwareFile(file) {
   const result = inspectFirmware(bytes, session?.info.chipId ?? null);
   const signature = await verifyBlueKeySignature(bytes);
   selectedFile = { name: file.name, bytes, result, signature, usable: false };
-  if (result.details.minFlash && [2 * 1048576, 4 * 1048576, 8 * 1048576].includes(result.details.minFlash)) {
+  if (result.details.minFlash && [4 * 1048576, 8 * 1048576].includes(result.details.minFlash)) {
     el('flash-size').value = String(result.details.minFlash);
   }
   el('confirm').checked = false;

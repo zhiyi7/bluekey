@@ -62,7 +62,7 @@ test('accepts valid BlueKey images independently of chip model; writes must matc
     assert.equal(result.details.hasSignatureSector, true);
     assert.equal(inspectFirmware(image, chipId + 1).ok, false);
   }
-  assert.equal(inspectFirmware(makeImage({ chipId: 5, layout: 4, minFlash: 2 * 1048576 }), 5).ok, true);
+  assert.equal(inspectFirmware(makeImage({ chipId: 5, layout: 4, minFlash: 2 * 1048576 }), 5).ok, false);
 });
 
 test('inspectFirmware rejects non-app, wrong layout, oversized, or unaligned images', () => {
@@ -72,7 +72,7 @@ test('inspectFirmware rejects non-app, wrong layout, oversized, or unaligned ima
   assert.equal(inspectFirmware(makeImage({ role: 2 })).ok, false);
   assert.equal(inspectFirmware(makeImage({ layout: 4, minFlash: 4 * 1048576 })).ok, false);
   assert.equal(inspectFirmware(makeImage({ layout: 5, minFlash: 4 * 1048576 })).ok, false);
-  assert.equal(inspectFirmware(makeImage({ layout: 5, minFlash: 8 * 1048576 })).ok, true);
+  assert.equal(inspectFirmware(makeImage({ layout: 6, minFlash: 8 * 1048576 })).ok, true);
   assert.equal(inspectFirmware(makeImage({ size: APP_MAX_SIZE + SECTOR })).ok, false);
   assert.equal(inspectFirmware(makeImage({ size: 16 * SECTOR + 1 })).ok, false);
 });
@@ -95,9 +95,8 @@ test('verifyBlueKeySignature detects tampered digest in signature sector', async
 
 test('eraseDataPlan excludes app, bootloader and partition table for all layouts', () => {
   for (const [mib, app, table, nvs, vault] of [
-    [2, 0x20000, 0x10000, 0x11000, 0x1a0000],
     [4, 0x10000, 0xf000, 0x190000, 0x19c000],
-    [8, 0x20000, 0x10000, 0x11000, 0x1a0000],
+    [8, 0x10000, 0xf000, 0x190000, 0x19c000],
   ]) {
     const capacity = mib * 1048576;
     assert.equal(flashLayout(capacity).app, app);

@@ -14,29 +14,19 @@ CHIP_ID = {"esp32s3": 9}
 
 
 def expected_layout(capacity):
-    if capacity == 4 * MIB:
-        return 6, 0xF000, 0x10000, {
-            b"main": (0, 0, 0x10000, APP_SIZE),
-            b"nvs": (1, 2, 0x190000, NVS_SIZE),
-            b"vault": (1, 0x83, 0x19C000, capacity - 0x19C000),
-        }
-    if capacity != 8 * MIB:
+    if capacity not in (4 * MIB, 8 * MIB):
         raise ValueError("Unsupported Flash capacity")
-    return 5, 0x10000, 0x20000, {
-        b"nvs": (1, 2, 0x11000, NVS_SIZE),
-        b"otadata": (1, 0, 0x1D000, 8 * 1024),
-        b"phy_init": (1, 1, 0x1F000, 4 * 1024),
-        b"ota_0": (0, 0x10, 0x20000, APP_SIZE),
-        b"vault": (1, 0x83, 0x1A0000, capacity - 0x1A0000),
+    return 6, 0xF000, 0x10000, {
+        b"main": (0, 0, 0x10000, APP_SIZE),
+        b"nvs": (1, 2, 0x190000, NVS_SIZE),
+        b"vault": (1, 0x83, 0x19C000, capacity - 0x19C000),
     }
 
 
 def expected_flash_files(capacity, app="bluekey.bin", *, include_bootloader=False):
-    _, table_offset, app_offset, rows = expected_layout(capacity)
+    _, table_offset, app_offset, _ = expected_layout(capacity)
     files = {0x0: "bootloader/bootloader.bin"} if include_bootloader else {}
     files.update({table_offset: "partition_table/partition-table.bin", app_offset: app})
-    if b"otadata" in rows:
-        files[rows[b"otadata"][2]] = "ota_data_initial.bin"
     return files
 
 

@@ -28,7 +28,7 @@ SIGNING_KEY_PUB = configured_path("BLUEKEY_RP2350_SIGNING_PUBKEY", ROOT / "keys/
 PRODUCT = "bluekey_rp2350_zero"
 FLASH_START = 0x10000000
 USER_DATA_START = 0x10100000
-FLASH_END = 0x10400000
+BUILD_2M = BUILD.with_name("rp2350-zero-2m")
 E10_ADDRESS = 0x100FFF00
 PAGE = 256
 ARM_FAMILY = 0xE48BFF59
@@ -173,7 +173,7 @@ def _sign_image(args):
             raise ValueError("picotool seal BOOTKEY0 digest does not match public key")
     run_buffered([args.picotool, "uf2", "convert", str(signed_elf), str(signed_uf2), "--abs-block", hex(E10_ADDRESS)])
     run_buffered([objcopy_for(args), "-O", "binary", str(signed_elf), str(signed_bin)])
-    check_image(args.build_dir, signed=True)
+    check_image(args.build_dir, signed=True, flash_mib=args.flash_mib)
     info = run(args.picotool, "info", "-a", str(signed_elf), capture=True)
     if not re.search(r"^\s*signature:\s+verified\s*$", info, re.M | re.I):
         raise ValueError("Signed ELF metadata verification did not report a signature block")
@@ -221,13 +221,15 @@ target_link_libraries(rp2350_storage_test PRIVATE tfpsacrypto)
         run_buffered([str(build_dir / "rp2350_storage_test")])
 
 
-def check_image(directory, signed=False):
+def check_image(directory, signed=False, *, flash_mib):
     stem = f"{PRODUCT}.signed" if signed else PRODUCT
     binary = (directory / f"{stem}.bin").read_bytes()
     uf2 = (directory / f"{stem}.uf2").read_bytes()
     if not 0 < len(binary) <= 0xFF000 or not uf2 or len(uf2) % 512:
         raise ValueError("Malformed image or firmware overlaps the reserved sector/Vault")
 
+    if f"bluekey-rp2350-zero-{flash_mib}m".encode() not in binary:
+        raise ValueError("RP2350 image does not match selected Flash capacity")
     pages = (len(binary) + PAGE - 1) // PAGE
     addresses = set()
     workaround = False
@@ -276,7 +278,7 @@ def _build(args, log):
     started = datetime.now(timezone.utc)
     fixture = args.ccid_fixture or args.oath_fixture or args.piv_fixture or args.openpgp_fixture
     run_buffered(["cmake", "-S", str(SOURCE), "-B", str(args.build_dir), "-G", "Ninja",
-        "-DCMAKE_BUILD_TYPE=Release", f"-DPython3_EXECUTABLE={sys.executable}",
+        f"-DBLUEKEY_FLASH_MIB={args.flash_mib}", "-DCMAKE_BUILD_TYPE=Release", f"-DPython3_EXECUTABLE={sys.executable}",
         f"-DBLUEKEY_ALLOW_TEST_FIRMWARE={'ON' if fixture else 'OFF'}",
         f"-DPICO_SDK_PATH={args.pico_sdk.resolve()}",
         f"-DTF_PSA_CRYPTO_SOURCE={args.psa_crypto.resolve()}",
@@ -287,7 +289,7 @@ def _build(args, log):
         f"-DBLUEKEY_OPENPGP_FIXTURE={'ON' if args.openpgp_fixture else 'OFF'}",
         f"-DBLUEKEY_DISABLE_USB_BOOTSEL={'ON' if args.disable_usb_bootsel else 'OFF'}"], env=env, timeout=600, log=log)
     run_buffered(["cmake", "--build", str(args.build_dir)], env=env, timeout=600, log=log)
-    check_image(args.build_dir)
+    check_image(args.build_dir, flash_mib=args.flash_mib)
     info = run_buffered([args.picotool, "info", "-l", str(args.build_dir / f"{PRODUCT}.bin")])
     dates = {f"{date:%b} {date.day} {date:%Y}" for date in (started, datetime.now(timezone.utc))}
     match = re.search(r"^\s*build date:\s+([A-Za-z]{3} +\d{1,2} +\d{4})\s*$", info, re.M)
@@ -326,7 +328,10 @@ def rom_target(args):
     chip = re.search(r"^\s*chipid:\s+0x([0-9a-f]+)\s*$", info, re.M | re.I)
     flash = re.search(r"^\s*flash size:\s+(\d+)K\s*$", info, re.M)
     devinfo = re.search(r"^\s*flash devinfo:\s+0x([0-9a-f]+)\s*$", info, re.M | re.I)
-    flash_ok = (flash and int(flash[1]) == 4096) or (devinfo and int(devinfo[1], 16) == 0x0c00)
+    mib = args.flash_mib or 4
+    # Prefer measured capacity. CS0_SIZE is encoded in bits 11:8 of FLASH_DEVINFO.
+    flash_ok = (int(flash[1]) == mib * 1024 if flash else
+                devinfo and (int(devinfo[1], 16) >> 8 & 15) == {2: 9, 4: 10}[mib])
     if not chip or int(chip[1], 16) != int(args.serial, 16) or not flash_ok:
         raise ValueError("Unable to verify the selected device and its Flash geometry")
     return selection
@@ -414,7 +419,7 @@ def check_signed_image(args):
         names = legacy
     if stored != image_hashes(directory, names):
         raise ValueError("RP2350 signed output is stale; run --only build,sign,verify")
-    image = check_image(directory, signed=True)
+    image = check_image(directory, signed=True, flash_mib=args.flash_mib)
     info = run_buffered([args.picotool, "info", "-a", str(directory / RP_SIGNED[0])])
     if not re.search(r"^\s*signature:\s+verified\s*$", info, re.M | re.I):
         raise ValueError("picotool did not verify the RP2350 signed BIN")
@@ -443,13 +448,14 @@ def flash_image(args, *, already_in_rom=False):
 
 
 def erase_user_data(args):
+    flash_end = FLASH_START + args.flash_mib * 1024 * 1024
     target = rom_target(args)
     with tempfile.TemporaryDirectory(prefix="bluekey-rp2350-erase-") as path:
         before = read_readable_otp(args, target)
-        run(args.picotool, "erase", "-r", hex(USER_DATA_START), hex(FLASH_END), *target)
+        run(args.picotool, "erase", "-r", hex(USER_DATA_START), hex(flash_end), *target)
         erased = Path(path) / "erased.bin"
-        run(args.picotool, "save", "-r", hex(USER_DATA_START), hex(FLASH_END), str(erased), *target)
-        if erased.stat().st_size != FLASH_END - USER_DATA_START or any(
+        run(args.picotool, "save", "-r", hex(USER_DATA_START), hex(flash_end), str(erased), *target)
+        if erased.stat().st_size != flash_end - USER_DATA_START or any(
                 byte != 0xff for byte in erased.read_bytes()):
             raise ValueError("User-data erase readback did not match the complete expected range")
         recheck_otp(args, target, before)

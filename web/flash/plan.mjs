@@ -1,21 +1,20 @@
 export const SECTOR = 4096;
 export const APP_MAX_SIZE = 0x180000;
 export const NVS_SIZE = 0xc000;
-const SUPPORTED_FLASH_SIZES = [2 * 1048576, 4 * 1048576, 8 * 1048576];
+const SUPPORTED_FLASH_SIZES = [4 * 1048576, 8 * 1048576];
 
 export function flashLayout(flashSize) {
   const index = SUPPORTED_FLASH_SIZES.indexOf(flashSize);
-  if (index < 0) throw new Error('不支持的 Flash 容量，请先确认设备容量（2 / 4 / 8 MiB）');
-  const factory = index === 1;
+  if (index < 0) throw new Error('不支持的 Flash 容量，请先确认设备容量（4 / 8 MiB）');
   return {
-    id: [4, 6, 5][index],
-    app: factory ? 0x10000 : 0x20000,
-    nvs: factory ? 0x190000 : 0x11000,
-    vault: factory ? 0x19c000 : 0x1a0000,
-    table: factory ? 0xf000 : 0x10000,
+    id: 6,
+    app: 0x10000,
+    nvs: 0x190000,
+    vault: 0x19c000,
+    table: 0xf000,
     // ESP-IDF's 3072-byte table; verify the installed layout before writing or erasing.
-    tableDigest: ['b10b27d08114f3e04fbe884c1f863a4f', '3530d946adfa0377577a66fc6dac7d2c',
-      'a0ed39f10d967fb0d34d508c94cee243'][index],
+    tableDigest: ['3530d946adfa0377577a66fc6dac7d2c',
+      '972824a5cb7958060bd1b845227aa357'][index],
   };
 }
 

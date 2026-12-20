@@ -55,7 +55,7 @@ python3 tools/bluekey_device.py --board esp32-s3 --flash-mib 4 --profile product
 python3 tools/bluekey_device.py --board esp32-s3 --flash-mib 4 --profile production --unsigned --only sdk-check,build,verify
 ```
 
-**RP2350-Zero** 使用宿主机工具链。安装含 C/C++ 标准库的 Arm GNU Toolchain（arm-none-eabi）、CMake 和 Ninja，加入 PATH。准备带 Mbed TLS 的 [picotool](https://github.com/raspberrypi/picotool)，`picotool help seal` 应能显示签名子命令。SDK 安装步骤只下载源码和子模块。
+**RP2350-Zero** 使用宿主机工具链。默认 4 MiB，2 MiB 板在构建、签名、验签和设备操作时均加 `--flash-mib 2`，默认输出到 `firmware/build/rp2350-zero-2m`。安装含 C/C++ 标准库的 Arm GNU Toolchain（arm-none-eabi）、CMake 和 Ninja，加入 PATH。准备带 Mbed TLS 的 [picotool](https://github.com/raspberrypi/picotool)，`picotool help seal` 应能显示签名子命令。SDK 安装步骤只下载源码和子模块。
 
 ```sh
 arm-none-eabi-gcc --version
@@ -110,7 +110,7 @@ python3 tools/bluekey_device.py --board rp2350 --only sign,verify
 
 ### 日常流水线
 
-将以下参数附在 `python3 tools/bluekey_device.py --board <板型>` 后。S3 的 `config,build,sign,verify,clean,web-flash` 均须明确加 `--flash-mib` 和 `--profile`；RP2350 的 4 MiB Release 是固定板型参数，不接收这两个 S3 参数。日常只在宿主机完成的完整流程显式写 `--only sdk-check,config,build,sign,verify`。
+将以下参数附在 `python3 tools/bluekey_device.py --board <板型>` 后。S3 的 `config,build,sign,verify,clean,web-flash` 均须明确加 `--flash-mib` 和 `--profile`；RP2350 支持 `--flash-mib 2` 或 `--flash-mib 4`，固定为 Release，不接收 `--profile`。日常只在宿主机完成的完整流程显式写 `--only sdk-check,config,build,sign,verify`。
 
 | 要做什么 | 参数 | 实际影响 |
 | --- | --- | --- |

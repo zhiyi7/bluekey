@@ -18,6 +18,6 @@ S3 的用户记录和 BlueKey 设置加密后存入 LittleFS Vault（分区名 `
 
 ## 8 MiB ESP32-S3
 
-分区表位于 `0x010000`，系统 NVS 为 `0x011000`（48 KiB），`ota_0` 为 `0x020000`（1536 KiB），`vault` 从 `0x1A0000` 至 Flash 末尾，LittleFS Vault 容量为 6528 KiB。物理分区容量不等于客户端显示的可用容量。
+分区表、`main` 和 `nvs` 与 4 MiB 版相同。`vault` 同样从 `0x19C000` 延伸至 Flash 末尾，长度为 6544 KiB。物理分区容量不等于客户端显示的可用容量。
 
 [网页 USB 刷机与救援](firmware-build.md#esp32-网页-usb-刷机与救援) · [ESP32 设备根与永久保护](firmware-build.md#esp32-设备根与永久保护)

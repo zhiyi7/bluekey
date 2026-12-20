@@ -1,7 +1,11 @@
 cmake_minimum_required(VERSION 3.21)
 set(PICO_BOARD waveshare_rp2350_zero)
 set(PICO_PLATFORM rp2350-arm-s)
-set(PICO_FLASH_SIZE_BYTES 4194304)
+set(BLUEKEY_FLASH_MIB 4 CACHE STRING "RP2350 Flash capacity in MiB")
+if(NOT BLUEKEY_FLASH_MIB MATCHES "^(2|4)$")
+    message(FATAL_ERROR "RP2350 requires 2 or 4 MiB Flash")
+endif()
+math(EXPR PICO_FLASH_SIZE_BYTES "${BLUEKEY_FLASH_MIB} * 1024 * 1024")
 include("${PICO_SDK_PATH}/external/pico_sdk_import.cmake")
 project(bluekey_rp2350_zero C CXX ASM)
 pico_sdk_init()
@@ -75,8 +79,8 @@ endif()
 target_include_directories(bluekey_rp2350_zero PRIVATE
     "${main}" "../../platform/tinyusb" "${LITTLEFS_SOURCE}" "${TF_PSA_CRYPTO_SOURCE}/drivers/builtin/include"
     "${TF_PSA_CRYPTO_SOURCE}/platform/include")
-target_compile_definitions(bluekey_rp2350_zero PRIVATE BLUEKEY_FLASH_MIB=4 BLUEKEY_USB_DEVICE=1 BLUEKEY_APP_USB=1
-    PICO_FLASH_SIZE_BYTES=4194304 BLUEKEY_SECURE_NOTES=0 CREDENTIAL_CAPACITY=256
+target_compile_definitions(bluekey_rp2350_zero PRIVATE BLUEKEY_FLASH_MIB=${BLUEKEY_FLASH_MIB} BLUEKEY_USB_DEVICE=1 BLUEKEY_APP_USB=1
+    PICO_FLASH_SIZE_BYTES=${PICO_FLASH_SIZE_BYTES} BLUEKEY_SECURE_NOTES=0 CREDENTIAL_CAPACITY=256
 
     PICO_STACK_SIZE=0x8000 LFS_NO_DEBUG LFS_NO_WARN LFS_NO_ERROR)
 target_link_libraries(bluekey_rp2350_zero PRIVATE tfpsacrypto pico_stdlib pico_unique_id
@@ -110,6 +114,7 @@ file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/bluekey_memmap.ld" CONTENT "$
 pico_set_linker_script(bluekey_rp2350_zero "${CMAKE_CURRENT_BINARY_DIR}/bluekey_memmap.ld")
 set_target_properties(bluekey_rp2350_zero PROPERTIES PICOTOOL_EXTRA_UF2_ARGS
     "--abs-block;0x100fff00")
+pico_set_program_name(bluekey_rp2350_zero "bluekey-rp2350-zero-${BLUEKEY_FLASH_MIB}m")
 pico_add_extra_outputs(bluekey_rp2350_zero)
 
 

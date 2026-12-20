@@ -605,7 +605,7 @@ def parser_and_args(argv):
                         help="S3: hmac-root, secure-boot, disable-jtag (optional), secure-download; RP2350: plan-a")
     parser.add_argument("--serial", help="RP2350 16-digit ROM serial or S3 factory MAC (12 hex digits)")
     parser.add_argument("--port", help="S3 ROM serial port (apply only)")
-    parser.add_argument("--flash-mib", type=int, choices=(4, 8), help="S3 production layout for root/boot apply")
+    parser.add_argument("--flash-mib", type=int, choices=(2, 4, 8), help="S3 production layout or RP2350 capacity (default 4 MiB)")
     parser.add_argument("--picotool", default=str(DEFAULT_PICOTOOL) if DEFAULT_PICOTOOL.exists() else "picotool")
     parser.add_argument("--key-pub", type=Path, default=SIGNING_KEY_PUB)
     parser.add_argument("--output", type=Path, help="plan or snapshot output (one step only)")
@@ -637,6 +637,8 @@ def parser_and_args(argv):
     if action == "snapshot" and not args.output:
         parser.error("snapshot requires --output")
     if args.board == "esp32-s3":
+        if args.flash_mib == 2:
+            parser.error("S3 requires 4 or 8 MiB")
         if args.keep_swd or args.resume_provision or args.snapshot_after or args.key_pub != SIGNING_KEY_PUB:
             parser.error("RP2350-only protection options are not allowed on S3")
         if args.keep_jtag:
@@ -649,10 +651,10 @@ def parser_and_args(argv):
                 parser.error("S3 apply requires an explicit --port")
             if requested & {"hmac-root", "secure-boot"} and args.flash_mib is None:
                 parser.error("S3 hmac-root/secure-boot apply requires --flash-mib")
-    elif args.port or args.flash_mib is not None or args.keep_jtag:
-        parser.error("--port, --flash-mib, and --keep-jtag are S3-only")
+    elif args.port or args.flash_mib == 8 or args.keep_jtag:
+        parser.error("RP2350 supports 2 or 4 MiB without --port or --keep-jtag")
     if (args.resume_provision or args.snapshot_after or args.confirm_irreversible_otp_burn or
-            args.port or args.flash_mib is not None) and action != "apply":
+            args.port or (args.board == "esp32-s3" and args.flash_mib is not None)) and action != "apply":
         parser.error("programming options require --only apply")
     if args.keep_swd and action == "snapshot":
         parser.error("--keep-swd only applies to planning or applying Plan A")

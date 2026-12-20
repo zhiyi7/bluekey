@@ -6,8 +6,7 @@
 #include "esp_app_format.h"
 
 enum {
-    BLUEKEY_LAYOUT_SINGLE_APP = 5,
-    BLUEKEY_LAYOUT_FACTORY_4M = 6,
+    BLUEKEY_LAYOUT_FACTORY = 6,
     BLUEKEY_IMAGE_APPLICATION = 1,
 };
 
@@ -38,7 +37,7 @@ _Static_assert(sizeof(bluekey_image_header) == 332, "BlueKey image header size c
         .magic = {'B', 'K', 'I', 'M'}, \
         .version = 1, \
         .role = BLUEKEY_IMAGE_APPLICATION, \
-        .layout = BLUEKEY_FLASH_MIB == 4 ? BLUEKEY_LAYOUT_FACTORY_4M : BLUEKEY_LAYOUT_SINGLE_APP, \
+        .layout = BLUEKEY_LAYOUT_FACTORY, \
         .min_flash = BLUEKEY_FLASH_MIB * 1024 * 1024, \
         .compat_id = compatibility_id, \
     }

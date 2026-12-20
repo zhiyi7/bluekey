@@ -130,9 +130,6 @@ jobs:
             cp "$SRC/bluekey.signed.bin" "$OUT/${PREFIX}-app.bin"
           fi
           cp "$SRC/partition_table/partition-table.bin" "$OUT/${PREFIX}-partition-table.bin"
-          if [ "$MIB" = "8" ]; then
-            cp "$SRC/ota_data_initial.bin" "$OUT/${PREFIX}-ota_data_initial.bin"
-          fi
 
       - uses: actions/upload-artifact@v4
         with:
@@ -140,12 +137,13 @@ jobs:
           path: out/s3-${{ matrix.flash_mib }}m-${{ matrix.mode }}
 
   build-rp2350:
-    name: Build RP2350-Zero (4 MiB, ${{ matrix.mode }})
+    name: Build RP2350-Zero (${{ matrix.flash_mib }} MiB, ${{ matrix.mode }})
     needs: meta
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
+        flash_mib: [2, 4]
         mode: [signed, unsigned]
     steps:
       - name: Checkout bluekey
@@ -176,14 +174,14 @@ jobs:
 
       - name: Install RP2350 SDK sources
         working-directory: bluekey
-        run: python3 tools/bluekey_device.py --board rp2350 --picotool /usr/local/bin/picotool --only sdk-install
+        run: python3 tools/bluekey_device.py --board rp2350 --flash-mib ${{ matrix.flash_mib }} --picotool /usr/local/bin/picotool --only sdk-install
 
       - name: Build RP2350-Zero (unsigned)
         if: matrix.mode == 'unsigned'
         working-directory: bluekey
         run: |
           set -euo pipefail
-          python3 tools/bluekey_device.py --board rp2350 --picotool /usr/local/bin/picotool \
+          python3 tools/bluekey_device.py --board rp2350 --flash-mib ${{ matrix.flash_mib }} --picotool /usr/local/bin/picotool \
             --build-dir "$PWD/firmware/build/rp2350-zero-unsigned" --only sdk-check,build
           /usr/local/bin/picotool uf2 convert firmware/build/rp2350-zero-unsigned/bluekey_rp2350_zero.elf \
             firmware/build/rp2350-zero-unsigned/bluekey_rp2350_zero.uf2 --abs-block 0x100fff00
@@ -200,7 +198,7 @@ jobs:
           printf '%s' "$BLUEKEY_COMMUNITY_RP2350_SIGNING_KEY" | \
             BLUEKEY_RP2350_SIGNING_KEY=- \
             BLUEKEY_RP2350_SIGNING_PUBKEY="$PUB" \
-            python3 tools/bluekey_device.py --board rp2350 --picotool /usr/local/bin/picotool \
+            python3 tools/bluekey_device.py --board rp2350 --flash-mib ${{ matrix.flash_mib }} --picotool /usr/local/bin/picotool \
               --build-dir "$PWD/firmware/build/rp2350-zero-signed" --only sdk-check,build,sign,verify
 
       - name: Stage flat release asset
@@ -208,18 +206,18 @@ jobs:
           set -euo pipefail
           TAG="${{ needs.meta.outputs.tag }}"
           MODE="${{ matrix.mode }}"
-          OUT="$GITHUB_WORKSPACE/out/rp2350-4m-${MODE}"
+          OUT="$GITHUB_WORKSPACE/out/rp2350-${{ matrix.flash_mib }}m-${MODE}"
           mkdir -p "$OUT"
           if [ "$MODE" = "unsigned" ]; then
-            cp "$GITHUB_WORKSPACE/bluekey/firmware/build/rp2350-zero-unsigned/bluekey_rp2350_zero.uf2" "$OUT/bluekey-${TAG}-rp2350-zero-4m-unsigned.uf2"
+            cp "$GITHUB_WORKSPACE/bluekey/firmware/build/rp2350-zero-unsigned/bluekey_rp2350_zero.uf2" "$OUT/bluekey-${TAG}-rp2350-zero-${{ matrix.flash_mib }}m-unsigned.uf2"
           else
-            cp "$GITHUB_WORKSPACE/bluekey/firmware/build/rp2350-zero-signed/bluekey_rp2350_zero.signed.uf2" "$OUT/bluekey-${TAG}-rp2350-zero-4m-signed.uf2"
+            cp "$GITHUB_WORKSPACE/bluekey/firmware/build/rp2350-zero-signed/bluekey_rp2350_zero.signed.uf2" "$OUT/bluekey-${TAG}-rp2350-zero-${{ matrix.flash_mib }}m-signed.uf2"
           fi
 
       - uses: actions/upload-artifact@v4
         with:
-          name: rp2350-4m-${{ matrix.mode }}
-          path: out/rp2350-4m-${{ matrix.mode }}
+          name: rp2350-${{ matrix.flash_mib }}m-${{ matrix.mode }}
+          path: out/rp2350-${{ matrix.flash_mib }}m-${{ matrix.mode }}
 
   publish:
     name: Publish GitHub Release & Trigger Web Flasher
@@ -252,16 +250,15 @@ jobs:
                   p = f"bluekey-{tag}-esp32-s3-{mib}m-{mode}"
                   files = [
                       {"role": "bootloader", "name": f"{p}-bootloader.bin", "address": 0x0, "sha256": sha(f"{p}-bootloader.bin")},
-                      {"role": "partition_table", "name": f"{p}-partition-table.bin", "address": 0xF000 if mib == 4 else 0x10000, "sha256": sha(f"{p}-partition-table.bin")},
+                      {"role": "partition_table", "name": f"{p}-partition-table.bin", "address": 0xF000, "sha256": sha(f"{p}-partition-table.bin")},
                   ]
-                  if mib == 8:
-                      files.append({"role": "otadata", "name": f"{p}-ota_data_initial.bin", "address": 0x1D000, "sha256": sha(f"{p}-ota_data_initial.bin")})
-                  files.append({"role": "app", "name": f"{p}-app.bin", "address": 0x10000 if mib == 4 else 0x20000, "sha256": sha(f"{p}-app.bin")})
+                  files.append({"role": "app", "name": f"{p}-app.bin", "address": 0x10000, "sha256": sha(f"{p}-app.bin")})
                   builds.append({"board": "esp32-s3", "flash_mib": mib, "identity": "bluekey", "profile": "production", "signed": signed, "built_at_utc": now, "files": files})
 
-          for mode, signed in (("signed", True), ("unsigned", False)):
-              fn = f"bluekey-{tag}-rp2350-zero-4m-{mode}.uf2"
-              builds.append({"board": "rp2350-zero", "flash_mib": 4, "identity": "bluekey", "profile": "release", "signed": signed, "built_at_utc": now, "files": [{"role": "uf2", "name": fn, "sha256": sha(fn)}]})
+          for mib in (2, 4):
+              for mode, signed in (("signed", True), ("unsigned", False)):
+                  fn = f"bluekey-{tag}-rp2350-zero-{mib}m-{mode}.uf2"
+                  builds.append({"board": "rp2350-zero", "flash_mib": mib, "identity": "bluekey", "profile": "release", "signed": signed, "built_at_utc": now, "files": [{"role": "uf2", "name": fn, "sha256": sha(fn)}]})
 
           manifest = {"schema_version": 1, "version": tag, "channel": "stable", "commit": commit, "built_at_utc": now, "builds": builds}
           (root / "release-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")

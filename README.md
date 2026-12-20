@@ -15,7 +15,7 @@ Turn a common development board into a pocket security key: plug it into USB for
 
 Don't want to set up a build toolchain? Open the **[BlueKey Web Flasher](https://bluekey-flasher.zhiyi-25c.workers.dev)** (Chrome / Edge or another Chromium-based browser recommended) to flash directly from your browser:
 
-1. Pick your board and flash size: **ESP32-S3 SuperMini (4 MiB / 8 MiB)** or **RP2350-Zero (4 MiB)**.
+1. Pick your board and flash size: **ESP32-S3 SuperMini (4 MiB / 8 MiB)** or **RP2350-Zero (2 MiB / 4 MiB)**.
 2. Put the board into download mode:
    - **ESP32-S3**: Hold `BOOT` → briefly press `RESET` → release `BOOT`, then select the device over Web Serial. Choose **Full Partition Flash (First Time)** for blank or non-BlueKey boards, or **App Firmware Only (Update & Keep Data)** when updating an existing BlueKey layout.
    - **RP2350-Zero**: Hold `BOOTSEL` while plugging in USB until the `RP2350` drive mounts, then write directly from the browser (or download the `.uf2` file and drag it onto the drive).
@@ -72,7 +72,7 @@ See [Security Architecture & Data Protection](SECURITY.md) for full details.
 | Board | Notes |
 | --- | --- |
 | **Recommended: [NoLogo ESP32-S3 SuperMini](docs/design/platforms/esp32-s3/README.md)** | Touch support, dual USB & BLE, 4 MiB (default) or 8 MiB flash, `BOOT` on GPIO0, status LED on GPIO48 |
-| **Alternative: [Waveshare RP2350-Zero](docs/design/platforms/rp2350/bluekey-production-protection-design.md)** | Great if you already own one for USB-only use; 4 MiB external flash (prefer revision A4 for physical protection) |
+| **Alternative: [Waveshare RP2350-Zero](docs/design/platforms/rp2350/bluekey-production-protection-design.md)** | Great if you already own one for USB-only use; 2 or 4 MiB external flash (prefer revision A4 for physical protection) |
 
 **No soldering is required to start** — both boards confirm requests with the built-in `BOOT` button. Adding a simple touch electrode on the ESP32-S3 (GPIO7 by default) gives a tap-to-confirm experience close to YubiKey 5C. Just bring a USB data cable.
 

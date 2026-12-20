@@ -2,11 +2,11 @@
 
 ## 1. 目标与定位
 
-本方案面向 Waveshare RP2350-Zero （基线为 Pico SDK 2.2.0、4 MiB 外部 QSPI Flash、纯 USB 形态）。
+本方案面向 Waveshare RP2350-Zero （基线为 Pico SDK 2.2.0、2 或 4 MiB 外部 QSPI Flash、纯 USB 形态）。
 
 - **一次性开通不是常规步骤。** 只有用户明确要求给这块 RP2350 板开启保护、确认目标设备和写入范围后，才可单独执行 OTP 开通工具。安装、普通构建、签名、刷写、升级、首次开机和测试都不会调用该工具，也不会烧写永久位。RP2350 没有运行时换成硬件根的流程；已开通的设备仍可用受信任密钥签名后，通过 BOOTSEL（UF2）或 `picotool` 更新。
 - **USB OTP 槽触发**：短按 BOOT 输出槽 1 的静态密码；按住 BOOT 满 3 秒输出槽 2，不用等松开。
-- **单槽布局 + 免按键自动线刷**：保留现有单槽 Flash 布局（前 1 MiB 主固件 + 后 3 MiB LittleFS Vault 与智能卡存储），不做 A/B 固件槽或 TBYB；这与 Vault 换密的 A/B 数据区无关。保留 BOOTSEL USB（MSD + PICOBOOT）及应用内 CTAPHID 自动切 BOOTSEL 命令（`0x50`），实现全自动免按键线刷。
+- **单槽布局 + 免按键自动线刷**：保留现有单槽 Flash 布局（前 1 MiB 主固件 + 后 1 或 3 MiB LittleFS Vault 与智能卡存储），不做 A/B 固件槽或 TBYB；这与 Vault 换密的 A/B 数据区无关。保留 BOOTSEL USB（MSD + PICOBOOT）及应用内 CTAPHID 自动切 BOOTSEL 命令（`0x50`），实现全自动免按键线刷。
 - **记录保护与跨平台复用**：用户秘密和设置通过公共记录层认证加密，不要求所有非秘密元数据保密。RP2350 和 ESP32-S3 的 Vault 均使用 LittleFS；记录选钥和 OATH 独立密码保护见[存储与恢复边界](../../bluekey%20layer%20design.md#26-存储与恢复边界)。
 
 ## 2. 硬件安全边界与方案 A
@@ -48,8 +48,8 @@ PIV、OpenPGP、U2F 和 YubiOTP 的敏感对象使用各自范围的认证加密
   - **只编译**：`--only build`。夹具用对应的 `--ccid-fixture`、`--oath-fixture`、`--piv-fixture` 或 `--openpgp-fixture`，并指定单独的 `--build-dir`。追加 `--disable-usb-bootsel` 可移除应用内切 BOOTSEL 命令。
   - **签名和验签**：`--only sign,verify`。重编后旧签名清单失效；签名工具生成的临时摘要描述文件只在宿主机校验，不发送给板子。
   - **只读板信息**：`--only device-info --serial <16位ROM序列号>`，验证 ROM 身份和 Flash 容量。
-  - **刷写并重启**：`--only flash,reboot --serial <16位ROM序列号> --application-serial <8位应用序列号>`。已在 BOOTSEL 时省略应用序列号。刷写会核对签名产物、前后只读 OTP 和 Flash 写入，保留后 3 MiB Vault；省略 `reboot` 则留在 BOOTSEL；可以单独 `--only reboot --serial <16位ROM序列号>` 用 PICOBOOT 重启，`--application-serial` 可验证启动。确认仍留在 BOOTSEL 时才松开 BOOT 并按 RESET。
-  - **单独清库**：`--only erase-data --serial <16位ROM序列号> --confirm-erase-user-data`，只擦后 3 MiB，核对读回，不改应用或 OTP，不重启。
+  - **刷写并重启**：`--only flash,reboot --serial <16位ROM序列号> --application-serial <8位应用序列号>`。已在 BOOTSEL 时省略应用序列号。刷写会核对签名产物、前后只读 OTP 和 Flash 写入，保留后 1 或 3 MiB Vault；省略 `reboot` 则留在 BOOTSEL；可以单独 `--only reboot --serial <16位ROM序列号>` 用 PICOBOOT 重启，`--application-serial` 可验证启动。确认仍留在 BOOTSEL 时才松开 BOOT 并按 RESET。
+  - **单独清库**：`--only erase-data --serial <16位ROM序列号> --confirm-erase-user-data`，只擦后 1 或 3 MiB，核对读回，不改应用或 OTP，不重启。
 - **回归**：`python3 tools/bluekey_regression.py --only rp-security-host,rp-ccid-host`；PIV、OpenPGP、OTP 槽和 U2F 报文用 `--only host`。实机 U2F 注册与签名用 `--only usb-fido -- --serial <应用序列号> --u2f-touch`。
 
 ## 6. 实机开通门槛

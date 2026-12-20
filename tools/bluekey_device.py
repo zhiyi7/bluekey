@@ -75,8 +75,8 @@ def config(args):
         else:
             print("Generated SDK configuration is only retained between build and sign.")
     else:
-        print(f"RP2350-Zero: {args.build_dir}, 4 MiB, Pico SDK Release")
-        print("Application: first 1 MiB; user data: final 3 MiB")
+        print(f"RP2350-Zero: {args.build_dir}, {args.flash_mib} MiB, Pico SDK Release")
+        print(f"Application: first 1 MiB; user data: final {args.flash_mib - 1} MiB")
         generated = args.build_dir / "CMakeCache.txt"
         if generated.is_file():
             for line in generated.read_text().splitlines():
@@ -131,7 +131,7 @@ def clean(directory):
     if directory.is_symlink() or directory.parent.resolve() != OUT.resolve():
         raise ValueError("clean only removes a named direct child of firmware/build (not symlinks or dependency caches)")
     name = directory.name
-    safe_names = {"rp2350-zero", "rp2350-zero-ccid-fixture", "rp2350-zero-oath-fixture",
+    safe_names = {"rp2350-zero", "rp2350-zero-2m", "rp2350-zero-ccid-fixture", "rp2350-zero-oath-fixture",
                   "rp2350-zero-piv-fixture", "rp2350-zero-openpgp-fixture", "rp2350-zero-card-app-fixture"}
     safe_names.update(s3.standard_build_name(profile, capacity, unsigned=unsigned)
                       for profile in ("production", "development") for capacity in (4, 8)
@@ -153,7 +153,7 @@ def parser_and_args(argv=None):
     parser.add_argument("--board", required=True, choices=("esp32-s3", "rp2350"))
     step_arguments(parser)
     parser.add_argument("--profile", choices=("production", "development"))
-    parser.add_argument("--flash-mib", type=int, choices=(4, 8))
+    parser.add_argument("--flash-mib", type=int, choices=(2, 4, 8))
     parser.add_argument("--unsigned", action="store_true",
                         help="S3 only: build and verify without Secure Boot signing or signature checks")
     parser.add_argument("--port", help="exact S3 ROM serial-device path")
@@ -162,7 +162,7 @@ def parser_and_args(argv=None):
     parser.add_argument("--confirm-erase-user-data", action="store_true")
     parser.add_argument("--confirm-clean-build", action="store_true")
     parser.add_argument("--picotool", default=str(rp.DEFAULT_PICOTOOL) if rp.DEFAULT_PICOTOOL.exists() else "picotool")
-    parser.add_argument("--build-dir", type=Path, default=rp.BUILD)
+    parser.add_argument("--build-dir", type=Path)
     parser.add_argument("--pico-sdk", type=Path, default=RP_DEPS / "pico-sdk")
     parser.add_argument("--psa-crypto", type=Path, default=RP_DEPS / "tf-psa-crypto")
     parser.add_argument("--littlefs", type=Path, default=RP_DEPS / "littlefs")
@@ -182,8 +182,14 @@ def parser_and_args(argv=None):
         parser.error(S3_MANUAL_RESET)
     plan = steps(args, parser, ordered, ())
     selected = set(plan)
-    if args.board == "rp2350" and (args.flash_mib is not None or args.profile is not None or args.unsigned):
-        parser.error("RP2350 has a fixed 4 MiB Pico SDK Release build; omit the S3 build selectors")
+    if args.board == "rp2350":
+        args.flash_mib = args.flash_mib or 4
+        if args.flash_mib not in (2, 4) or args.profile is not None or args.unsigned:
+            parser.error("RP2350 requires 2 or 4 MiB and Pico SDK Release without S3 profile/unsigned flags")
+    elif args.flash_mib == 2:
+        parser.error("ESP32-S3 requires 4 or 8 MiB")
+    if args.build_dir is None:
+        args.build_dir = rp.BUILD_2M if args.flash_mib == 2 else rp.BUILD
     if args.board == "esp32-s3" and args.unsigned and "sign" in selected:
         parser.error("S3 --unsigned cannot be combined with sign")
     if args.board == "esp32-s3" and selected & {"config", "build", "sign", "verify", "clean", "web-flash"}:
@@ -210,7 +216,7 @@ def parser_and_args(argv=None):
         parser.error("clean requires --confirm-clean-build")
     args.build_dir = args.build_dir.absolute()
     fixture = any(getattr(args, f"{name}_fixture") for name in ("ccid", "oath", "piv", "openpgp"))
-    if args.board == "rp2350" and fixture and args.build_dir.resolve() == rp.BUILD:
+    if args.board == "rp2350" and fixture and args.build_dir.resolve() in (rp.BUILD, rp.BUILD_2M):
         parser.error("RP2350 fixtures require a separate --build-dir")
     args.key_path, args.key_pub = rp.SIGNING_KEY, rp.SIGNING_KEY_PUB
     return parser, args, plan
