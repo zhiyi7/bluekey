@@ -1,0 +1,12 @@
+{
+  "vid": "0x1209",
+  "pid_fido": "0x0001",
+  "pid_fido_ccid": "0x0002",
+  "pid_otp_fido_ccid": "0x0003",
+  "bcd_device": "0x0100",
+  "manufacturer": "BlueKey",
+  "product_fido": "BlueKey FIDO Security Key",
+  "product_fido_ccid": "BlueKey FIDO+CCID",
+  "product_otp_fido_ccid": "BlueKey OTP+FIDO+CCID",
+  "ccid_fixture_name": "BlueKey CCID Fixture"
+}

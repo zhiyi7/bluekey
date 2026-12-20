@@ -1,0 +1,25 @@
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include "auth/ctap_context.h"
+
+bool usb_fido_u2f_admitted(bool enabled, bool vault_available, bool reset_in_progress);
+bool usb_management_bootloader_admitted(bool reset_in_progress);
+bool usb_fido_device_info_ready(void);
+bool usb_fido_cbor_admitted(void);
+bool usb_fido_u2f_request_admitted(void);
+bool usb_management_enter_bootloader(void);
+void bluekey_usb_fido_wink(void);
+bool bluekey_usb_fido_link_reset_pending(void);
+
+bool bluekey_usb_interaction_busy(void);
+bool bluekey_usb_fido_cancelled(void *context);
+void bluekey_usb_fido_startup_window(int64_t boot_time);
+void bluekey_usb_fido_open_channel(size_t slot);
+void bluekey_usb_fido_clear_channels(void);
+ctap_ui bluekey_usb_fido_context(size_t slot, uint16_t max_frame);
+void bluekey_usb_fido_expire_grants(int64_t now);
+/* Called by either peer while it holds application ownership. */
+size_t usb_fido_pin_cache_capacity(void);
+size_t usb_fido_pin_caches(ctap_pin_cache *out, size_t capacity);

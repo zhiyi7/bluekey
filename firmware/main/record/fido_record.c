@@ -1,0 +1,139 @@
+#include "bluekey_record_namespace.h"
+#include "fido_record.h"
+#include "record_utils.h"
+#include "mbedtls/platform_util.h"
+#include <string.h>
+
+static const char config_path[] = BLUEKEY_RECORD_NS_STATE "/fido_cfg";
+static const char blob_path[] = BLUEKEY_RECORD_NS_STATE "/fido_lblob";
+static const char ppuat_path[] = BLUEKEY_RECORD_NS_STATE "/fido_ppuat";
+static const char nr_path[] = BLUEKEY_RECORD_NS_STATE "/fido_nr";
+
+bluekey_result fido_config_find_unique(fido_config_data *out)
+{
+    if (!out) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    uint8_t wire[3];
+    vault_item_key key = {0};
+    bluekey_result rc = record_prepare_root_key(BK_SCOPE_FIDO, NULL, &key);
+    if (rc == BLUEKEY_OK) rc = record_read_exact(config_path, &key, wire, sizeof(wire),
+        BLUEKEY_ERR_FIDO_CONFIG_NOT_FOUND);
+    mbedtls_platform_zeroize(&key, sizeof(key));
+    if (rc != BLUEKEY_OK) return rc;
+    if (wire[0] != 1 || (wire[1] & ~3u)) return BLUEKEY_ERR_RECORD_FORMAT_INVALID;
+    *out = (fido_config_data){.force_always_uv = (wire[1] & 1u) != 0,
+        .force_pin_change = (wire[1] & 2u) != 0, .min_pin_length = wire[2]};
+    return BLUEKEY_OK;
+}
+
+bluekey_result fido_config_upsert(const fido_config_data *data)
+{
+    if (!data) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    const uint8_t wire[] = {1, (uint8_t)(data->force_always_uv | (data->force_pin_change << 1)),
+        data->min_pin_length};
+    vault_item_key key = {0};
+    bluekey_result rc = record_prepare_root_key(BK_SCOPE_FIDO, NULL, &key);
+    if (rc == BLUEKEY_OK) rc = vault_write_item(config_path, &key, wire, sizeof(wire));
+    mbedtls_platform_zeroize(&key, sizeof(key));
+    return rc;
+}
+
+bluekey_result fido_large_blob_find_unique(const vault_record_context *storage,
+    uint8_t *out, size_t capacity, size_t *out_length)
+{
+    if (!storage || !storage->record_key || !out_length || (!out && capacity))
+        return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (capacity > FIDO_LARGE_BLOB_MAX_BYTES) capacity = FIDO_LARGE_BLOB_MAX_BYTES;
+    const bluekey_result rc = vault_read_item_limited(blob_path, storage->record_key, out, capacity, FIDO_LARGE_BLOB_MAX_BYTES, out_length);
+    if (rc == BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND) return BLUEKEY_ERR_FIDO_LARGE_BLOB_NOT_FOUND;
+    if ((rc == BLUEKEY_OK || rc == BLUEKEY_ERR_BUFFER_TOO_SMALL) && *out_length > FIDO_LARGE_BLOB_MAX_BYTES) {
+        *out_length = 0;
+        return BLUEKEY_ERR_RECORD_FORMAT_INVALID;
+    }
+    return rc;
+}
+
+bluekey_result fido_large_blob_upsert(const vault_record_context *storage, const uint8_t *data, size_t length)
+{
+    if (!storage || !storage->record_key || !data || !length) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (length > FIDO_LARGE_BLOB_MAX_BYTES) return BLUEKEY_ERR_FIDO_LARGE_BLOB_SIZE_LIMIT_EXCEEDED;
+    return vault_write_item(blob_path, storage->record_key, data, length);
+}
+
+enum { PPUAT_SIZE = 115, PPUAT_GENERATION = 3, PPUAT_BINDING = 19,
+       PPUAT_TOKEN = 51, PPUAT_ID = 83, PPUAT_CREDENTIAL_STATE = 99 };
+
+bluekey_result fido_ppuat_find_unique(fido_ppuat_data *out)
+{
+    if (!out) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    uint8_t wire[PPUAT_SIZE];
+    vault_item_key key = {0};
+    bluekey_result rc = record_prepare_root_key(BK_SCOPE_FIDO, NULL, &key);
+    if (rc == BLUEKEY_OK) rc = record_read_exact(ppuat_path, &key, wire, sizeof(wire), BLUEKEY_ERR_FIDO_PPUAT_NOT_FOUND);
+    mbedtls_platform_zeroize(&key, sizeof(key));
+    if (rc == BLUEKEY_OK && (wire[0] != 1 || wire[2] > 1)) rc = BLUEKEY_ERR_RECORD_FORMAT_INVALID;
+    if (rc == BLUEKEY_OK) {
+        out->flags = wire[1]; out->area = wire[2];
+        memcpy(out->generation, wire + PPUAT_GENERATION, sizeof(out->generation));
+        memcpy(out->pin_binding, wire + PPUAT_BINDING, sizeof(out->pin_binding));
+        memcpy(out->ppuat, wire + PPUAT_TOKEN, sizeof(out->ppuat));
+        memcpy(out->identifier, wire + PPUAT_ID, sizeof(out->identifier));
+        memcpy(out->credential_state, wire + PPUAT_CREDENTIAL_STATE, sizeof(out->credential_state));
+    }
+    mbedtls_platform_zeroize(wire, sizeof(wire));
+    return rc;
+}
+
+bluekey_result fido_ppuat_upsert(const fido_ppuat_data *data)
+{
+    if (!data || data->area > 1) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    uint8_t wire[PPUAT_SIZE] = {1, data->flags, data->area};
+    memcpy(wire + PPUAT_GENERATION, data->generation, sizeof(data->generation));
+    memcpy(wire + PPUAT_BINDING, data->pin_binding, sizeof(data->pin_binding));
+    memcpy(wire + PPUAT_TOKEN, data->ppuat, sizeof(data->ppuat));
+    memcpy(wire + PPUAT_ID, data->identifier, sizeof(data->identifier));
+    memcpy(wire + PPUAT_CREDENTIAL_STATE, data->credential_state, sizeof(data->credential_state));
+    vault_item_key key = {0};
+    bluekey_result rc = record_prepare_root_key(BK_SCOPE_FIDO, NULL, &key);
+    if (rc == BLUEKEY_OK) rc = vault_write_item(ppuat_path, &key, wire, sizeof(wire));
+    mbedtls_platform_zeroize(&key, sizeof(key));
+    mbedtls_platform_zeroize(wire, sizeof(wire));
+    return rc;
+}
+
+bluekey_result fido_nr_find_unique(vault_item_key *out)
+{
+    if (!out) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    vault_item_key record;
+    vault_item_key key = {0};
+    bluekey_result rc = record_prepare_root_key(BK_SCOPE_FIDO, NULL, &key);
+    if (rc == BLUEKEY_OK) rc = record_read_exact(nr_path, &key, record.bytes, sizeof(record.bytes),
+        BLUEKEY_ERR_FIDO_NR_KEY_NOT_FOUND);
+    mbedtls_platform_zeroize(&key, sizeof(key));
+    if (rc == BLUEKEY_OK) *out = record;
+    mbedtls_platform_zeroize(&record, sizeof(record));
+    return rc;
+}
+
+bluekey_result fido_nr_create(const vault_item_key *prepared_key)
+{
+    if (!prepared_key) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    const bluekey_result exists = vault_item_exists(nr_path);
+    if (exists != BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND)
+        return exists == BLUEKEY_OK ? BLUEKEY_ERR_ALREADY_EXISTS : exists;
+    vault_item_key key = {0};
+    bluekey_result rc = record_prepare_root_key(BK_SCOPE_FIDO, NULL, &key);
+    if (rc == BLUEKEY_OK) rc = vault_write_item(nr_path, &key, prepared_key->bytes, sizeof(prepared_key->bytes));
+    mbedtls_platform_zeroize(&key, sizeof(key));
+    return rc;
+}
+
+bluekey_result fido_fixed_delete(fido_fixed_record kind)
+{
+    switch (kind) {
+        case FIDO_RECORD_CONFIG: return vault_delete_item(config_path);
+        case FIDO_RECORD_LARGE_BLOB: return vault_delete_item(blob_path);
+        case FIDO_RECORD_PPUAT: return vault_delete_item(ppuat_path);
+        case FIDO_RECORD_NR_KEY: return vault_delete_item(nr_path);
+    }
+    return BLUEKEY_ERR_INVALID_ARGUMENT;
+}

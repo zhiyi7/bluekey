@@ -1,0 +1,138 @@
+#include "usb_ccid.h"
+#include "protocol/usb_ccid_service.h"
+#include "device/usbd_pvt.h"
+
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+static const uint8_t descriptors[] = { BLUEKEY_CCID_DESCRIPTOR };
+static const usbd_class_driver_t *driver;
+static uint8_t *receive;
+static uint8_t reply[CCID_MESSAGE_BYTES];
+static uint16_t reply_length;
+static unsigned interrupt_count;
+static bool fail_next_ccid_in;
+
+void mbedtls_platform_zeroize(void *data, size_t size) { memset(data, 0, size); }
+
+bool usb_endpoint_open(uint8_t port, const uint8_t *descriptor)
+{
+    const tusb_desc_endpoint_t *endpoint = (const tusb_desc_endpoint_t *)descriptor;
+    return port == 0 && (endpoint->bEndpointAddress == CCID_OUT || endpoint->bEndpointAddress == CCID_IN ||
+                         endpoint->bEndpointAddress == CCID_INTERRUPT);
+}
+
+bool usbd_edpt_busy(uint8_t port, uint8_t endpoint) { (void)port; (void)endpoint; return false; }
+bool usbd_edpt_stalled(uint8_t port, uint8_t endpoint) { (void)port; (void)endpoint; return false; }
+
+bool usb_endpoint_transfer(uint8_t port, uint8_t endpoint, uint8_t *data, uint16_t length)
+{
+    assert(port == 0);
+    switch (endpoint) {
+        case CCID_OUT:
+            assert(length == CCID_PACKET_BYTES && !receive);
+            receive = data;
+            return true;
+        case CCID_IN:
+            if (fail_next_ccid_in) {
+                fail_next_ccid_in = false;
+                return false;
+            }
+            assert(length <= sizeof(reply));
+            if (length) memcpy(reply, data, length);
+            reply_length = length;
+            return true;
+        case CCID_INTERRUPT:
+            assert(length == 2 && data[0] == 0x50 && data[1] == 3);
+            interrupt_count++;
+            return true;
+        default: return false;
+    }
+}
+
+bool usb_endpoint_ready(uint8_t port, uint8_t endpoint)
+{ return !usbd_edpt_busy(port, endpoint) && !usbd_edpt_stalled(port, endpoint); }
+
+static void deliver(const uint8_t *message, size_t length)
+{
+    reply_length = 0;
+    while (length) {
+        const size_t size = length > CCID_PACKET_BYTES ? CCID_PACKET_BYTES : length;
+        assert(receive);
+        memcpy(receive, message, size);
+        receive = NULL;
+        assert(driver->xfer_cb(0, CCID_OUT, XFER_RESULT_SUCCESS, size));
+        length -= size;
+        message += size;
+    }
+    assert(reply_length == 0);
+}
+
+static void send(const uint8_t *message, size_t length)
+{
+    deliver(message, length);
+    usb_ccid_poll();
+}
+
+static void expect(uint8_t type, uint8_t sequence, uint8_t status, uint8_t error, const uint8_t *payload, size_t size)
+{
+    assert(reply_length == CCID_USB_HEADER_BYTES + size && reply[0] == type && reply[1] == size);
+    assert(reply[6] == sequence && reply[7] == status && reply[8] == error);
+    assert(size == 0 || !memcmp(reply + CCID_USB_HEADER_BYTES, payload, size));
+    assert(driver->xfer_cb(0, CCID_IN, XFER_RESULT_SUCCESS, reply_length));
+}
+
+int main(void)
+{
+    uint8_t count = 0;
+    driver = usbd_app_driver_get_cb(&count);
+    assert(count == 1 && sizeof(descriptors) == CCID_DESCRIPTOR_BYTES);
+    driver->init();
+    assert(driver->open(0, (const tusb_desc_interface_t *)descriptors, sizeof(descriptors)) == sizeof(descriptors));
+    assert(interrupt_count == 1);
+    uint8_t status[10] = {0x65, 0, 0, 0, 0, 0, 1};
+    send(status, sizeof(status));
+    expect(0x81, 1, 1, 0, NULL, 0);
+    status[5] = 1;
+    send(status, sizeof(status));
+    expect(0x81, 1, 0x42, 5, NULL, 0);
+    uint8_t power[10] = {0x62, 0, 0, 0, 0, 0, 2};
+    const uint8_t atr[] = {0x3b, 0x80, 0x01, 0x81};
+    send(power, sizeof(power));
+    expect(0x80, 2, 0, 0, atr, sizeof(atr));
+    uint8_t selection[79] = {0x6f, 69, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0xa4, 4, 0, 64};
+    const uint8_t unknown[] = {0x6a, 0x82};
+    send(selection, sizeof(selection));
+    expect(0x80, 3, 0, 0, unknown, sizeof(unknown));
+    fail_next_ccid_in = true;
+    selection[6] = 4;
+    send(selection, sizeof(selection));
+    assert(!fail_next_ccid_in && receive != NULL);
+    selection[6] = 5;
+    send(selection, sizeof(selection));
+    expect(0x80, 5, 0, 0, unknown, sizeof(unknown));
+    selection[6] = 3;
+    selection[1] = 6;
+    selection[2] = 1;
+    send(selection, sizeof(selection));
+    expect(0x80, 3, 0x40, 1, NULL, 0);
+    usb_ccid_suspend();
+    usb_ccid_resume();
+    assert(interrupt_count == 2);
+    selection[1] = 69;
+    selection[2] = 0;
+    send(selection, sizeof(selection));
+    expect(0x80, 3, 0x41, 0xfe, NULL, 0);
+    deliver(status, sizeof(status)); /* Complete frame is queued, but not interpreted. */
+    assert(usb_ccid_pending());
+    receive = NULL;
+    driver->reset(0);
+    usb_ccid_poll();
+    assert(!reply_length && !usb_ccid_pending());
+    assert(driver->open(0, (const tusb_desc_interface_t *)descriptors, sizeof(descriptors)) == sizeof(descriptors));
+    status[5] = 0;
+    send(status, sizeof(status));
+    expect(0x81, 1, 1, 0, NULL, 0);
+    puts("PASS CCID descriptor, slot, power, fragmented APDU, malformed length and suspend/reset host fixture");
+}

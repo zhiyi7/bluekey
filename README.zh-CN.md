@@ -1,0 +1,87 @@
+# BlueKey
+
+[English](README.md) · [简体中文](README.zh-CN.md)
+
+**兼容 YubiKey 5C 的开源硬件安全密钥，日常使用体验接近 YubiKey 5C。**
+
+把一块常见的开发板变成你的随身安全密钥：插上 USB 即可使用通行密钥（Passkey）、U2F、动态验证码（TOTP）、PIV / OpenPGP 智能卡与双 USB OTP 槽；在 **Windows 上还可以直接连接蓝牙当 Passkey 用**。
+
+- **优先推荐 ESP32-S3 SuperMini**：原生支持电容触摸确认，手感与日常体验最接近 YubiKey 5C，同时提供 USB 与蓝牙（BLE）双栈能力。
+- **手头有 RP2350-Zero 也可以直接用**：同样支持完整的 USB 安全密钥功能，一根 USB 数据线 + 板载按键即可开始。
+
+---
+
+## 核心亮点
+
+- **协议支持全面**：覆盖 **FIDO2 / WebAuthn（CTAP `FIDO_2_0`、`FIDO_2_1`，USB 支持至 `FIDO_2_3`）** 及常见扩展（`credProtect`、`hmac-secret`、`credBlob`、`largeBlobKey`、`minPinLength`）、**U2F（CTAP1）**、**OATH（TOTP）**、**PIV** 与 **OpenPGP** 智能卡（USB CCID），以及双 **USB OTP** 槽（静态密码与 HMAC 挑战响应）。
+- **兼容 YubiKey 5C，体验自然接近**：围绕 YubiKey 5C / 5.8 的常用协议与操作流程设计，日常登录与管理顺手自然。
+- **支持 Yubico Authenticator / `ykman` 管理**：按[兼容配置说明](docs/design/yubico-compatibility.zh-CN.md)完成本地配置后，可直接使用常见的第三方客户端管理验证码、智能卡与应用开关（与 Yubico 无关联，仅限个人互操作测试）。
+- **支持触摸确认（ESP32-S3）**：轻触电极即可完成物理确认，日常登录与 YubiKey 5C 同样顺手；未接电极时也可直接使用板载 `BOOT` 键。
+- **Windows 蓝牙直连 Passkey**：在 Windows 上可直接通过 BLE 配对使用通行密钥，摆脱线缆束缚。
+- **逐条加密**：敏感记录采用 **AES-256-GCM** 逐条认证加密。需要主 PIN 保护的记录，其加密密钥由 PIN 与设备根密钥共同派生。
+- **正式使用推荐开启硬件级防护**：仅在测试和试用阶段不烧写永久保护位；正式日用时**推荐开启** **Secure Boot**、**eFuse HMAC（ESP32-S3）** 或 **受保护 OTP 页（RP2350）** 作为硬件根密钥，并关闭调试接口。
+- **完全开源、透明可控**：固件、协议定义与回归测试全部开源。无需云端账号，凭据由设备本地加密存储，不依赖第三方云服务，可按需进行本地加密备份。
+
+## 平台与连接方式
+
+| 平台 | 通行密钥（Passkey）连接 | 说明 |
+| --- | --- | --- |
+| **Windows** | **支持蓝牙（BLE）直连**，也支持 USB | 可直接配对蓝牙当 Passkey 使用，也支持有线 USB |
+| **macOS** | **仅支持 USB 连线** | macOS 当前不支持蓝牙连接，插上 USB 即可稳定使用通行密钥、验证码与智能卡功能 |
+| **Linux / 其他** | USB（蓝牙视系统 BLE FIDO 支持而定） | 标准 USB FIDO2 / U2F / CCID 接口 |
+
+## 与 YubiKey 5C 功能对比
+
+| 功能 | YubiKey 5C | ESP32-S3 SuperMini（推荐） | RP2350-Zero（备选） |
+| --- | --- | --- | --- |
+| FIDO2 / WebAuthn 通行密钥 | USB | USB、蓝牙（BLE，Windows 直连） | USB |
+| U2F 二次验证 | USB | USB | USB |
+| OATH 动态验证码（TOTP） | USB | USB | USB |
+| PIV、OpenPGP 智能卡 | USB CCID | USB CCID | USB CCID |
+| 双 USB OTP 槽 | 静态密码、挑战响应 | 静态密码、HMAC 挑战响应 | 静态密码、HMAC 挑战响应 |
+| 触摸确认 | 内置金属触点 | 支持（外接触摸电极，也可使用 `BOOT` 键） | 板载 `BOOT` 键 |
+| NFC | 无 | 无 | 无 |
+| 硬件根密钥与启动保护 | 专用安全芯片 | 推荐开启：eFuse HMAC + Secure Boot + 禁用 JTAG | 推荐开启：OTP 受保护页 + Secure Boot + 禁用 SWD |
+| 开源与可审计 | 闭源 | 开源（Apache-2.0） | 开源（Apache-2.0） |
+
+> 仓库默认使用 [protocol/usb-identity.json](protocol/usb-identity.json) 中的开源测试身份；如需与 Yubico Authenticator / `ykman` 等第三方客户端进行本地互操作测试，请参阅 [Yubico 兼容配置说明](docs/design/yubico-compatibility.zh-CN.md)。
+
+## 安全设计一览
+
+- **逐条加密**：每条敏感记录均使用 **AES-256-GCM**（独立随机 nonce + 认证标签）加密存储在 LittleFS 中。需要主 PIN 保护的记录，其加密密钥由 PIN 与设备根密钥共同派生（PBKDF2-HMAC-SHA-256）。OATH、智能卡和其他应用采用各自的访问控制与密钥保护机制。
+- **抗暴力破解冷却**：连续输错 PIN 时，**错得越多等待时间越长**，断电或重启也清不掉。
+- **应用隔离**：OATH 动态验证码支持独立密码；关键密钥操作与认证请求均需物理按键确认。
+- **正式使用推荐开启硬件级防护**：测试和试用时可以先不开硬件防护，方便随时重刷和调试；正式日用推荐开启 Secure Boot、eFuse HMAC / 受保护 OTP 页并关闭调试接口。
+
+详见 [安全架构与数据保护](SECURITY.zh-CN.md)。
+
+## 硬件选择
+
+| 开发板 | 说明 |
+| --- | --- |
+| **优先：[NoLogo ESP32-S3 SuperMini](docs/design/platforms/esp32-s3/README.md)** | 支持触摸确认、原生 USB 与蓝牙双栈，4 MiB（默认）或 8 MiB Flash，带 GPIO0 `BOOT` 键和 GPIO48 状态灯 |
+| **备选：[Waveshare RP2350-Zero](docs/design/platforms/rp2350/bluekey-production-protection-design.md)** | 手头已有时可直接作为纯 USB 安全密钥使用，4 MiB 外置 Flash；如计划启用芯片级物理保护，优先选择 A4 步进芯片 |
+
+基础使用**无需焊接**，直接用板载 `BOOT` 键即可完成确认；ESP32-S3 外接一根触摸电极（默认 GPIO7）即可获得接近 YubiKey 5C 的轻触体验。另备一根支持数据传输的 USB 线即可开始。
+
+## 快速开始
+
+### 1. 编译、签名与刷入开发板
+
+1. 按[固件构建与 SDK 配置](docs/design/platforms/firmware-build.md#首次构建)准备工具链，编译并用你自己的密钥签名和验签（S3 编译需要公钥，无板测试无需密钥）。
+2. 按 [ESP32-S3 手册](docs/design/platforms/esp32-s3/README.md)或 [RP2350 手册](docs/design/platforms/rp2350/bluekey-production-protection-design.md)刷入固件并启动。**日常体验无需烧写 eFuse / OTP 永久保护位**，可随时重新刷写升级。
+3. 在网站上注册一枚通行密钥，即可体验接近 YubiKey 5C 的一键登录流程（Windows 上还可直接通过蓝牙配对 ESP32-S3 作为 Passkey）。
+
+### 2. 运行无板回归测试
+
+```sh
+python3 tools/bluekey_regression.py
+```
+
+默认运行五组无板回归（固件分层、协议绑定、Python、Web、主机 C）。更多实机测试入口见[文档索引](docs/README.md#s3-双栈回归入口)。
+
+---
+
+[文档索引](docs/README.md) · [分层设计](docs/design/bluekey%20layer%20design.md) · [安全说明](SECURITY.zh-CN.md) · [协作约定](AGENTS.md)
+
+BlueKey 自有代码采用 [Apache License 2.0](LICENSE) 开源许可，第三方组件沿用各自原有许可。BlueKey 为独立开源项目，与 Yubico AB 及其他厂商无隶属关系，文中商标归各自所有者所有，仅用于说明兼容性与功能目标。项目尚未经过第三方正式安全审计，重要账户建议保留备用安全密钥或离线恢复码。

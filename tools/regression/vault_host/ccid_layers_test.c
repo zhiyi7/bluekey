@@ -1,0 +1,117 @@
+#include "usecase/settings.h"
+#include "protocol/ccid_dispatch.h"
+#include "auth/ccid_access.h"
+#include "auth/card_pin_sessions.h"
+#include "protocol/smartcard_apdu.h"
+#include "hal/crypto.h"
+#include "hal/random.h"
+#include "protocol/usb_device.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+static uint16_t apps = 0x0038;
+static unsigned resets, oid_reads;
+
+uint16_t bluekey_settings_usb_enabled_apps(void) { return apps; }
+size_t usb_device_get_info(uint8_t output[USB_DEVICE_INFO_BYTES])
+{
+    memset(output, 0x53, USB_DEVICE_INFO_BYTES);
+    return USB_DEVICE_INFO_BYTES;
+}
+uint16_t usb_device_write_config(const uint8_t *data, size_t length)
+{
+    return length == 1 && data[0] == 0 ? 0x9000 : 0x6a80;
+}
+void usb_ccid_oath_expire(void) { oid_reads++; }
+void usb_ccid_oath_reset(void) { resets++; }
+void usb_ccid_piv_reset(void) { bluekey_piv_session_reset(); }
+void usb_ccid_openpgp_reset(void) { bluekey_openpgp_session_reset(); }
+bool usb_ccid_piv_matches(const uint8_t *data, size_t length) { return length == 1 && data[0] == 1; }
+bool usb_ccid_openpgp_matches(const uint8_t *data, size_t length) { return length == 1 && data[0] == 2; }
+size_t usb_ccid_oath_run(const smartcard_apdu *req, uint8_t *out, size_t cap)
+{
+    assert(cap >= 2); out[0] = 0x94; out[1] = req->command; return 2;
+}
+size_t usb_ccid_piv_apdu(const smartcard_apdu *req, uint8_t *out, size_t cap)
+{
+    assert(cap >= 2); out[0] = 0x95; out[1] = req->command; return 2;
+}
+size_t usb_ccid_openpgp_apdu(const smartcard_apdu *req, uint8_t *out, size_t cap)
+{
+    assert(cap >= 2); out[0] = 0x96; out[1] = req->command; return 2;
+}
+void mbedtls_platform_zeroize(void *data, size_t count) { memset(data, 0, count); }
+int mbedtls_ct_memcmp(const void *a, const void *b, size_t count) { return memcmp(a, b, count); }
+bluekey_result random_bytes(void *data, size_t count) { memset(data, 0x42, count); return BLUEKEY_OK; }
+bluekey_result bluekey_aes_block(const uint8_t *key, size_t length,
+    const uint8_t in[16], uint8_t out[16])
+{
+    if (length != 24) return -1;
+    for (size_t i = 0; i < 16; ++i) out[i] = in[i] ^ key[i];
+    return BLUEKEY_OK;
+}
+
+static void expect_route(const uint8_t *input, size_t length, uint8_t marker, uint8_t instruction)
+{
+    uint8_t out[64];
+    const size_t n = bluekey_ccid_dispatch_apdu(input, length, out, sizeof(out));
+    assert(n == 2 && out[0] == marker && out[1] == instruction);
+}
+
+int main(void)
+{
+    const uint8_t select_piv[] = {0, 0xa4, 4, 0, 1, 1};
+    const uint8_t select_pgp[] = {0, 0xa4, 4, 0x0c, 1, 2};
+    const uint8_t select_mgmt[] = {0, 0xa4, 4, 0, 8, 0xa0, 0, 0, 5, 0x27, 0x47, 0x11, 0x17};
+    const uint8_t select_bad[] = {0, 0xa4, 4, 0x01, 1, 2};
+    const uint8_t get_info[] = {0, 0x1d, 0, 0};
+    const uint8_t get_data[] = {0, 0xca, 0, 0};
+    uint8_t out[64];
+
+    bluekey_ccid_link_lost();
+    assert(resets == 1);
+    expect_route(get_data, sizeof(get_data), 0x94, 0xca);
+    expect_route(select_piv, sizeof(select_piv), 0x95, 0xa4);
+    const uint32_t epoch = bluekey_piv_session_epoch();
+    bluekey_piv_pin_result(true, true);
+    assert(bluekey_piv_pin_granted(true));
+    bluekey_piv_consume_fresh_pin();
+    assert(!bluekey_piv_pin_granted(true) && bluekey_piv_pin_granted(false));
+    bluekey_piv_cache_touch(100);
+    assert(bluekey_piv_touch_cached(15000099) && !bluekey_piv_touch_cached(15000100));
+
+    expect_route(select_pgp, sizeof(select_pgp), 0x96, 0xa4);
+    assert(bluekey_piv_session_epoch() != epoch && !bluekey_piv_pin_granted(false));
+    bluekey_openpgp_pin_set(BLUEKEY_PGP_SIGN, true);
+    bluekey_openpgp_pin_set(BLUEKEY_PGP_USER, true);
+    bluekey_openpgp_pin_set(BLUEKEY_PGP_ADMIN, true);
+    bluekey_openpgp_pin_failed(BLUEKEY_PGP_SIGN);
+    assert(!bluekey_openpgp_pin_granted(BLUEKEY_PGP_USER) && bluekey_openpgp_pin_granted(BLUEKEY_PGP_ADMIN));
+    apps &= (uint16_t)~0x0008;
+    expect_route(get_data, sizeof(get_data), 0x6a, 0x82);
+    assert(!bluekey_openpgp_pin_granted(BLUEKEY_PGP_ADMIN));
+    expect_route(select_pgp, sizeof(select_pgp), 0x94, 0xa4);
+
+    assert(bluekey_ccid_dispatch_apdu(select_mgmt, sizeof(select_mgmt), out, sizeof(out)) == 7);
+    assert(!memcmp(out, "5.8.0\x90\x00", 7));
+    assert(bluekey_ccid_dispatch_apdu(get_info, sizeof(get_info), out, sizeof(out)) == USB_DEVICE_INFO_BYTES + 2);
+    assert(out[0] == 0x53 && out[USB_DEVICE_INFO_BYTES] == 0x90);
+    expect_route(select_bad, sizeof(select_bad), 0x94, 0xa4);
+    bluekey_ccid_maintain_session();
+    assert(oid_reads == 1);
+
+    uint8_t key[24] = {1}, proof[16], challenge[16] = {2};
+    memset(proof, 0x42, sizeof(proof));
+    assert(bluekey_piv_issue_witness(key, sizeof(key), out));
+    assert(bluekey_piv_finish_witness(NULL, NULL, key, sizeof(key), out) == BLUEKEY_ERR_PIV_WITNESS_DENIED);
+    assert(bluekey_piv_finish_witness(proof, challenge, key, sizeof(key), out) == BLUEKEY_ERR_PIV_WITNESS_DENIED);
+    assert(bluekey_piv_issue_witness(key, sizeof(key), out));
+    assert(bluekey_piv_finish_witness(proof, challenge, key, sizeof(key), out) == BLUEKEY_OK);
+    assert(bluekey_piv_admin_granted());
+    bluekey_ccid_link_lost();
+    assert(!bluekey_piv_admin_granted());
+
+    puts("PASS CCID route, selected-app disablement, PIN grants and one-use PIV witness");
+    return 0;
+}

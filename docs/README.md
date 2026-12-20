@@ -1,0 +1,65 @@
+# BlueKey 文档
+
+项目定位、协作和实机操作门槛见 [AGENTS.md](../AGENTS.md)。
+
+- [首次构建](design/platforms/firmware-build.md#首次构建)
+- [存储安全与恢复边界](../SECURITY.zh-CN.md)
+
+## 设计
+
+- [项目不变量](design/invariant.md)
+- [固件数据流与分层设计](design/bluekey%20layer%20design.md)，含记录、OATH 和恢复边界。
+
+## 构建和操作
+
+- [固件构建与 SDK 配置](design/platforms/firmware-build.md)，含[三条流水线的命令与参数快查](design/platforms/firmware-build.md#命令与参数快查)、签名和网页 USB 刷机。
+- [ESP32 Flash 布局](design/platforms/esp32-flash-layout.md)
+- [ESP32-S3](design/platforms/esp32-s3/README.md) · [RP2350-Zero](design/platforms/rp2350/bluekey-production-protection-design.md)
+- [Web 客户端](design/bluekey-client-operations.md)
+
+## S3 双栈回归入口
+
+统一入口是 `python3 tools/bluekey_regression.py`。默认不访问实机，`--list` 只列分组。指定实机时，用 **外层** `--only <组名> -- <该组参数>`，一次只选一组。下面的参数放在 `--` **后面**；例如：
+
+```sh
+# 查看内层参数，不访问设备
+python3 tools/bluekey_regression.py --only usb-fido -- --help
+# 受控试验：目标为用户明确指定的隔离板，执行注册与签名
+python3 tools/bluekey_regression.py --only usb-fido -- --serial '<测试板应用序列号>' --touch
+```
+
+**普通实机回归也可能改设备。** 写测试凭据、改回设置、暂时关开无线和重启都算实机操作，只在目标板和测试范围获准后运行。各驱动的 `--all` 不是双栈全量，不会清配对、不擦数据、不写满库、不批量计数笔记、不循环测性能；此类用例只能在获准的隔离板上用内层 `--only` 单独选择。单篇笔记字节边界不是容量测试。区分本机、实体 USB／BLE 和真实客户端结果，产品预期以[不变量](design/invariant.md)及对应设计为准。
+
+### 不接板
+
+| 外层 `--only` | 测什么 |
+| --- | --- |
+| `boundaries,bindings,python,web` | 固件边界、协议绑定、Python 和 Web 回归 |
+| `host` | 主机 C 回归：包括备份恢复、换 PIN、FIDO 高级选项 |
+| `rp-oath-host,rp-ccid-host,rp-security-host` | RP2350 的 OATH、CCID、安全专项；后两项需要已准备的 Pico SDK 依赖 |
+| `s3-profiles` | 临时构建并对比 4／8 MiB 生产静默版与日志版配置 |
+
+### 指定测试板或客户端
+
+下表中 `<USB>` 是**应用态** USB 序列号，`<BLE>` 是同一块板在本机的 BLE 标识，不是广播名称。需要 PIN 时用隔离测试板的临时 PIN，提示输入时不写进命令、文档或日志。
+
+| 外层组名 | 常用内层参数（放在 `--` 后） | 范围与影响 |
+| --- | --- | --- |
+| `s3-fido-dual` | `--serial <USB> --peer <BLE>` | 跨 USB／BLE 注册验签和 Windows 风格预探测；不是 Windows 系统实测。 |
+| `s3-dual` | `--serial <USB> --peer <BLE> --fixture --only settings`；可另选 `radio`、`keyboard` | 会改设置、切换无线或验证按键；`keyboard` 必须给可独占的 Linux 输入设备 `--input-event <路径>`。 |
+| `oath-dual` | `--serial <USB> --peer <BLE> --manual --quiet` | 同一测试板的 BLE／USB 解锁和验证码账户互查。 |
+| `ble-board` | `--peer <BLE> --manual --quiet --all`；不用手按则指定 `--port <夹具串口>` | 现有配对的 BLE 管理、FIDO、条目增删及笔记边界；内层 `--list` 可查看具体分组。 |
+| `ble-protocol` | `--existing-link BlueKey --peer <BLE> --manual --quiet --all` | 已配对链路，可另加 `--check-pin-entry`、`--check-fido`、`--check-management`；使用硬件夹具时用 `--port` 替代 `--manual`。旧的清库流程只限隔离板，须单独选内层 `--only erase-data --allow-new-pairing`，仍须指定目标。 |
+| `ble-items` | `--peer <BLE> --manual --quiet --all` | 条目 CRUD；`--only capacity\|note-count\|note-performance\|endurance` 各自另跑且必须加 `--disposable-fixture`。新配对或初始化 PIN 也必须加此标志。 |
+| `ble-reset` | `--peer <BLE> --port <夹具串口> --all` | 默认只测取消。实际清除用 `--only clear-bonds\|erase-data\|erase-device\|disconnect-erase-data`，必须再加 `--disposable-fixture`。 |
+| `backup-dual` | `--source-peer <源 BLE> --target-peer <目标 BLE> --target-usb-serial <目标 USB> --disposable-fixtures` | 两块独立测试板，实际进行备份和恢复；软件模拟用 `--only host`。 |
+| `usb-fido` | `--serial <USB> --touch`；另选 `--selection-only`、`--pin-cache-touch` 或独立的 `--u2f-touch` | USB CTAP2、PIN、签名及 U2F；注册和签名测试会改变测试数据。 |
+| `usb-management` | `--serial <USB> --disposable-fixture`；可收窄到 `--only config\|otp` | 使用原版 YubiKit 验证应用开关、OTP 槽编程和交换；不重置应用。 |
+| `usb-cards` | `--serial <USB>`；可加 `--only ccid\|oath\|piv\|openpgp`（四选一） | S3 和 RP2350 共用；通过 PC/SC 和管理序列号定位，不比较板型、PID、固定 ATR 或预置账户。默认只读：CCID 通信及已启用的 OATH、PIV、OpenPGP；禁用项报告未覆盖。脚本自检用 `--self-test`（不接板，不传序列号）。 |
+| `usb-cards` 写入用例 | `--serial <USB> --only <用例> --apply` | 仅获准的隔离板。`oath-account` 临时账户新增、计算、改名、删除；`piv-key` 仅在无密钥和证书的 9E 生成、签名、删除；`openpgp-init-sign` 仅在空签名槽生成并验证签名，测试键保留。需要现有密码、PIN 或管理密钥时在终端输入；不重置应用。未加 `--apply` 只显示计划，不连接设备。 |
+
+### 实体 BOOT / RESET 自动化
+
+S3 双栈日用固件的原生 USB 是 USB-OTG（FIDO／键盘／CCID），不是 USB Serial/JTAG 串口。它不提供远程代按接口。隔离测试可接一个独立的两路常开干接点夹具（例如使用 [Numato 串口命令集](https://docs.numato.com/docs/2-channel-usb-powered-relay-module/) 的机械继电器），分别跨接测试板的 BOOT 和 RESET 按钮触点，不接继电器供电到板上，也不使用日用设备。也可制作外部机械压键夹具，不改板子。断开夹具供电时，两路触点应保持开路。
+
+FIDO 双向、OATH 双向和 S3 双栈设备脚本接受 `--fixture-port` 与 `--fixture-id`，用于明确指定外部夹具，而不是 S3 的 USB 接口。脚本先核对夹具 ID、空闲触点状态和目标设备身份；按键或复位后仍核对实际设备响应。夹具端口不出现或身份不符时不继续。首次接好夹具先用隔离板确认通道对应关系。实体 Windows/macOS 客户端验收仍要选择正确的凭据提供方。

@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "logicalFragmentHeaders": [
+    {
+      "name": "single",
+      "values": {
+        "messageId": 1,
+        "fragmentIndex": 0,
+        "fragmentCount": 1,
+        "totalBytes": 3,
+        "offsetBytes": 0
+      },
+      "hex": "0000000100000000000000010000000300000000"
+    },
+    {
+      "name": "secondOfTwo",
+      "values": {
+        "messageId": 11,
+        "fragmentIndex": 1,
+        "fragmentCount": 2,
+        "totalBytes": 6,
+        "offsetBytes": 3
+      },
+      "hex": "0000000b00000001000000020000000600000003"
+    }
+  ],
+  "responseEnvelopes": [
+    {
+      "name": "errorWithoutContext",
+      "version": 2,
+      "requestId": 7,
+      "status": "other",
+      "result": null,
+      "hex": "a46776657273696f6e02697265717565737449640766737461747573656f7468657266726573756c74f6"
+    },
+    {
+      "name": "spaceErrorWithContext",
+      "version": 2,
+      "requestId": 9,
+      "status": "spaceInsufficient",
+      "result": null,
+      "errorContext": {
+        "requiredBytes": 4096,
+        "availableBytes": 1024
+      },
+      "hex": "a56776657273696f6e02697265717565737449640966737461747573717370616365496e73756666696369656e7466726573756c74f66c6572726f72436f6e74657874a26d726571756972656442797465731910006e617661696c61626c654279746573190400"
+    }
+  ]
+}

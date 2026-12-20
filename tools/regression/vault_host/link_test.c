@@ -1,0 +1,116 @@
+#include "protocol/ble_frames.h"
+#include "protocol/bluekey_status.h"
+#include "protocol/usb_ctaphid_link.h"
+#include "transport/ble.h"
+#include "transport/usb.h"
+#include "hal/ble_platform.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+static int64_t now;
+static unsigned attempts, busy, updates, errors;
+void mbedtls_platform_zeroize(void *p, size_t n) { memset(p, 0, n); }
+int64_t platform_time_us(void) { return now; }
+void ble_platform_delay_ms(uint32_t ms) { now += ms * 1000; }
+uint16_t ble_platform_attribute_handle(bool fido) { return fido ? 1 : 2; }
+bool ble_platform_link_live(uint16_t conn, uint32_t generation, bool fido, bool allow_cancelled)
+{
+    assert(conn == 0 && generation == 1 && fido == allow_cancelled);
+    return true;
+}
+int bluekey_ble_notify(uint16_t conn, uint16_t attr, const void *p, size_t n)
+{
+    assert(!conn && attr && p && n);
+    return ++attempts <= busy ? BLUEKEY_BLE_TX_BUSY : BLUEKEY_BLE_TX_OK;
+}
+
+static void ble(void)
+{
+    bluekey_ble_rx rx = {0};
+    const uint8_t first[] = {0x83, 0, 2, 1}, last[] = {0, 2};
+    assert(!bluekey_ble_receive_fido(&rx, first, sizeof(first), false, 1));
+    assert(bluekey_ble_receive_fido(&rx, last, sizeof(last), false, 3000001) ==
+           BLUEKEY_FIDO_TRANSPORT_ERR_MESSAGE_TIMEOUT);
+    assert(!rx.incoming[0] && !bluekey_ble_message_ready(&rx));
+    uint8_t private_part[] = {1,0,0,0,1,0,2,0,0,1};
+    assert(bluekey_ble_receive_private(&rx, private_part, sizeof(private_part), false, 1) == BLUEKEY_OK);
+    private_part[8] = 1;
+    assert(bluekey_ble_receive_private(&rx, private_part, sizeof(private_part), false, 3000001) ==
+           BLUEKEY_ERR_BLE_PRIVATE_FRAME_INVALID);
+    uint8_t frame[BLUEKEY_BLE_PRIVATE_VALUE_LIMIT];
+    bluekey_ble_tx tx = {0};
+    assert(bluekey_ble_next_frame(&tx, 23, 0x81, 3, 0, NULL, 0, frame) == 3);
+    assert(!bluekey_ble_receive_fido(&rx, frame, 3, false, 1));
+    assert(bluekey_ble_message_ready(&rx) && bluekey_ble_message_is_ping(&rx));
+    bluekey_ble_invalidate_rx(&rx, true);
+    assert(rx.cancelled);
+    bluekey_ble_invalidate_rx(&rx, false);
+    assert(!bluekey_ble_message_ready(&rx));
+    busy = 6;
+    assert(!bluekey_ble_send_frame(0, 1, false, frame, 3, false, NULL));
+    assert(attempts == 1 && !now);
+    assert(bluekey_ble_send_frame(0, 1, true, frame, 3, true, NULL));
+    assert(attempts == 7 && now == 100000);
+    busy = 1000;
+    assert(!bluekey_ble_send_frame(0, 1, true, frame, 3, true, NULL));
+    assert(now >= 350000 && now <= 370000);
+}
+
+bool usb_hid_try_send(uint8_t iface, uint8_t id, const uint8_t *p, uint16_t n)
+{
+    assert(!iface && !id && n == 64 && p[4] == USB_HID_KEEPALIVE);
+    updates++;
+    return false;
+}
+bool usb_hid_send(uint8_t iface, uint8_t id, const uint8_t *p, uint16_t n, int64_t timeout)
+{
+    assert(!iface && !id && n == 64 && timeout > 0 && p[4] == USB_HID_ERROR);
+    assert(p[7] == BLUEKEY_FIDO_TRANSPORT_ERR_MESSAGE_TIMEOUT);
+    errors++;
+    return true;
+}
+static usb_hid_link_event consume(int64_t tick)
+{
+    usb_hid_link_event event;
+    assert(usb_hid_link_next(tick, USB_HID_CBOR, CTAP_LIMIT, &event));
+    return event;
+}
+static void usb(void)
+{
+    uint8_t report[64] = {255,255,255,255,USB_HID_INIT,0,8};
+    usb_hid_link_enqueue(report, 0);
+    uint32_t cid = consume(1).allocated_cid;
+    assert(cid);
+    usb_ctaphid_encode_channel(report, cid);
+    report[4] = USB_HID_CBOR;
+    report[6] = 58;
+    usb_hid_link_enqueue(report, 0);
+    consume(2);
+    report[4] = 0;
+    usb_hid_link_enqueue(report, 0);
+    consume(750002);
+    assert(errors == 1 && usb_hid_link_idle());
+    report[4] = USB_HID_CBOR;
+    report[6] = 1;
+    usb_hid_link_enqueue(report, 0);
+    report[4] = USB_HID_CANCEL;
+    report[6] = 0;
+    usb_hid_link_enqueue(report, 0);
+    consume(800000);
+    assert(usb_hid_link_peek(NULL));
+    usb_hid_link_pending_keepalive(800001);
+    assert(consume(800002).cancelled_command == USB_HID_CBOR);
+    assert(usb_hid_link_idle());
+    usb_hid_link_begin(cid, 900000);
+    usb_hid_link_touch_wait(true);
+    usb_hid_link_active_keepalive(900001);
+    assert(updates == 2 && !usb_hid_link_keepalive_due(900002));
+    usb_hid_link_end();
+}
+int main(void)
+{
+    ble();
+    usb();
+    puts("PASS BLE and CTAPHID fragment deadlines, cancellation, backpressure and keepalive");
+}

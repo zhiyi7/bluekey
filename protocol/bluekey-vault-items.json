@@ -1,0 +1,97 @@
+{
+  "schemaFormatVersion": 1,
+  "encoding": {
+    "format": "CBOR",
+    "maps": "definite length, unsigned integer keys in ascending order",
+    "integersAndLengths": "shortest valid CBOR width",
+    "duplicateKeys": "reject",
+    "text": "strict UTF-8, lengths count bytes",
+    "unknownField": "unsupported; retain original bytes and do not rewrite",
+    "unknownSchemaVersion": "unsupported; retain original bytes and do not rewrite",
+    "unknownEnum": "unsupported; never map to a fallback value",
+    "optionalField": "omitted when absent; present empty text is distinct from absent unless its field rule forbids empty"
+  },
+  "header": {
+    "fields": {
+      "id": { "key": 1, "type": "bytes", "required": true, "exactBytes": 16, "owner": "board" },
+      "kind": { "key": 2, "type": "uint", "required": true, "owner": "board" },
+      "schemaVersion": { "key": 3, "type": "uint", "required": true, "value": 1, "owner": "board" },
+      "revision": { "key": 4, "type": "uint", "required": true, "minimum": 1, "maximum": 4294967295, "owner": "board" },
+      "title": { "key": 5, "type": "text", "required": false, "maxBytes": 128, "empty": "preserve" }
+    }
+  },
+  "kinds": {
+    "login": {
+      "value": 1,
+      "maxNativeRecordBytes": 8192,
+      "fields": {
+        "username": { "key": 10, "type": "text", "required": false, "maxBytes": 1024, "empty": "preserve", "normalization": "none" },
+        "password": { "key": 11, "type": "text", "required": true, "maxBytes": 1024, "empty": "preserve", "normalization": "none" },
+        "targets": {
+          "key": 12, "type": "array", "required": true, "maxItems": 8,
+          "element": {
+            "type": "map",
+            "fields": {
+              "kind": { "key": 1, "type": "uint", "required": true, "enum": "targetKind" },
+              "reference": { "key": 2, "type": "text", "required": true, "maxBytes": 2048, "empty": "preserve" },
+              "label": { "key": 3, "type": "text", "required": false, "maxBytes": 64, "empty": "preserve" },
+              "mode": { "key": 4, "type": "uint", "required": true, "enum": "matchMode" }
+            }
+          }
+        },
+        "notes": { "key": 13, "type": "text", "required": false, "maxBytes": 1024, "empty": "preserve" },
+        "tags": { "key": 15, "type": "array", "required": true, "maxItems": 16, "element": { "type": "text", "maxBytes": 64, "empty": "preserve" } },
+        "extra": {
+          "key": 16, "type": "array", "required": true, "maxItems": 16,
+          "element": {
+            "type": "map",
+            "fields": {
+              "kind": { "key": 1, "type": "uint", "required": true, "enum": "customFieldKind" },
+              "label": { "key": 2, "type": "text", "required": true, "maxBytes": 64, "empty": "preserve" },
+              "value": { "key": 3, "type": "text", "required": true, "maxBytes": 1024, "empty": "preserve" }
+            }
+          }
+        }
+      }
+    },
+    "creditCard": {
+      "value": 2,
+      "maxNativeRecordBytes": 2048,
+      "fields": {
+        "cardholder": { "key": 20, "type": "text", "required": false, "maxBytes": 128, "empty": "preserve" },
+        "network": { "key": 21, "type": "text", "required": false, "maxBytes": 32, "empty": "preserve" },
+        "number": { "key": 22, "type": "text", "required": true, "minBytes": 1, "maxBytes": 24, "characters": "ASCII digits only", "normalization": "none; UI may remove spaces and hyphens before submission" },
+        "expiry": {
+          "key": 23, "type": "map", "required": false,
+          "fields": {
+            "year": { "key": 1, "type": "uint", "required": true, "minimum": 1000, "maximum": 9999, "expiredAllowed": true },
+            "month": { "key": 2, "type": "uint", "required": true, "minimum": 1, "maximum": 12 }
+          }
+        },
+        "cvv": { "key": 24, "type": "text", "required": false, "minBytes": 3, "maxBytes": 6, "characters": "ASCII digits only", "empty": "invalid; omit the key when no CVV is stored", "normalization": "none; preserve leading zeroes" },
+        "issuer": { "key": 25, "type": "text", "required": false, "maxBytes": 128, "empty": "preserve" },
+        "notes": { "key": 26, "type": "text", "required": false, "maxBytes": 1024, "empty": "preserve" }
+      }
+    },
+    "secureNote": {
+      "value": 3,
+      "maxBodyBytes": 16384,
+      "fields": {
+        "format": { "key": 30, "type": "uint", "required": true, "enum": "noteFormat" },
+        "body": { "key": 31, "type": "text", "required": true, "maxBytes": 16384, "empty": "preserve" }
+      }
+    }
+  },
+  "enums": {
+    "targetKind": { "web": 0, "androidApp": 1, "appleApp": 2, "linkOnly": 3 },
+    "matchMode": { "baseDomain": 0, "hostMatch": 1, "urlExact": 2, "urlPrefix": 3, "exactApp": 4, "neverFill": 5 },
+    "noteFormat": { "plainText": 0 },
+    "customFieldKind": { "text": 0, "concealed": 1, "email": 2, "url": 3, "phone": 4, "date": 5 }
+  },
+  "externalCreateRequest": {
+    "containsRecordHeader": false,
+    "id": "allocated by the board; client cannot choose it",
+    "revision": "board returns the expected first revision; client cannot authorize an arbitrary revision",
+    "kind": "selected by the operation and checked against the record payload"
+  }
+}

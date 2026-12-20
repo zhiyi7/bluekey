@@ -1,0 +1,10 @@
+.program bluekey_ws2812
+.side_set 1
+.wrap_target
+next_bit:
+    out x, 1         side 0 [2]
+    jmp !x bit_low   side 1 [1]
+    jmp next_bit     side 1 [4]
+bit_low:
+    nop              side 0 [4]
+.wrap

@@ -1,0 +1,43 @@
+# The same protocol and TinyUSB adapters are compiled by both SDKs.
+set(main "${CMAKE_CURRENT_LIST_DIR}/../main")
+set(bluekey_tinyusb_adapters "${CMAKE_CURRENT_LIST_DIR}/../platform/tinyusb")
+set(BLUEKEY_USB_BASE_SOURCES
+    "${bluekey_tinyusb_adapters}/usb_descriptors.c"
+    "${main}/transport/usb.c"
+    "${main}/protocol/usb_dispatch.c"
+    "${main}/protocol/usb_ctaphid_dispatch.c"
+    "${main}/auth/usb_local_input.c"
+    "${bluekey_tinyusb_adapters}/usb_raw.c"
+    "${main}/protocol/usb_ctaphid.c"
+    "${main}/protocol/usb_ctaphid_link.c"
+    "${main}/protocol/usb_management_wire.c"
+    "${main}/auth/usb_fido_access.c"
+    "${main}/protocol/usb_device.c")
+set(BLUEKEY_USB_CCID_SOURCES
+    "${bluekey_tinyusb_adapters}/usb_ccid.c"
+    "${main}/protocol/usb_ccid_service.c"
+    "${main}/protocol/ccid_wire.c"
+    "${main}/protocol/ccid_apdu.c"
+    "${main}/protocol/ccid_dispatch.c"
+    "${main}/auth/ccid_access.c")
+set(BLUEKEY_USB_APPS_SOURCES
+    "${main}/protocol/usb_oath_dispatch.c"
+    "${main}/auth/oath_presence.c"
+    "${main}/usecase/piv.c"
+    "${main}/protocol/piv_apdu.c"
+    "${main}/auth/piv_presence.c"
+    "${main}/usecase/openpgp.c"
+    "${main}/protocol/openpgp_apdu.c"
+    "${main}/auth/card_pin_sessions.c"
+    "${main}/protocol/u2f_dispatch.c"
+    "${main}/auth/u2f_presence.c"
+    "${main}/protocol/u2f_wire.c"
+    "${main}/usecase/otp_slot.c"
+    "${main}/protocol/usb_otp.c"
+    "${main}/protocol/usb_keyboard.c"
+    "${main}/protocol/usb_otp_reports.c"
+    "${main}/protocol/usb_otp_wire.c"
+    "${main}/auth/usb_otp_presence.c"
+    "${main}/protocol/oath_apdu.c"
+    "${main}/protocol/oath_wire.c"
+    "${main}/protocol/card_key_wire.c")

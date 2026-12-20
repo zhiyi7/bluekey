@@ -1,0 +1,21 @@
+#pragma once
+
+#include "types_record.h"
+
+typedef struct {
+    bool present;
+    uint8_t scalar[32], fingerprint[20], timestamp[4];
+} pgp_key_role_state;
+typedef struct {
+    bool terminated, pw1_valid_once;
+    uint8_t pw1_length, pw3_length, reset_code_length;
+    uint8_t pw1[64], pw3[64], reset_code[64], pw1_retries, pw3_retries, reset_code_retries;
+    uint32_t signatures;
+    pgp_key_role_state signature, decryption, authentication;
+    uint8_t name_length, language_length, url_length, login_length, sex;
+    uint8_t name[40], language[8], url[64], login[40];
+} pgp_storage_state;
+
+bluekey_result pgp_state_find_unique(pgp_storage_state *out);
+bluekey_result pgp_state_upsert(const pgp_storage_state *state);
+bluekey_result pgp_state_delete(void);

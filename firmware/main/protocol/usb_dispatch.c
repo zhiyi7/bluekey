@@ -1,0 +1,275 @@
+/* Schedule USB protocol adapters under application ownership without TinyUSB dependencies. */
+#include "protocol/usb_dispatch.h"
+#include "auth/credential_sessions.h"
+#include "auth/usb_fido_access.h"
+#include "auth/usb_local_input.h"
+#include "hal/platform_runtime.h"
+#include "hal/platform_wait.h"
+#include "hal/usb_platform.h"
+#ifdef BLUEKEY_APP_BLE
+#include "hal/ble_platform.h"
+#endif
+#include "protocol/bluekey_status.h"
+#include "protocol/ctap_wire.h"
+#include "protocol/usb_ctaphid_dispatch.h"
+#include "transport/usb.h"
+#include "usecase/device_reset.h"
+#ifdef BLUEKEY_USB_CCID
+#include "protocol/ccid_dispatch.h"
+#include "protocol/usb_ccid_service.h"
+#include "usb_ccid.h"
+#endif
+#ifdef BLUEKEY_USB_U2F
+#include "auth/u2f_presence.h"
+#endif
+#ifdef BLUEKEY_USB_OTP
+#include "protocol/usb_keyboard.h"
+#include "protocol/usb_otp.h"
+#include "protocol/usb_otp_reports.h"
+#endif
+
+static bool servicing;
+
+static bool link_reset_pending(void)
+{
+    return usb_platform_reset_epoch() != usb_platform_handled_epoch();
+}
+
+void platform_touch_begin(void) { usb_platform_begin_touch(); }
+void platform_touch_end(void) { usb_platform_end_touch(); }
+bool platform_touch_cancelled(void) { return usb_platform_touch_cancelled(); }
+void platform_wait_service(void) { usb_platform_service_wait(); }
+void platform_wait_activity(void) { usb_platform_wait_activity(); }
+bool platform_shares_application(void) { return usb_platform_shares_application(); }
+bool platform_link_active(void) { return usb_platform_attached() && !link_reset_pending(); }
+bool platform_link_reset_pending(void) { return link_reset_pending(); }
+uint32_t platform_next_generation(uint32_t *generation) { return usb_platform_next_generation(generation); }
+
+static void wake_input_owner(void)
+{
+#ifdef BLUEKEY_APP_BLE
+    ble_platform_notify_input();
+#endif
+}
+
+static void on_hid_link_event(const usb_hid_link_event *event)
+{
+    if (event->kind == USB_HID_CHANNEL_OPENED) {
+#ifdef BLUEKEY_USB_U2F
+        if (event->replaced_cid) {
+            bluekey_u2f_presence_cancel_channel(event->replaced_cid);
+            wake_input_owner();
+        }
+#endif
+        bluekey_usb_fido_open_channel(event->slot);
+        bluekey_usb_ctaphid_send_init(event);
+    } else if (event->kind == USB_HID_CHANNEL_CANCELLED) {
+#ifdef BLUEKEY_USB_U2F
+        bluekey_u2f_presence_cancel_channel(event->cid);
+        wake_input_owner();
+#endif
+        if (event->cancelled_command == USB_HID_CBOR) {
+            const uint8_t stopped = BLUEKEY_CTAP_STATUS_CANCELLED;
+            usb_hid_link_send(event->cid, USB_HID_CBOR, &stopped, 1);
+        }
+    }
+}
+
+static bool reject_waiting_request(void)
+{
+    /* Used only when a peer owns the shared application worker. */
+    return usb_platform_touch_waiting() || bluekey_usb_interaction_busy();
+}
+
+void usb_platform_service_wait(void)
+{
+    if (!servicing) return;
+    usb_platform_pump();
+    bool reset = usb_platform_take_reset();
+    if (reset) {
+        if (!link_reset_pending()) usb_platform_bump_reset_epoch();
+        usb_platform_set_attached(usb_bus_mounted());
+    }
+    if (link_reset_pending()) return;
+    usb_hid_link_event event;
+    /* Sending a report can pump more input. Yield to the button and reset checks. */
+    const int64_t service_until = platform_time_us() + 5000;
+    while (usb_hid_link_next(platform_time_us(), USB_HID_CBOR, CTAP_LIMIT, &event)) {
+        if (link_reset_pending()) return;
+        on_hid_link_event(&event);
+        if (link_reset_pending()) return;
+        if (platform_time_us() >= service_until) break;
+    }
+    const int64_t now = platform_time_us();
+    usb_hid_link_expire_input(now);
+    if (usb_hid_link_keepalive_due(now) && !bluekey_usb_fido_cancelled(NULL)) usb_hid_link_active_keepalive(now);
+}
+
+void bluekey_usb_worker_start(int64_t boot_time)
+{
+    bluekey_usb_fido_startup_window(boot_time);
+    usb_platform_start();
+    servicing = true;
+}
+
+bool bluekey_usb_worker_needs_idle_tick(void)
+{
+    return !usb_platform_shares_application() ||
+           usb_platform_attached() || link_reset_pending() || usb_hid_link_peek(NULL);
+}
+
+void bluekey_usb_worker_poll(void)
+{
+    usb_platform_service_wait();
+    if (link_reset_pending()) {
+        unsigned target_epoch = usb_platform_reset_epoch();
+        usb_local_input_link_ended();
+
+        if (usb_platform_reset_shared_session()) ctap_new_session();
+#ifdef BLUEKEY_USB_OTP
+        usb_local_input_reset_queue();
+        if (usb_platform_defer_feature_reports()) bluekey_usb_otp_feature_discard_before(target_epoch);
+#endif
+        bluekey_usb_fido_clear_channels();
+        usb_hid_link_reset(target_epoch);
+#ifdef BLUEKEY_USB_OTP
+        usb_otp_reset_session();
+#endif
+#ifdef BLUEKEY_USB_U2F
+        bluekey_u2f_presence_reset();
+#endif
+        usb_platform_set_handled_epoch(target_epoch);
+    }
+
+    usb_hid_message message;
+    const bool input_ready = usb_hid_link_peek(&message);
+    const bool transport_command = input_ready && bluekey_usb_ctaphid_can_run_early(&message);
+    if (transport_command && usb_hid_link_take(&message)) {
+        bool transport_gate = usb_platform_enter_transport(message.command == USB_HID_WINK);
+        bluekey_usb_ctaphid_dispatch(&message, transport_gate, usb_platform_bootloader_request());
+        if (transport_gate) usb_platform_leave_application();
+        usb_hid_link_release(&message);
+    }
+
+    bool need_app = usb_hid_link_peek(NULL);
+#ifdef BLUEKEY_USB_CCID
+    need_app |= usb_ccid_pending();
+#endif
+    if (usb_platform_defer_feature_reports())
+        need_app |= (usb_platform_attached() && !link_reset_pending() && !bluekey_usb_ctaphid_device_info_ready());
+#ifdef BLUEKEY_USB_OTP
+    if (usb_platform_defer_feature_reports()) need_app |= (bluekey_usb_otp_feature_peek() != NULL || bluekey_usb_otp_status_pending());
+#endif
+    need_app |= usb_local_input_needs_service();
+
+    bool have_gate = usb_platform_enter_application(need_app);
+    if (have_gate && usb_platform_defer_feature_reports()) {
+#ifdef BLUEKEY_USB_OTP
+        bluekey_usb_otp_service_status(usb_platform_attached(), link_reset_pending(), true);
+        bluekey_usb_otp_feature_allow_control(true);
+#endif
+        usb_platform_service_wait();
+#ifdef BLUEKEY_USB_OTP
+        bluekey_usb_otp_feature_allow_control(false);
+#endif
+    }
+
+    if (have_gate) {
+#ifdef BLUEKEY_USB_CCID
+        if (!usb_platform_shares_application()) {
+            bluekey_usb_fido_expire_grants(platform_time_us());
+            bluekey_ccid_maintain_session();
+            usb_ccid_poll();
+        } else if (!bluekey_usb_interaction_busy()) {
+            bluekey_ccid_maintain_session();
+            usb_ccid_poll();
+        }
+        if (link_reset_pending()) {
+            usb_platform_leave_application();
+            return;
+        }
+#endif
+#ifdef BLUEKEY_USB_OTP
+        if (usb_platform_defer_feature_reports())
+            bluekey_usb_otp_feature_drain(usb_platform_attached(), link_reset_pending());
+#endif
+        if (usb_hid_link_take(&message)) {
+            bluekey_usb_ctaphid_dispatch(&message, true, usb_platform_bootloader_request());
+            usb_hid_link_release(&message);
+        }
+        int64_t now = platform_time_us();
+        if (!usb_platform_shares_application()) bluekey_usb_fido_expire_grants(now);
+        usb_local_input_service(now);
+        if (!usb_platform_shares_application() && bluekey_device_reset_step(now)) platform_restart();
+        usb_platform_leave_application();
+    } else if (usb_platform_shares_application() && usb_hid_link_peek(NULL)) {
+        if (reject_waiting_request()) {
+            if (usb_hid_link_take(&message)) {
+                bluekey_usb_ctaphid_dispatch(&message, false, usb_platform_bootloader_request());
+                usb_hid_link_release(&message);
+            }
+        } else {
+            usb_hid_link_pending_keepalive(platform_time_us());
+        }
+    }
+    usb_platform_poll_bootloader();
+    bool ccid_pending = false;
+#ifdef BLUEKEY_USB_CCID
+    ccid_pending = usb_ccid_pending();
+#endif
+    if (usb_hid_link_idle() && !ccid_pending) usb_platform_idle();
+}
+
+static void bluekey_usb_worker_detached(void)
+{
+    if (usb_platform_reset_shared_session()) {
+#ifdef BLUEKEY_USB_OTP
+        usb_otp_reset_session();
+#endif
+#ifdef BLUEKEY_USB_U2F
+        bluekey_u2f_presence_reset();
+#endif
+    }
+}
+
+void bluekey_usb_on_mount(void) { usb_platform_set_attached(true); }
+
+void bluekey_usb_on_umount(void)
+{
+    usb_platform_note_link_end(platform_time_us(), false);
+    usb_platform_set_attached(false);
+    usb_platform_bump_reset_epoch();
+    usb_local_input_link_ended();
+    bluekey_usb_worker_detached();
+}
+
+void bluekey_usb_on_suspend(void) { bluekey_usb_on_umount(); }
+void bluekey_usb_on_resume(void) { usb_platform_set_attached(usb_bus_mounted()); }
+
+uint16_t bluekey_usb_on_hid_get_report(uint8_t instance, uint8_t report_id, bool is_feature,
+                                       uint8_t *buffer, uint16_t capacity)
+{
+#ifdef BLUEKEY_USB_OTP
+    if (instance == BLUEKEY_USB_KEYBOARD_HID_INTERFACE && !report_id && is_feature)
+        return bluekey_usb_otp_feature_get(buffer, capacity, usb_platform_attached(),
+                                           link_reset_pending(), usb_platform_defer_feature_reports());
+#endif
+    (void)instance; (void)report_id; (void)is_feature; (void)buffer; (void)capacity;
+    return 0;
+}
+
+void bluekey_usb_on_hid_set_report(uint8_t instance, uint8_t report_id, bool is_feature,
+                                   bool is_output, const uint8_t *buffer, uint16_t length)
+{
+#ifdef BLUEKEY_USB_OTP
+    if (instance == BLUEKEY_USB_KEYBOARD_HID_INTERFACE && !report_id && is_feature) {
+        bluekey_usb_otp_feature_set(buffer, length, usb_platform_attached(),
+                                    usb_platform_defer_feature_reports(), usb_platform_reset_epoch());
+        return;
+    }
+#endif
+    (void)is_feature;
+    if (instance || report_id || !is_output ||
+        length != USB_CTAPHID_REPORT_BYTES || !usb_platform_attached()) return;
+    usb_hid_link_enqueue(buffer, usb_platform_reset_epoch());
+}

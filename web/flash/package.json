@@ -1,0 +1,8 @@
+{
+  "name": "bluekey-web-flash",
+  "private": true,
+  "dependencies": {
+    "esbuild": "0.28.2",
+    "esptool-js": "0.7.1"
+  }
+}

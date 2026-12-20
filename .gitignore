@@ -1,0 +1,43 @@
+# Build outputs and local SDK state
+/build/
+/build-*/
+/dist/
+/firmware/build/
+/firmware/build-*/
+firmware/managed_components/
+firmware/sdkconfig
+firmware/sdkconfig.old
+firmware/sdkconfig.single-app
+
+# Local-only macOS client, operations guide and regression fixtures
+/mac/
+/docs/design/macos-client-operations.md
+/tools/regression/bluekey_mac_browser_regression.py
+/tools/regression/bluekey_password_fill_fixture.py
+
+# Local caches and dependencies
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
+*.py[cod]
+.DS_Store
+.venv/
+venv/
+node_modules/
+
+# Local signing material must never be committed to Git.
+/keys/
+*.pem
+*.key
+*.p12
+*.pfx
+*.age
+*.mobileprovision
+*.provisionprofile
+.env
+.env.*
+!.env.example
+*-failure.log

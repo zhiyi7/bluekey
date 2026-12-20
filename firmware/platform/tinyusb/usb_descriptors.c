@@ -1,0 +1,128 @@
+#include "hal/usb_platform.h"
+#include "bluekey_usb_identity.generated.h"
+#include "tusb.h"
+#ifdef BLUEKEY_USB_CCID
+#include "usb_ccid.h"
+#endif
+
+#include <string.h>
+
+enum { OUT = 0x01, IN = 0x81, OTP_IN = 0x84 };
+
+// Card-enabled builds switch to the CCID USB profile from the active identity config.
+#if defined(BLUEKEY_USB_OATH) || defined(BLUEKEY_OATH_FIXTURE) || defined(BLUEKEY_PIV_FIXTURE) || defined(BLUEKEY_OPENPGP_FIXTURE)
+#define BLUEKEY_USB_CCID_PROFILE 1
+#endif
+
+// The USB profile does not change the board serial or the CTAP AAGUID.
+static const tusb_desc_device_t device = {
+    .bLength = sizeof(device), .bDescriptorType = TUSB_DESC_DEVICE, .bcdUSB = 0x0200,
+    .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE, .idVendor = BLUEKEY_USB_VID,
+#ifdef BLUEKEY_USB_CCID_PROFILE
+#ifdef BLUEKEY_USB_OTP
+    .idProduct = BLUEKEY_USB_PID_OTP_FIDO_CCID, // OTP + FIDO + CCID
+#else
+    .idProduct = BLUEKEY_USB_PID_FIDO_CCID, // FIDO + CCID
+#endif
+#else
+    .idProduct = BLUEKEY_USB_PID_FIDO, // FIDO-only identity used by non-card builds
+#endif
+    .bcdDevice = BLUEKEY_USB_BCD_DEVICE, .iManufacturer = 1, .iProduct = 2, .iSerialNumber = 3,
+    .bNumConfigurations = 1
+};
+static const uint8_t reports[] = {
+    0x06, 0xd0, 0xf1,   // FIDO Alliance usage page
+    0x09, 0x01,         // U2F Authenticator Device usage (also used by CTAP2)
+    0xa1, 0x01,
+    0x15, 0x00, 0x26, 0xff, 0x00, 0x75, 0x08, 0x95, 0x40,
+    0x09, 0x20, 0x81, 0x02,
+    0x09, 0x21, 0x91, 0x02,
+    0xc0
+};
+#ifdef BLUEKEY_USB_OTP
+static const uint8_t otp_reports[] = {
+    0x05, 0x01,         // Usage Page (Generic Desktop)
+    0x09, 0x06,         // Usage (Keyboard)
+    0xa1, 0x01,         // Collection (Application)
+    0x05, 0x07,         //   Usage Page (Key Codes)
+    0x19, 0xe0, 0x29, 0xe7, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x08, 0x81, 0x02, // Modifiers
+    0x95, 0x01, 0x75, 0x08, 0x81, 0x01,                                                 // Reserved
+    0x95, 0x05, 0x75, 0x01, 0x05, 0x08, 0x19, 0x01, 0x29, 0x05, 0x91, 0x02,             // LEDs
+    0x95, 0x01, 0x75, 0x03, 0x91, 0x01,                                                 // LED pad
+    0x95, 0x06, 0x75, 0x08, 0x15, 0x00, 0x25, 0x65, 0x05, 0x07, 0x19, 0x00, 0x29, 0x65, 0x81, 0x00, // Keys
+    0x09, 0x03, 0x75, 0x08, 0x95, 0x08, 0xb1, 0x02,                                     // 8-byte Feature Report
+    0xc0
+};
+#endif
+static const uint8_t configuration[] = {
+#if defined(BLUEKEY_USB_CCID) && defined(BLUEKEY_USB_OTP)
+    TUD_CONFIG_DESCRIPTOR(1, 3, 0, TUD_CONFIG_DESC_LEN + TUD_HID_INOUT_DESC_LEN + CCID_DESCRIPTOR_BYTES + TUD_HID_DESC_LEN, 0, 100),
+    TUD_HID_INOUT_DESCRIPTOR(0, 0, HID_ITF_PROTOCOL_NONE, sizeof(reports), OUT, IN, 64, 1),
+    BLUEKEY_CCID_DESCRIPTOR,
+    TUD_HID_DESCRIPTOR(2, 0, HID_ITF_PROTOCOL_KEYBOARD, sizeof(otp_reports), OTP_IN, 8, 10)
+#elif defined(BLUEKEY_USB_CCID)
+    TUD_CONFIG_DESCRIPTOR(1, 2, 0, TUD_CONFIG_DESC_LEN + TUD_HID_INOUT_DESC_LEN + CCID_DESCRIPTOR_BYTES, 0, 100),
+    TUD_HID_INOUT_DESCRIPTOR(0, 0, HID_ITF_PROTOCOL_NONE, sizeof(reports), OUT, IN, 64, 1),
+    BLUEKEY_CCID_DESCRIPTOR
+#else
+    TUD_CONFIG_DESCRIPTOR(1, 1, 0, TUD_CONFIG_DESC_LEN + TUD_HID_INOUT_DESC_LEN, 0, 100),
+    TUD_HID_INOUT_DESCRIPTOR(0, 0, HID_ITF_PROTOCOL_NONE, sizeof(reports), OUT, IN, 64, 1)
+#endif
+};
+
+const uint8_t *tud_descriptor_device_cb(void) { return (const uint8_t *)&device; }
+const uint8_t *tud_descriptor_configuration_cb(uint8_t index) { return index == 0 ? configuration : NULL; }
+const uint8_t *tud_hid_descriptor_report_cb(uint8_t instance)
+{
+    if (instance == 0) return reports;
+#ifdef BLUEKEY_USB_OTP
+    if (instance == 1) return otp_reports;
+#endif
+    return NULL;
+}
+
+const uint16_t *tud_descriptor_string_cb(uint8_t index, uint16_t langid)
+{
+    (void)langid;
+    static uint16_t descriptor[32];
+    if (index == 0) {
+        descriptor[0] = (TUSB_DESC_STRING << 8) | 4;
+        descriptor[1] = 0x0409;
+        return descriptor;
+    }
+    const char *value;
+    char serial[9];
+    switch (index) {
+#ifdef BLUEKEY_USB_CCID_PROFILE
+        case 1: value = BLUEKEY_USB_MANUFACTURER; break;
+#ifdef BLUEKEY_USB_OTP
+        case 2: value = BLUEKEY_USB_PRODUCT_OTP_FIDO_CCID; break;
+        case 4: value = BLUEKEY_USB_PRODUCT_OTP_FIDO_CCID; break;
+#else
+        case 2: value = BLUEKEY_USB_PRODUCT_FIDO_CCID; break;
+        case 4: value = BLUEKEY_USB_PRODUCT_FIDO_CCID; break;
+#endif
+#else
+        case 1: value = "BlueKey"; break;
+        case 2: value = BLUEKEY_USB_PRODUCT_FIDO; break;
+#ifdef BLUEKEY_USB_CCID
+        case 4: value = BLUEKEY_USB_CCID_FIXTURE_NAME; break;
+#endif
+#endif
+        case 3: {
+            uint32_t number = usb_device_serial();
+            serial[8] = '\0';
+            for (unsigned i = 8; i > 0; i--) {
+                serial[i - 1] = '0' + number % 10;
+                number /= 10;
+            }
+            value = serial;
+            break;
+        }
+        default: return NULL;
+    }
+    size_t count = strlen(value);
+    descriptor[0] = (TUSB_DESC_STRING << 8) | (2 + 2 * count);
+    for (size_t i = 0; i < count; i++) descriptor[i + 1] = (uint8_t)value[i];
+    return descriptor;
+}

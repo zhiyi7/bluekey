@@ -1,0 +1,79 @@
+#include "card_pin_sessions.h"
+#include "hal/crypto.h"
+#include "hal/random.h"
+#include "mbedtls/constant_time.h"
+#include "mbedtls/platform_util.h"
+
+static struct {
+    uint32_t epoch;
+    bool verified, pin_fresh, admin, witness_issued;
+    int64_t touch_cached_until;
+    uint8_t witness[16];
+} piv;
+
+static unsigned openpgp_grants;
+
+void bluekey_piv_session_reset(void)
+{
+    const uint32_t next_epoch = piv.epoch + 1;
+    mbedtls_platform_zeroize(&piv, sizeof(piv));
+    piv.epoch = next_epoch;
+}
+
+uint32_t bluekey_piv_session_epoch(void) { return piv.epoch; }
+
+void bluekey_piv_pin_result(bool verified, bool fresh)
+{
+    piv.verified = verified;
+    piv.pin_fresh = verified && fresh;
+}
+
+bool bluekey_piv_pin_granted(bool fresh_required)
+{
+    return piv.verified && (!fresh_required || piv.pin_fresh);
+}
+
+void bluekey_piv_consume_fresh_pin(void) { piv.pin_fresh = false; }
+bool bluekey_piv_touch_cached(int64_t now) { return piv.touch_cached_until && now < piv.touch_cached_until; }
+void bluekey_piv_cache_touch(int64_t now) { piv.touch_cached_until = now + INT64_C(15000000); }
+bool bluekey_piv_admin_granted(void) { return piv.admin; }
+void bluekey_piv_admin_revoke(void) { piv.admin = false; }
+
+bool bluekey_piv_issue_witness(const uint8_t *key, size_t key_length, uint8_t out[16])
+{
+    piv.witness_issued = random_bytes(piv.witness, sizeof(piv.witness)) == BLUEKEY_OK &&
+        !bluekey_aes_block(key, key_length, piv.witness, out);
+    return piv.witness_issued;
+}
+
+bluekey_piv_witness_result bluekey_piv_finish_witness(const uint8_t *proof, const uint8_t *challenge,
+    const uint8_t *key, size_t key_length, uint8_t out[16])
+{
+    const bool accepted = piv.witness_issued && proof && challenge &&
+        !mbedtls_ct_memcmp(proof, piv.witness, sizeof(piv.witness));
+    piv.witness_issued = false;
+    mbedtls_platform_zeroize(piv.witness, sizeof(piv.witness));
+    if (!accepted) return BLUEKEY_ERR_PIV_WITNESS_DENIED;
+    if (bluekey_aes_block(key, key_length, challenge, out)) return BLUEKEY_ERR_PIV_WITNESS_COMPUTATION_FAILED;
+    piv.admin = true;
+    return BLUEKEY_OK;
+}
+
+void bluekey_openpgp_session_reset(void) { openpgp_grants = 0; }
+
+bool bluekey_openpgp_pin_granted(bluekey_openpgp_grant grant)
+{
+    return (openpgp_grants & (1u << grant)) != 0;
+}
+
+void bluekey_openpgp_pin_set(bluekey_openpgp_grant grant, bool verified)
+{
+    if (verified) openpgp_grants |= 1u << grant;
+    else openpgp_grants &= ~(1u << grant);
+}
+
+void bluekey_openpgp_pin_failed(bluekey_openpgp_grant grant)
+{
+    if (grant == BLUEKEY_PGP_ADMIN) bluekey_openpgp_pin_set(BLUEKEY_PGP_ADMIN, false);
+    else openpgp_grants &= ~((1u << BLUEKEY_PGP_SIGN) | (1u << BLUEKEY_PGP_USER));
+}

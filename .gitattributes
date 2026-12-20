@@ -1,0 +1,5 @@
+# git archive produces the public source snapshot. Keep the paused client locally.
+/mac export-ignore
+/docs/design/macos-client-operations.md export-ignore
+/tools/regression/bluekey_mac_browser_regression.py export-ignore
+/tools/regression/bluekey_password_fill_fixture.py export-ignore
