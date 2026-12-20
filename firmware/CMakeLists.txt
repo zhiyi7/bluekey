@@ -51,10 +51,15 @@ if(bluekey_fixture AND NOT BLUEKEY_ALLOW_TEST_FIRMWARE)
 endif()
 
 idf_build_get_property(bluekey_python PYTHON)
+set(bluekey_unsigned_arg)
+if(BLUEKEY_UNSIGNED)
+    set(bluekey_unsigned_arg --unsigned)
+endif()
 add_custom_target(bluekey_single_app_layout_check ALL
     COMMAND "${bluekey_python}" "${BLUEKEY_TOOLS}/build_checks/check_single_app.py"
         "${IDF_TARGET}" "${BLUEKEY_FLASH_MIB}" "${CMAKE_BINARY_DIR}/partition_table/partition-table.bin"
         "${CMAKE_BINARY_DIR}/bluekey.bin" --flash-map "${CMAKE_BINARY_DIR}/flasher_args.json"
+        ${bluekey_unsigned_arg}
     VERBATIM)
 add_dependencies(bluekey_single_app_layout_check partition_table_bin gen_project_binary)
 
@@ -71,7 +76,8 @@ foreach(write_target flash app-flash bootloader-flash partition-table-flash
 endforeach()
 
 add_custom_target(bluekey_no_provisioning_check ALL
-    COMMAND "${bluekey_python}" "${BLUEKEY_TOOLS}/build_checks/check_no_provisioning.py" "${CMAKE_BINARY_DIR}"
+    COMMAND "${bluekey_python}" "${BLUEKEY_TOOLS}/build_checks/check_no_provisioning.py"
+        ${bluekey_unsigned_arg} "${CMAKE_BINARY_DIR}"
     VERBATIM)
 add_dependencies(bluekey_no_provisioning_check ${CMAKE_PROJECT_NAME}.elf bootloader)
 

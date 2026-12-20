@@ -56,18 +56,33 @@ def return_only(elf, name, value=None):
             f"{name} is not a simple return in {elf.name}")
 
 
-def audit(build):
+UNSIGNED_FORBIDDEN = (
+    "SECURE_BOOT_V2_ENABLED", "SECURE_BOOT_V1_ENABLED",
+    "SECURE_SIGNED_ON_BOOT", "SECURE_SIGNED_ON_UPDATE",
+    "SECURE_ENABLE_SECURE_ROM_DL_MODE",
+)
+
+
+def audit(build, unsigned=False):
     app, boot = build / "bluekey.elf", build / "bootloader/bootloader.elf"
     for path in (build / "config/sdkconfig.h", build / "bootloader/config/sdkconfig.h"):
         defines = set(re.findall(r"^#define CONFIG_(\w+) 1$", path.read_text(), re.M))
-        require({"SECURE_BOOT_V2_ENABLED", "SECURE_SIGNED_ON_BOOT"} <= defines and
-                "IDF_TARGET_ESP32S3" in defines, f"Not an ESP32 signed boot configuration: {path}")
+        if unsigned:
+            require("IDF_TARGET_ESP32S3" in defines and not (set(UNSIGNED_FORBIDDEN) & defines),
+                    f"Not an ESP32-S3 unsigned boot configuration: {path}")
+        else:
+            require({"SECURE_BOOT_V2_ENABLED", "SECURE_SIGNED_ON_BOOT"} <= defines and
+                    "IDF_TARGET_ESP32S3" in defines, f"Not an ESP32 signed boot configuration: {path}")
         require(not set(FORBIDDEN_CONFIG) & defines, f"Unexpected provisioning option: {path}")
 
     for elf in (app, boot):
         symbols = re.findall(r"^[0-9a-f]+\s+[TtWw]\s+(\S+)$", tool("nm", elf, "--defined-only"), re.M)
         require(not any(WRITERS.fullmatch(name) for name in symbols), f"Linked SDK eFuse writer: {elf}")
         require(not re.search(rf"<(?:{ROM_WRITERS})>", disassemble(elf)), f"ROM eFuse writer reference: {elf}")
+
+    if unsigned:
+        print(f"PASS {build.name}: SDK app and bootloader provisioning blocked (unsigned build)")
+        return
 
     for wrapper in (APP_CHECKS, APP_DOWNLOAD):
         require(called(app, "__esp_sys_init_fn_init_efuse", wrapper), f"SDK init does not call {wrapper}")
@@ -81,6 +96,8 @@ def audit(build):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--unsigned", action="store_true", help="Audit an unsigned build without Secure Boot wrappers")
     parser.add_argument("build", nargs="+", type=Path)
-    for build in parser.parse_args().build:
-        audit(build)
+    parsed = parser.parse_args()
+    for build in parsed.build:
+        audit(build, unsigned=parsed.unsigned)

@@ -16,7 +16,7 @@ class S3BuildMetadataTests(unittest.TestCase):
             previous.write_bytes(b"old")
             stages = []
 
-            def failed_build(profile, capacity, directory, log):
+            def failed_build(profile, capacity, directory, log, *, unsigned=False):
                 self.assertEqual(list(directory.iterdir()), [])
                 stages.append(directory)
                 (directory / "build.ninja").touch()

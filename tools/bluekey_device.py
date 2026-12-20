@@ -60,10 +60,12 @@ def sdk(args, install):
 
 def config(args):
     if args.board == "esp32-s3":
-        config_file = s3.directory_for(args.profile, args.flash_mib) / s3.UNIFIED_SDKCONFIG
-        print(f"ESP32-S3 profile={args.profile}, Flash={args.flash_mib} MiB")
+        config_file = s3.directory_for(args.profile, args.flash_mib, unsigned=args.unsigned) / s3.UNIFIED_SDKCONFIG
+        signing = "unsigned" if args.unsigned else "signed (Secure Boot V2)"
+        print(f"ESP32-S3 profile={args.profile}, Flash={args.flash_mib} MiB, signing={signing}")
         print(f"Layout: firmware/partitions/{args.flash_mib}m.csv")
-        print(f"SDK configuration pending signing: {config_file}")
+        label = "SDK configuration" if args.unsigned else "SDK configuration pending signing"
+        print(f"{label}: {config_file}")
         if config_file.is_file():
             keys = ("CONFIG_IDF_TARGET=", "CONFIG_BLUEKEY_TRANSPORT_", "CONFIG_SECURE_BOOT_V2_ENABLED=",
                     "CONFIG_PARTITION_TABLE_OFFSET=", "CONFIG_ESPTOOLPY_FLASHSIZE=")
@@ -131,8 +133,9 @@ def clean(directory):
     name = directory.name
     safe_names = {"rp2350-zero", "rp2350-zero-ccid-fixture", "rp2350-zero-oath-fixture",
                   "rp2350-zero-piv-fixture", "rp2350-zero-openpgp-fixture", "rp2350-zero-card-app-fixture"}
-    safe_names.update(s3.standard_build_name(profile, capacity)
-                      for profile in ("production", "development") for capacity in (4, 8))
+    safe_names.update(s3.standard_build_name(profile, capacity, unsigned=unsigned)
+                      for profile in ("production", "development") for capacity in (4, 8)
+                      for unsigned in (False, True))
     if name not in safe_names:
         raise ValueError("clean does not remove custom or unrecognized directories")
     if directory.exists():
@@ -151,6 +154,8 @@ def parser_and_args(argv=None):
     step_arguments(parser)
     parser.add_argument("--profile", choices=("production", "development"))
     parser.add_argument("--flash-mib", type=int, choices=(4, 8))
+    parser.add_argument("--unsigned", action="store_true",
+                        help="S3 only: build and verify without Secure Boot signing or signature checks")
     parser.add_argument("--port", help="exact S3 ROM serial-device path")
     parser.add_argument("--serial", help="exact RP2350 BOOTSEL serial")
     parser.add_argument("--application-serial", help="eight-digit USB application serial for startup checks and RP2350 enter-rom/flash")
@@ -177,8 +182,10 @@ def parser_and_args(argv=None):
         parser.error(S3_MANUAL_RESET)
     plan = steps(args, parser, ordered, ())
     selected = set(plan)
-    if args.board == "rp2350" and (args.flash_mib is not None or args.profile is not None):
+    if args.board == "rp2350" and (args.flash_mib is not None or args.profile is not None or args.unsigned):
         parser.error("RP2350 has a fixed 4 MiB Pico SDK Release build; omit the S3 build selectors")
+    if args.board == "esp32-s3" and args.unsigned and "sign" in selected:
+        parser.error("S3 --unsigned cannot be combined with sign")
     if args.board == "esp32-s3" and selected & {"config", "build", "sign", "verify", "clean", "web-flash"}:
         if args.flash_mib is None or args.profile is None:
             parser.error("S3 artifact steps require explicit --flash-mib and --profile")
@@ -213,7 +220,8 @@ def main():
     parser, args, plan = parser_and_args()
     is_rp = args.board == "rp2350"
     directory = args.build_dir if is_rp else (
-        s3.directory_for(args.profile, args.flash_mib) if args.profile and args.flash_mib else None
+        s3.directory_for(args.profile, args.flash_mib, unsigned=args.unsigned)
+        if args.profile and args.flash_mib else None
     )
     entered_rom = False
     try:
@@ -230,7 +238,7 @@ def main():
                 if is_rp:
                     rp.build(args)
                 else:
-                    s3.build_firmware(args.profile, args.flash_mib)
+                    s3.build_firmware(args.profile, args.flash_mib, unsigned=args.unsigned)
             elif step == "sign":
                 if is_rp:
                     rp.sign_image(args)
@@ -239,6 +247,8 @@ def main():
             elif step == "verify":
                 if is_rp:
                     rp.check_signed_image(args)
+                elif args.unsigned:
+                    s3.verify_unsigned(args.profile, args.flash_mib)
                 else:
                     s3.verify_signed(args.profile, args.flash_mib)
             elif step == "enter-rom":
@@ -253,8 +263,13 @@ def main():
             elif step == "startup-check":
                 check_startup(args)
             elif step == "web-flash":
-                print(s3.verify_signed(args.profile, args.flash_mib))
-                print(f"Select {directory / 'bluekey.signed.bin'} in BlueKey Web → USB 刷机与救援.")
+                if args.unsigned:
+                    print(s3.verify_unsigned(args.profile, args.flash_mib))
+                    image = directory / "bluekey.bin"
+                else:
+                    print(s3.verify_signed(args.profile, args.flash_mib))
+                    image = directory / "bluekey.signed.bin"
+                print(f"Select {image} in BlueKey Web → USB 刷机与救援.")
                 print("This step only prepares the file; the Web page verifies the board before writing.")
                 print(S3_MANUAL_RESET)
     except (AssertionError, OSError, ValueError, subprocess.SubprocessError) as exc:

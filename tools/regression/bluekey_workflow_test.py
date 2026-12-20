@@ -64,6 +64,56 @@ class ArtifactTests(unittest.TestCase):
                 s3.build_firmware("production", 4)
             run.assert_not_called()
 
+    def test_s3_unsigned_build_and_verify_skip_signing_and_use_separate_dir(self):
+        s3 = daily.s3
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp) / "s3-supermini-factory-4m-quiet-unsigned"
+
+            def build(profile, capacity, staging, log, *, unsigned=False):
+                self.assertTrue(unsigned)
+                for name in (*s3.S3_UNSIGNED, s3.S3_PARTITION, s3.S3_MANIFEST):
+                    path = staging / name
+                    path.parent.mkdir(exist_ok=True, parents=True)
+                    path.write_bytes(b"fixture")
+                return "fake unsigned metadata"
+
+            with patch.object(s3, "directory_for", return_value=directory) as dir_for, \
+                 patch.object(s3, "_build_firmware", side_effect=build), \
+                 patch.object(s3, "_boot_digest", side_effect=AssertionError("must not read pubkey")), \
+                 patch.object(s3, "unsigned_security_config") as check_cfg, \
+                 patch.object(s3, "check_firmware_layout", return_value=456) as check_layout, \
+                 patch.object(s3, "run") as run_cmd, \
+                 patch.dict(s3.os.environ, {"BLUEKEY_S3_SIGNING_PUBKEY": str(Path(tmp) / "missing.pem")}):
+                s3.build_firmware("production", 4, unsigned=True)
+                self.assertEqual({str(p.relative_to(directory)) for p in directory.rglob("*") if p.is_file()},
+                                 {*s3.S3_UNSIGNED, s3.S3_PARTITION, s3.S3_MANIFEST})
+                result = s3.verify_unsigned("production", 4)
+            self.assertIn("signature check skipped", result)
+            dir_for.assert_called_with("production", 4, unsigned=True)
+            check_cfg.assert_called_once_with(directory)
+            check_layout.assert_called_once_with(directory, 4, generate_manifest=False, unsigned=True)
+            run_cmd.assert_not_called()
+
+    def test_single_app_unsigned_allows_unpadded_image_within_slot(self):
+        import hashlib, struct
+        from build_checks import check_single_app as layout
+        capacity = 4 * layout.MIB
+        layout_id, _, _, rows = layout.expected_layout(capacity)
+        table = bytearray()
+        for name, (kind, subtype, address, length) in rows.items():
+            table += layout.PARTITION.pack(0x50AA, kind, subtype, address, length, name, 0)
+        table += b"\xeb\xeb" + b"\xff" * 14 + hashlib.md5(table).digest()
+        image = bytearray(10240 + 123)  # Intentionally not 4 KiB aligned.
+        image[0] = 0xE9
+        image[12:14] = struct.pack("<H", layout.CHIP_ID["esp32s3"])
+        image[288:300] = b"BKIM" + bytes((1, 1, layout_id, 0)) + struct.pack("<I", capacity)
+        self.assertEqual(layout.check("esp32s3", capacity, bytes(table), bytes(image), unsigned=True), len(image))
+        with self.assertRaisesRegex(ValueError, "sector aligned"):
+            layout.check("esp32s3", capacity, bytes(table), bytes(image), unsigned=False)
+        oversized = bytes(image) + b"\x00" * (layout.APP_SIZE - len(image) + 1)
+        with self.assertRaisesRegex(ValueError, "does not fit slot"):
+            layout.check("esp32s3", capacity, bytes(table), oversized, unsigned=True)
+
     def test_s3_rejects_changed_pin_before_reading_private_key(self):
         s3 = daily.s3
         with tempfile.TemporaryDirectory() as tmp, \
@@ -119,7 +169,8 @@ class ArtifactTests(unittest.TestCase):
                     path.parent.mkdir(exist_ok=True, parents=True)
                     path.write_bytes(b"fixture")
 
-            def build(profile, capacity, staging, log):
+            def build(profile, capacity, staging, log, *, unsigned=False):
+                self.assertFalse(unsigned)
                 write_files(staging, (*s3.S3_UNSIGNED, s3.S3_PARTITION, "log/compile.log", "bluekey.elf"))
                 return "fake metadata"
 
@@ -175,6 +226,33 @@ class DailyTests(unittest.TestCase):
         verify.assert_called_once_with("production", 4)
         serial.assert_not_called()
         self.assertIn("only prepares the file", out.getvalue())
+
+    def test_s3_unsigned_web_flash_uses_unsigned_verify_and_bin(self):
+        args = ["device", "--board", "esp32-s3", "--unsigned", "--only", "web-flash",
+                "--flash-mib", "4", "--profile", "production"]
+        with patch.object(sys, "argv", args), patch.object(daily.s3, "verify_unsigned", return_value="PASS") as verify, \
+             patch.object(daily.s3, "verify_signed") as signed, \
+             contextlib.redirect_stdout(io.StringIO()) as out:
+            daily.main()
+        verify.assert_called_once_with("production", 4)
+        signed.assert_not_called()
+        self.assertIn("bluekey.bin", out.getvalue())
+        self.assertNotIn("bluekey.signed.bin", out.getvalue())
+
+    def test_s3_unsigned_cli_validation(self):
+        _, args, chosen = daily.parser_and_args([
+            "--board", "esp32-s3", "--unsigned", "--flash-mib", "4", "--profile", "production",
+            "--only", "build,verify",
+        ])
+        self.assertTrue(args.unsigned)
+        self.assertEqual(chosen, ["build", "verify"])
+        for bad in (
+            ["--board", "rp2350", "--unsigned", "--only", "build"],
+            ["--board", "esp32-s3", "--unsigned", "--flash-mib", "4", "--profile", "production", "--only", "sign"],
+            ["--board", "esp32-s3", "--unsigned", "--flash-mib", "4", "--profile", "production", "--only", "build,sign"],
+        ):
+            with self.subTest(bad=bad), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                daily.parser_and_args(bad)
 
     def test_explicit_rp_flash_sequence_is_ordered(self):
         _, _, chosen = daily.parser_and_args([

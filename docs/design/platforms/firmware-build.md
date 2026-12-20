@@ -44,13 +44,15 @@ openssl pkey -in "$BLUEKEY_S3_SIGNING_KEY" -pubout -out "$BLUEKEY_S3_SIGNING_PUB
 
 ### 3. 编译目标板
 
-**ESP32-S3** 使用容器工具链。下面以 4 MiB 为例，8 MiB 板将容量参数改为 8。若后续要签名，两个步骤的容量和 profile 要保持一致。
+**ESP32-S3** 使用容器工具链。下面以 4 MiB 为例，8 MiB 板将容量参数改为 8。若后续要签名，两个步骤的容量和 profile 要保持一致。若仅需编译无签名版本（不需要公钥，跳过 Secure Boot V2 签名检查，输出到独立的 `*-unsigned` 目录），追加 `--unsigned`：
 
 ```sh
 # 首次联网准备 espsecure，后续构建与签名使用同一 uv 缓存
 uv tool run --from 'esptool==5.7.0' espsecure --help
 python3 tools/bluekey_device.py --board esp32-s3 --only sdk-install
 python3 tools/bluekey_device.py --board esp32-s3 --flash-mib 4 --profile production --only sdk-check,build
+# 无签名编译与检查（不读取公钥、不强制检查签名）
+python3 tools/bluekey_device.py --board esp32-s3 --flash-mib 4 --profile production --unsigned --only sdk-check,build,verify
 ```
 
 **RP2350-Zero** 使用宿主机工具链。安装含 C/C++ 标准库的 Arm GNU Toolchain（arm-none-eabi）、CMake 和 Ninja，加入 PATH。准备带 Mbed TLS 的 [picotool](https://github.com/raspberrypi/picotool)，`picotool help seal` 应能显示签名子命令。SDK 安装步骤只下载源码和子模块。
@@ -114,7 +116,7 @@ python3 tools/bluekey_device.py --board rp2350 --only sign,verify
 | --- | --- | --- |
 | 安装或检查 SDK | `--only sdk-install` 或 `--only sdk-check` | 安装才会联网准备 SDK；不接板。首次编译仍可能下载构建依赖。 |
 | 查配置、只编译、只签名并验签 | `--only config`、`--only build` 或 `--only sign,verify` | 只在本机操作；签名使用当次构建产物。 |
-| S3 容量／日志 | `--flash-mib 4\|8`、`--profile production\|development` | 容量和构建用途都无默认；这两个参数本身不接板。 |
+| S3 容量／日志／无签名 | `--flash-mib 4\|8`、`--profile production\|development`、`--unsigned` | 容量和构建用途都无默认；`--unsigned` 仅限 S3，关闭 Secure Boot 并跳过签名检查（输出到 `*-unsigned` 目录，不可与 `sign` 同用）。这些参数本身不接板。 |
 | RP2350 SDK／输出位置 | `--pico-sdk`、`--psa-crypto`、`--littlefs`、`--toolchain-bin`、`--picotool`、`--build-dir` 后跟对应路径 | 可覆盖默认路径；[RP2350 夹具构建](rp2350/bluekey-production-protection-design.md#5-签名材料与自动化构建)必须选独立输出目录。 |
 | 清本地构建 | `--only clean --confirm-clean-build` | 只删所选板的已知输出目录；不删 SDK、不清板上数据。 |
 | S3 读取 ROM 信息 | `--only device-info --port <ROM 串口>` | 只读安全摘要；不重置、不加载 stub。 |
@@ -210,7 +212,7 @@ docker run --rm --pull=never -it \
   -w /project espressif/idf:v6.1.1 bash
 ```
 
-例如手工调试 S3 生产配置，不签名、不刷板。这个手工目录独立于日用产物，`idf.py` 不负责清理：
+例如手工调试 S3 生产配置，不签名、不刷板。这个手工目录独立于日用产物，`idf.py` 不负责清理（无签名编译可改传 `-DBLUEKEY_UNSIGNED=ON`，此时无需准备 `bluekey-sbv2.bin`）：
 
 ```sh
 idf.py -B build/manual-s3-production -DBLUEKEY_BOARD=esp32-s3 \

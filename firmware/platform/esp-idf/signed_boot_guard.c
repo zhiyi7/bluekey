@@ -1,8 +1,11 @@
 #include "sdkconfig.h"
-#if !CONFIG_SECURE_BOOT_V2_ENABLED || CONFIG_SECURE_BOOT_V1_ENABLED || \
+#if CONFIG_SECURE_BOOT_V1_ENABLED || \
     CONFIG_SECURE_DISABLE_ROM_DL_MODE || CONFIG_BOOTLOADER_ANTI_ROLLBACK_ENABLE || \
     CONFIG_BOOT_ROM_LOG_ALWAYS_OFF || CONFIG_BOOT_ROM_LOG_ON_GPIO_LOW || CONFIG_BOOT_ROM_LOG_ON_GPIO_HIGH
-#error BlueKey requires the same gated Secure Boot V2 bootloader in all builds
+#error Unsupported BlueKey bootloader security configuration
+#endif
+#if !CONFIG_SECURE_BOOT_V2_ENABLED && !defined(BLUEKEY_ALLOW_UNSIGNED)
+#error BlueKey requires the same gated Secure Boot V2 bootloader unless built with BLUEKEY_UNSIGNED=ON
 #endif
 #if CONFIG_SECURE_BOOT_V2_ENABLED
 #include "esp_image_format.h"

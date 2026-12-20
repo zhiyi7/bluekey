@@ -12,9 +12,10 @@ import tempfile
 from bluekey_shared.bluekey_workflow import ROOT, check, configured_path, docker_args, publish_artifacts, read_signing_key, run, run_private
 from build_checks.check_single_app import expected_flash_files, expected_layout
 
-def standard_build_name(profile, capacity):
+def standard_build_name(profile, capacity, unsigned=False):
     suffix = "quiet" if profile == "production" else profile
-    return f"s3-supermini-factory-4m-{suffix}" if capacity == 4 else f"s3-supermini-{capacity}m-{suffix}"
+    base = f"s3-supermini-factory-4m-{suffix}" if capacity == 4 else f"s3-supermini-{capacity}m-{suffix}"
+    return f"{base}-unsigned" if unsigned else base
 
 
 def _s3_signing_key_data():
@@ -76,18 +77,18 @@ def sign_firmware(directory, config):
             signed.replace(output)
 
 
-def check_firmware_layout(directory, capacity, *, generate_manifest=True, target="esp32s3"):
+def check_firmware_layout(directory, capacity, *, generate_manifest=True, target="esp32s3", unsigned=False):
     mib = 1024 * 1024
     table_path = directory / "partition_table/partition-table.bin"
-    image = directory / "bluekey.signed.bin"
+    image = directory / ("bluekey.bin" if unsigned else "bluekey.signed.bin")
     run([sys.executable, str(ROOT / "tools/build_checks/check_single_app.py"), target,
-         str(capacity), str(table_path), str(image), "--signed"])
-    signed = image.read_bytes()
+         str(capacity), str(table_path), str(image), "--unsigned" if unsigned else "--signed"])
+    data = image.read_bytes()
     board = "esp32-s3-supermini"
-    check(signed[300:332].rstrip(b"\0") == (board + "-v1").encode(),
+    check(data[300:332].rstrip(b"\0") == (board + "-v1").encode(),
           f"{directory.name}: invalid board identity")
     _, table_offset, _, _ = expected_layout(capacity * mib)
-    boot = directory / "bootloader/bootloader.signed.bin"
+    boot = directory / ("bootloader/bootloader.bin" if unsigned else "bootloader/bootloader.signed.bin")
     check(8192 <= boot.stat().st_size <= table_offset, f"{directory.name}: bootloader overlaps partition table")
     paths = {"0x0": str(boot.relative_to(directory)),
              **{hex(address): name for address, name in expected_flash_files(capacity * mib, image.name).items()}}
@@ -95,13 +96,15 @@ def check_firmware_layout(directory, capacity, *, generate_manifest=True, target
                 "flash_files": paths,
                 "sha256": {address: hashlib.sha256((directory / path).read_bytes()).hexdigest()
                            for address, path in paths.items()}}
+    if unsigned:
+        manifest["signed"] = False
     manifest_path = directory / S3_MANIFEST
     if generate_manifest:
         manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
     else:
         check(json.loads(manifest_path.read_text()) == manifest, f"{directory.name}: stale flash manifest")
 
-    return len(signed)
+    return len(data)
 
 
 UNIFIED_SDKCONFIG = "sdkconfig.single-app"
@@ -130,7 +133,21 @@ def shared_security_config(directory):
     return config
 
 
-def verify_startup_guards(firmware, build, toolchain):
+UNSIGNED_FORBIDDEN = {
+    "CONFIG_SECURE_BOOT=y", "CONFIG_SECURE_BOOT_V2_ENABLED=y",
+    "CONFIG_SECURE_BOOT_V1_ENABLED=y", "CONFIG_SECURE_SIGNED_ON_BOOT=y",
+    "CONFIG_SECURE_SIGNED_ON_UPDATE=y", "CONFIG_SECURE_ENABLE_SECURE_ROM_DL_MODE=y",
+}
+
+
+def unsigned_security_config(directory):
+    config = set((directory / UNIFIED_SDKCONFIG).read_text().splitlines())
+    check(not (UNSIGNED_FORBIDDEN | UNSAFE_STARTUP_OPTIONS) & config,
+          f"{directory.name}: unexpected Secure Boot or unsafe startup option in unsigned build")
+    return config
+
+
+def verify_startup_guards(firmware, build, toolchain, *, unsigned=False):
     def disassemble(image, *arguments):
         return run(docker_args(firmware) + [f"{toolchain}-objdump", "-d", *arguments, image], timeout=40)
 
@@ -140,8 +157,14 @@ def verify_startup_guards(firmware, build, toolchain):
                         ("__esp_sys_init_fn_init_efuse", "init_efuse_secure"))
     for writer in ("esp_secure_boot_init_checks", "esp_efuse_enable_rom_secure_download_mode"):
         wrapped = f"<__wrap_{writer}>"
-        check(wrapped + ":" in full and f"<{writer}>:" not in full and wrapped in startup,
-              f"{build}: application startup can change eFuse via {writer}")
+        if unsigned:
+            check(f"<{writer}>:" not in full and f"<{writer}>" not in startup,
+                  f"{build}: application startup can change eFuse via {writer}")
+        else:
+            check(wrapped + ":" in full and f"<{writer}>:" not in full and wrapped in startup,
+                  f"{build}: application startup can change eFuse via {writer}")
+    if unsigned:
+        return
     boot = f"{build}/bootloader/bootloader.elf"
     for caller, wrapped in (("load_image", "__wrap_esp_secure_boot_v2_permanently_enable"),
                             ("image_load", "__wrap_esp_secure_boot_verify_sbv2_signature_block")):
@@ -204,26 +227,30 @@ def check_build_metadata(directory, started, finished):
     return f"{version}, {built.isoformat()}"
 
 
-def _build_firmware(profile, capacity, directory, log, *, profile_test_digest=None):
+def _build_firmware(profile, capacity, directory, log, *, profile_test_digest=None, unsigned=False):
     target, toolchain = "esp32s3", "xtensa-esp32s3-elf"
     firmware = ROOT / "firmware"
     build = "/project/" + directory.relative_to(firmware).as_posix()
-    pin = _boot_digest() if profile_test_digest is None else profile_test_digest
     directory.mkdir(exist_ok=True)
-    (directory / "bluekey-sbv2.bin").write_bytes(pin)
+    extra_cmake = ["-D", "BLUEKEY_UNSIGNED=ON"] if unsigned else []
+    pin = None
+    if not unsigned:
+        pin = _boot_digest() if profile_test_digest is None else profile_test_digest
+        (directory / "bluekey-sbv2.bin").write_bytes(pin)
     started = datetime.now(timezone.utc)
     run(docker_args(firmware) + ["env", "TZ=UTC", "LC_ALL=C", "idf.py", "-B", build,
         "-D", "BLUEKEY_BOARD=esp32-s3", "-D", f"BLUEKEY_FLASH_MIB={capacity}",
         "-D", "BLUEKEY_ALLOW_TEST_FIRMWARE=OFF",
-        "-D", f"BLUEKEY_PROFILE={profile}", "build"], timeout=600, log=log)
+        "-D", f"BLUEKEY_PROFILE={profile}", *extra_cmake, "build"], timeout=600, log=log)
     metadata = check_build_metadata(directory, started, datetime.now(timezone.utc))
     config = (directory / UNIFIED_SDKCONFIG).read_text()
-    settings = shared_security_config(directory)
+    settings = unsigned_security_config(directory) if unsigned else shared_security_config(directory)
     check(("CONFIG_BLUEKEY_OBSERVABILITY=y" in settings) == (profile == "development"),
           f"{profile}: unexpected observation configuration")
-    verify_startup_guards(firmware, build, toolchain)
-    check(pin in (directory / "bootloader/bootloader.bin").read_bytes(),
-          "Bootloader does not contain the configured Secure Boot V2 digest")
+    verify_startup_guards(firmware, build, toolchain, unsigned=unsigned)
+    if not unsigned:
+        check(pin in (directory / "bootloader/bootloader.bin").read_bytes(),
+              "Bootloader does not contain the configured Secure Boot V2 digest")
     check(not {"CONFIG_BLUEKEY_BLE_REGRESSION=y", "CONFIG_BLUEKEY_RESET_KEEP_BONDS_FIXTURE=y"} & settings,
           f"{profile}: diagnostic configuration in a normal build")
     check("# CONFIG_BT_CTRL_MODEM_SLEEP is not set" in config.splitlines(), f"{profile}: BLE modem sleep enabled")
@@ -232,21 +259,28 @@ def _build_firmware(profile, capacity, directory, log, *, profile_test_digest=No
     check(" T mbedtls_psa_external_get_random" not in symbols, f"{profile}: IDF RNG bypass linked")
     flash = json.loads((directory / "flasher_args.json").read_text())
     files = {int(address, 0): path for address, path in flash["flash_files"].items()}
-    check(flash["extra_esptool_args"]["chip"] == target and files == expected_flash_files(capacity * 1024 * 1024),
+    check(flash["extra_esptool_args"]["chip"] == target and
+          files == expected_flash_files(capacity * 1024 * 1024, include_bootloader=unsigned),
           f"{directory.name}: unexpected ESP-IDF flash map")
+    if unsigned:
+        check_firmware_layout(directory, capacity, generate_manifest=True, unsigned=True)
     return metadata
 
 
-def build_firmware(profile, capacity=4):
-    directory = directory_for(profile, capacity)
+def build_firmware(profile, capacity=4, *, unsigned=False):
+    directory = directory_for(profile, capacity, unsigned=unsigned)
     directory.parent.mkdir(parents=True, exist_ok=True)
     log = directory.parent / f"{directory.name}-failure.log"
     with tempfile.TemporaryDirectory(prefix=".bluekey-s3-build-", dir=directory.parent) as temporary:
         staging = Path(temporary)
-        metadata = _build_firmware(profile, capacity, staging, log)
-        publish_artifacts(staging, directory, (*S3_UNSIGNED, S3_PARTITION), (*S3_SIGNED, S3_MANIFEST))
+        metadata = _build_firmware(profile, capacity, staging, log, unsigned=unsigned)
+        if unsigned:
+            publish_artifacts(staging, directory, (*S3_UNSIGNED, S3_PARTITION, S3_MANIFEST), S3_SIGNED)
+        else:
+            publish_artifacts(staging, directory, (*S3_UNSIGNED, S3_PARTITION), (*S3_SIGNED, S3_MANIFEST))
     log.unlink(missing_ok=True)
-    return f"PASS {directory.name}: full build ({metadata}); startup guards and RNG linkage verified"
+    label = "unsigned build" if unsigned else "full build"
+    return f"PASS {directory.name}: {label} ({metadata}); startup guards and RNG linkage verified"
 
 
 def verify_observability_profiles(capacity):
@@ -263,8 +297,8 @@ def verify_observability_profiles(capacity):
     log.unlink(missing_ok=True)
 
 
-def directory_for(profile, capacity):
-    return ROOT / "firmware" / "build" / standard_build_name(profile, capacity)
+def directory_for(profile, capacity, unsigned=False):
+    return ROOT / "firmware" / "build" / standard_build_name(profile, capacity, unsigned=unsigned)
 
 
 def _verify_signed(directory, capacity, *, unsigned=False):
@@ -287,6 +321,13 @@ def verify_signed(profile, capacity):
     directory = directory_for(profile, capacity)
     size = _verify_signed(directory, capacity)
     return f"PASS {directory.name}: signatures, board and layout; {size} bytes"
+
+
+def verify_unsigned(profile, capacity):
+    directory = directory_for(profile, capacity, unsigned=True)
+    unsigned_security_config(directory)
+    size = check_firmware_layout(directory, capacity, generate_manifest=False, unsigned=True)
+    return f"PASS {directory.name}: unsigned board, config and layout (signature check skipped); {size} bytes"
 
 
 def sign_build(profile, capacity):

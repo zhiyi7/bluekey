@@ -31,9 +31,10 @@ def expected_layout(capacity):
     }
 
 
-def expected_flash_files(capacity, app="bluekey.bin"):
+def expected_flash_files(capacity, app="bluekey.bin", *, include_bootloader=False):
     _, table_offset, app_offset, rows = expected_layout(capacity)
-    files = {table_offset: "partition_table/partition-table.bin", app_offset: app}
+    files = {0x0: "bootloader/bootloader.bin"} if include_bootloader else {}
+    files.update({table_offset: "partition_table/partition-table.bin", app_offset: app})
     if b"otadata" in rows:
         files[rows[b"otadata"][2]] = "ota_data_initial.bin"
     return files
@@ -45,7 +46,8 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def check(target, capacity, partition, image, signed=False):
+def check(target, capacity, partition, image, signed=False, unsigned=False):
+    require(not (signed and unsigned), "Cannot combine --signed and --unsigned")
     require(len(partition) <= SECTOR and len(partition) % PARTITION.size == 0,
             "Unexpected partition table length")
     layout, _, _, expected = expected_layout(capacity)
@@ -71,6 +73,10 @@ def check(target, capacity, partition, image, signed=False):
     require(image[:1] == b"\xe9" and image[12:14] == struct.pack("<H", CHIP_ID[target])
             and image[288:300] == marker + struct.pack("<I", capacity),
             "Image does not identify itself as the matching single-app layout")
+    if unsigned:
+        app_size = len(image)
+        require(app_size <= APP_SIZE, "Unsigned main application does not fit slot")
+        return app_size
     # ESP-IDF generates secure-padded binaries under the required Secure Boot V2
     # configuration. Signing adds a complete final signature sector.
     require(len(image) % SECTOR == 0, "Image is not secure-boot sector aligned")
@@ -88,20 +94,24 @@ def main():
     parser.add_argument("table", type=Path)
     parser.add_argument("image", type=Path)
     parser.add_argument("--flash-map", type=Path)
-    parser.add_argument("--signed", action="store_true", help="Check the size of an already signature-verified image")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--signed", action="store_true", help="Check the size of an already signature-verified image")
+    mode.add_argument("--unsigned", action="store_true", help="Check an unsigned build without Secure Boot padding")
     args = parser.parse_args()
     capacity = args.mib * 1048576
     try:
-        signed_size = check(args.target, capacity, args.table.read_bytes(), args.image.read_bytes(), args.signed)
+        image_size = check(args.target, capacity, args.table.read_bytes(), args.image.read_bytes(),
+                           args.signed, args.unsigned)
         if args.flash_map:
             manifest = json.loads(args.flash_map.read_text())
             files = {int(offset, 0): name for offset, name in manifest["flash_files"].items()}
             require(manifest["extra_esptool_args"]["chip"] == args.target and
-                    files == expected_flash_files(capacity),
+                    files == expected_flash_files(capacity, include_bootloader=args.unsigned),
                     "ESP-IDF build map references an unexpected image or offset")
     except (ValueError, KeyError) as error:
         parser.exit(1, f"Single-app layout: {error}\n")
-    print(f"PASS single-app layout: signed-size budget {signed_size}/{APP_SIZE} bytes; "
+    label = "unsigned-size budget" if args.unsigned else "signed-size budget"
+    print(f"PASS single-app layout: {label} {image_size}/{APP_SIZE} bytes; "
           f"Vault {expected_layout(capacity)[3][b'vault'][3] // 1024} KiB")
 
 

@@ -19,4 +19,7 @@ if(CONFIG_SECURE_BOOT_V2_ENABLED)
         "-Wl,-u,__wrap_esp_secure_boot_verify_sbv2_signature_block"
         "-Wl,--wrap=esp_secure_boot_v2_permanently_enable"
         "-Wl,--wrap=esp_secure_boot_verify_sbv2_signature_block")
+elseif(EXISTS "${CMAKE_BINARY_DIR}/../bluekey-unsigned")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_BINARY_DIR}/../bluekey-unsigned")
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE BLUEKEY_ALLOW_UNSIGNED=1)
 endif()

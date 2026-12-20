@@ -18,6 +18,13 @@ if(NOT BLUEKEY_BOARD_PARTITION_TABLE)
     set(BLUEKEY_BOARD_PARTITION_TABLE "${BLUEKEY_FIRMWARE}/partitions/${BLUEKEY_FLASH_MIB}m.csv")
 endif()
 
+option(BLUEKEY_UNSIGNED "Build unsigned ESP32-S3 firmware without Secure Boot signature checks" OFF)
+if(BLUEKEY_UNSIGNED)
+    file(WRITE "${CMAKE_BINARY_DIR}/bluekey-unsigned" "1\n")
+else()
+    file(REMOVE "${CMAKE_BINARY_DIR}/bluekey-unsigned")
+endif()
+
 # Select the managed profile before prepending board layout defaults.
 include("${BLUEKEY_FIRMWARE}/cmake/sdkconfig_profile.cmake")
 set(layout "${CMAKE_BINARY_DIR}/bluekey-layout.defaults")
@@ -25,6 +32,9 @@ file(CONFIGURE OUTPUT "${layout}" CONTENT
     "CONFIG_PARTITION_TABLE_CUSTOM=y\nCONFIG_PARTITION_TABLE_OFFSET=${BLUEKEY_BOARD_PARTITION_OFFSET}\nCONFIG_PARTITION_TABLE_CUSTOM_FILENAME=\"${BLUEKEY_BOARD_PARTITION_TABLE}\"\nCONFIG_ESPTOOLPY_FLASHSIZE_${BLUEKEY_FLASH_MIB}MB=y\n")
 if(NOT SDKCONFIG_DEFAULTS)
     set(SDKCONFIG_DEFAULTS sdkconfig.defaults)
+endif()
+if(BLUEKEY_UNSIGNED AND NOT BLUEKEY_PROFILE)
+    list(APPEND SDKCONFIG_DEFAULTS "${BLUEKEY_FIRMWARE}/sdkconfig.unsigned.defaults")
 endif()
 list(PREPEND SDKCONFIG_DEFAULTS "${layout}")
 function(bluekey_check_layout)
@@ -43,11 +53,22 @@ function(bluekey_require_shared_security)
     if(CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH OR CONFIG_ESP_COREDUMP_ENABLE_TO_UART)
         message(FATAL_ERROR "BlueKey must not dump credential memory to Flash or UART")
     endif()
-    if(NOT CONFIG_SECURE_BOOT_V2_ENABLED OR NOT CONFIG_SECURE_BOOT_V2_ALLOW_EFUSE_RD_DIS OR
-       NOT CONFIG_SECURE_SIGNED_ON_BOOT OR NOT CONFIG_SECURE_SIGNED_ON_UPDATE OR
-       NOT CONFIG_SECURE_ENABLE_SECURE_ROM_DL_MODE OR CONFIG_SECURE_DISABLE_ROM_DL_MODE OR
+    if(CONFIG_SECURE_DISABLE_ROM_DL_MODE OR
        CONFIG_SECURE_FLASH_ENC_ENABLED OR CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK OR
        CONFIG_BOOTLOADER_ANTI_ROLLBACK_ENABLE OR CONFIG_NVS_SEC_KEY_PROTECT_USING_HMAC)
-        message(FATAL_ERROR "Regenerate SDKCONFIG: all BlueKey builds require the same signed, gated boot policy")
+        message(FATAL_ERROR "Regenerate SDKCONFIG: unsupported BlueKey boot or storage security option")
+    endif()
+    if(BLUEKEY_UNSIGNED)
+        if(CONFIG_SECURE_BOOT_V2_ENABLED OR CONFIG_SECURE_BOOT_V1_ENABLED OR
+           CONFIG_SECURE_SIGNED_ON_BOOT OR CONFIG_SECURE_SIGNED_ON_UPDATE OR
+           CONFIG_SECURE_ENABLE_SECURE_ROM_DL_MODE)
+            message(FATAL_ERROR "Regenerate SDKCONFIG: BLUEKEY_UNSIGNED builds must disable Secure Boot and signature checks")
+        endif()
+    else()
+        if(NOT CONFIG_SECURE_BOOT_V2_ENABLED OR NOT CONFIG_SECURE_BOOT_V2_ALLOW_EFUSE_RD_DIS OR
+           NOT CONFIG_SECURE_SIGNED_ON_BOOT OR NOT CONFIG_SECURE_SIGNED_ON_UPDATE OR
+           NOT CONFIG_SECURE_ENABLE_SECURE_ROM_DL_MODE)
+            message(FATAL_ERROR "Regenerate SDKCONFIG: signed BlueKey builds require the gated Secure Boot V2 policy (or pass -DBLUEKEY_UNSIGNED=ON)")
+        endif()
     endif()
 endfunction()
