@@ -11,6 +11,18 @@ Turn a common development board into a pocket security key: plug it into USB for
 
 ---
 
+## Quick Try
+
+Don't want to set up a build toolchain? Open the **[BlueKey Web Flasher](https://bluekey-flasher.zhiyi-25c.workers.dev)** (Chrome / Edge or another Chromium-based browser recommended) to flash directly from your browser:
+
+1. Pick your board and flash size: **ESP32-S3 SuperMini (4 MiB / 8 MiB)** or **RP2350-Zero (4 MiB)**.
+2. Put the board into download mode:
+   - **ESP32-S3**: Hold `BOOT` → briefly press `RESET` → release `BOOT`, then select the device over Web Serial. Choose **Full Partition Flash (First Time)** for blank or non-BlueKey boards, or **App Firmware Only (Update & Keep Data)** when updating an existing BlueKey layout.
+   - **RP2350-Zero**: Hold `BOOTSEL` while plugging in USB until the `RP2350` drive mounts, then write directly from the browser (or download the `.uf2` file and drag it onto the drive).
+3. Follow the on-screen prompt to reset or reconnect once flashing finishes. Importing your own local `.bin` / `.uf2` firmware files is also supported.
+
+> **Security Notice**: Public builds served by the web flasher are **unsigned** test builds for unfused development boards only — do not store real credentials on them, as no security or authenticity guarantee is provided. The flasher never burns eFuse/OTP bits and automatically rejects devices with Secure Boot or Flash Encryption enabled. For daily use, build and sign your own firmware and enable hardware-backed protection (see [Getting Started](#getting-started)).
+
 ## Highlights
 
 - **Broad protocol support**: Covers **FIDO2 / WebAuthn (`FIDO_2_0`, `FIDO_2_1`, and `FIDO_2_3` over USB)** with key extensions (`credProtect`, `hmac-secret`, `credBlob`, `largeBlobKey`, `minPinLength`), **U2F (CTAP1)**, **OATH (TOTP)**, **PIV** and **OpenPGP** smart cards (USB CCID), plus dual **USB OTP** slots (static passwords and HMAC challenge-response).

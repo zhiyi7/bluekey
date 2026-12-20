@@ -11,6 +11,18 @@
 
 ---
 
+## 快速体验
+
+不想配置编译环境？可以直接打开 **[BlueKey 在线网页刷机工具](https://bluekey-flasher.zhiyi-25c.workers.dev)**（建议使用 Chrome / Edge 等 Chromium 浏览器），无需安装工具链即可在浏览器内刷入固件：
+
+1. 选择开发板与 Flash 容量：**ESP32-S3 SuperMini（4 MiB / 8 MiB）** 或 **RP2350-Zero（4 MiB）**。
+2. 将开发板进入下载模式：
+   - **ESP32-S3**：按住 `BOOT` → 短按 `RESET` → 松开 `BOOT`，通过 Web Serial 选择设备。全新板或从其他固件迁入时选「**首次全分区刷写**」，已有对应 BlueKey 分区布局、只想升级固件并保留数据时选「**仅刷应用固件**」。
+   - **RP2350-Zero**：按住 `BOOTSEL` 插入 USB，出现 `RP2350` 盘符后直接在网页选择盘符写入（或下载 `.uf2` 文件手动拖入）。
+3. 刷写完成后按页面提示复位或重新连接即可体验；也支持「本地导入」自编译的 `.bin` / `.uf2` 镜像文件。
+
+> **安全提醒**：在线工具提供的公开构建均为**无签名测试版**，仅限在未熔断的开发板上体验和测试，**不提供任何安全性或来源真实性保证**，切勿存放真实凭据。工具不会烧写任何 eFuse / OTP 永久安全位，并会自动拒绝已启用 Secure Boot 或 Flash Encryption 的设备。正式日用请自行编译、签名并开启硬件级保护（见下方[快速开始](#快速开始)）。
+
 ## 核心亮点
 
 - **协议支持全面**：覆盖 **FIDO2 / WebAuthn（CTAP `FIDO_2_0`、`FIDO_2_1`，USB 支持至 `FIDO_2_3`）** 及常见扩展（`credProtect`、`hmac-secret`、`credBlob`、`largeBlobKey`、`minPinLength`）、**U2F（CTAP1）**、**OATH（TOTP）**、**PIV** 与 **OpenPGP** 智能卡（USB CCID），以及双 **USB OTP** 槽（静态密码与 HMAC 挑战响应）。
