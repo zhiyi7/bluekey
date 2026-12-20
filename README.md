@@ -21,7 +21,7 @@ Don't want to set up a build toolchain? Open the **[BlueKey Web Flasher](https:/
    - **RP2350-Zero**: Hold `BOOTSEL` while plugging in USB until the `RP2350` drive mounts, then write directly from the browser (or download the `.uf2` file and drag it onto the drive).
 3. Follow the on-screen prompt to reset or reconnect once flashing finishes. Importing your own local `.bin` / `.uf2` firmware files is also supported.
 
-> **Security Notice**: Public builds served by the web flasher are **unsigned** test builds for unfused development boards only — do not store real credentials on them, as no security or authenticity guarantee is provided. The flasher never burns eFuse/OTP bits and automatically rejects devices with Secure Boot or Flash Encryption enabled. For daily use, build and sign your own firmware and enable hardware-backed protection (see [Getting Started](#getting-started)).
+> **Security Notice**: Public builds served by the web flasher are **unsigned** test builds only for development boards without hardware protection enabled — do not store real credentials on them, as no security or authenticity guarantee is provided. The flasher never burns eFuse/OTP bits and automatically rejects devices with Secure Boot or Flash Encryption enabled. For daily use, build and sign your own firmware and enable hardware-backed protection (see [Getting Started](#getting-started)).
 
 ## Highlights
 
