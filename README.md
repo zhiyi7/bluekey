@@ -24,7 +24,11 @@ Open the **[BlueKey Web Portal](https://bluekey-flasher.zhiyi-25c.workers.dev)**
    - **RP2350-Zero**: Hold `BOOTSEL` while plugging in USB until the `RP2350` drive mounts, then write directly from the browser (or download the `.uf2` file and drag it onto the drive).
 3. Follow the on-screen prompt to reset or reconnect once flashing finishes. Importing your own local `.bin` / `.uf2` firmware files is also supported.
 
-> **Security Notice**: Public builds served by the web flasher are **unsigned** test builds only for development boards without hardware protection enabled — do not store real credentials on them, as no security or authenticity guarantee is provided. The flasher never burns eFuse/OTP bits and automatically rejects devices with Secure Boot or Flash Encryption enabled. For daily use, build and sign your own firmware and enable hardware-backed protection (see [Getting Started](#getting-started)).
+> **Security Notice**: The web flasher offers both **community-signed** and **unsigned** builds:
+> - **Community-signed**: Built automatically from this open-source repository by GitHub Actions, signed with dedicated community keys (public keys published in [`bluekey-web-flasher/keys/`](https://github.com/zhiyi7/bluekey-web-flasher/tree/main/keys)), and SHA-256 verified in the browser before flashing. This verifies build origin/integrity and supports Secure Boot / bootkey checks, though it still relies on trusting the CI pipeline and does not automatically enable hardware protection.
+> - **Unsigned**: Strictly for testing on development boards without hardware protection enabled — do not store real credentials on them, as no security or authenticity guarantee is provided.
+>
+> The flasher never burns eFuse/OTP bits and automatically rejects devices with Secure Boot or Flash Encryption enabled. For zero third-party trust in daily use, build and sign your own firmware and enable hardware-backed protection (see [Getting Started](#getting-started)).
 
 ## Highlights
 
