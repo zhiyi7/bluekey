@@ -11,11 +11,18 @@
  * action 渲染成「正在{action}」；title / description 可按调用点覆盖。
  */
 
-const boardKeyPromptDefaults = {
-    title: "请短按 BlueKey 上确认键以确认操作",
-    description: "按 BlueKey 上的 BOOT 键；如果你设置过主按键，也可以按它。必须由你在设备上按键，网页无法代替。",
-    cancel: "取消",
-};
+import { isEnglish, t } from "./i18n.js";
+
+function promptDefaults() {
+    return {
+        title: t("请短按 BlueKey 上确认键以确认操作", "Short-press the confirm button on BlueKey"),
+        description: t(
+            "按 BlueKey 上的 BOOT 键；如果你设置过主按键，也可以按它。必须由你在设备上按键，网页无法代替。",
+            "Press BOOT on BlueKey, or your configured main button. Physical confirmation is required and cannot be done from the browser."
+        ),
+        cancel: t("取消", "Cancel"),
+    };
+}
 
 const TEMPLATE = `
   <div class="modal-body key-wait">
@@ -93,7 +100,7 @@ export class BoardKeyPrompt {
         this.#action.id = this.#uid + "-action";
         this.#title.id = this.#uid + "-title";
         this.#desc.id = this.#uid + "-desc";
-        this.#cancel.textContent = boardKeyPromptDefaults.cancel;
+        this.#cancel.textContent = promptDefaults().cancel;
         this.#cancel.addEventListener("click", () => this.#onCancel?.());
         dialog.addEventListener("cancel", (event) => {
             event.preventDefault();
@@ -119,23 +126,26 @@ export class BoardKeyPrompt {
      * @param {number} options.total    本次等待的总时长（毫秒）
      * @param {() => void} [options.onCancel]  用户取消或按 Esc 时回调
      */
-    open({ action, title = boardKeyPromptDefaults.title, description = boardKeyPromptDefaults.description,
-        total = 0, onCancel = null } = {}) {
+    open({ action, title, description, total = 0, onCancel = null } = {}) {
+        const defaults = promptDefaults();
         this.#onCancel = onCancel;
         this.#total = Math.max(1, Number(total) || 0);
-        this.#action.textContent = action ? "正在" + action : "";
-        this.#title.textContent = title;
-        this.#desc.textContent = description;
+        this.#action.textContent = action ? (isEnglish() ? action : "正在" + action) : "";
+        this.#title.textContent = title ?? defaults.title;
+        this.#desc.textContent = description ?? defaults.description;
+        this.#cancel.textContent = defaults.cancel;
         this.#timer.classList.remove("is-urgent");
         this.#arc.style.strokeDashoffset = "0";
-        this.#time.textContent = "剩余约 " + Math.ceil(this.#total / 1000) + " 秒";
+        const seconds = Math.ceil(this.#total / 1000);
+        this.#time.textContent = isEnglish() ? `~${seconds} s left` : `剩余约 ${seconds} 秒`;
         if (!this.#dialog.open) this.#dialog.showModal();
         this.#title.focus();
     }
 
     update(leftMs) {
         const left = Math.max(0, Number(leftMs) || 0);
-        this.#time.textContent = "剩余约 " + Math.ceil(left / 1000) + " 秒";
+        const seconds = Math.ceil(left / 1000);
+        this.#time.textContent = isEnglish() ? `~${seconds} s left` : `剩余约 ${seconds} 秒`;
         this.#timer.classList.toggle("is-urgent", left <= 10000);
         this.#arc.style.strokeDashoffset = String(100 - Math.min(1, left / this.#total) * 100);
     }

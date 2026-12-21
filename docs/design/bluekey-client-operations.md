@@ -7,9 +7,10 @@
 发布时只包含 `web/` 的运行时文件，不发布测试文件（`*.test.*`）、依赖目录、固件或密钥：
 
 - `/*.html`、`/*.css`、`/*.js`、`/*.mjs`、`/*.png`
-- `/flash/*.mjs`、`/flash/esptool-LICENSE`
 
-发布后确认首页和修改过的资源均返回 HTTP 200；至少检查 `byte-format.mjs` 和 `flash/app.mjs` 返回 JavaScript MIME（`application/javascript`），否则浏览器会拒绝执行模块。页面显示旧版本时先强制刷新，不必清除设备授权。
+发布后确认首页和修改过的资源均返回 HTTP 200；至少检查 `byte-format.mjs` 返回 JavaScript MIME（`application/javascript`），否则浏览器会拒绝执行模块。页面显示旧版本时先强制刷新，不必清除设备授权。
+
+内置的 `web/flash` 刷机页已移除，首页「Web Flasher」入口直接指向独立托管的 [BlueKey Web Flasher](https://bluekey-flasher.zhiyi-25c.workers.dev)。页面支持中英双语，默认按浏览器语言显示，可通过右上角按钮切换并记忆选择。
 
 ## 本机网页管理与排查
 

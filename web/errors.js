@@ -1,6 +1,7 @@
 import {
     BLUEKEY_STATUS_CODE, BlueKeyPrivateErrorContextByStatus, BlueKeyResponseEnvelope,
 } from "./bluekey_protocol.generated.js";
+import { isEnglish, t } from "./i18n.js";
 
 const privateMessages = Object.freeze({
     1: "BlueKey固件还未支持这项操作",
@@ -31,6 +32,37 @@ const privateMessages = Object.freeze({
     234: "这笔操作已提交。",
     236: "设备空间不足。",
     237: "这笔操作未提交。",
+});
+
+const privateMessagesEn = Object.freeze({
+    1: "This BlueKey firmware does not support this operation yet",
+    2: "Please check the input parameters",
+    39: "Too many PIN attempts. Wait 30 seconds to 3 minutes before trying again. Rebooting does not shorten the wait.",
+    40: "Storage is full",
+    45: "Operation cancelled",
+    46: "Record not found",
+    47: "Timed out waiting for button confirmation",
+    48: "This operation is not available in the current state",
+    49: "Incorrect PIN",
+    50: "PIN is locked",
+    52: "Press RST to restart BlueKey and try again",
+    53: "BlueKey PIN is not set yet",
+    54: "Management session expired. Please unlock again.",
+    55: "PIN length is invalid",
+    127: "BlueKey could not complete the operation",
+    224: "New PIN must be different from the current PIN",
+    225: "PIN change is incomplete. Unlock with the new PIN to continue.",
+    226: "Device confirmation window expired. Retry the operation (press BOOT 5 times to sign in).",
+    227: "The device is waiting for another confirmation. Finish or cancel it first.",
+    228: "Record authentication or format check failed",
+    229: "Unsupported record version",
+    230: "Category view grant expired. Refresh and press the device button to confirm.",
+    231: "Vault storage is read-only. Unlock with the new PIN to finish recovery.",
+    232: "Directory has changed. Refresh and try again.",
+    233: "The device has not confirmed the outcome yet. Check the original operation ID.",
+    234: "This operation has already been committed.",
+    236: "Not enough space on the device.",
+    237: "This operation was not committed.",
 });
 
 const privateStatusCodes = new Map(Object.entries(BLUEKEY_STATUS_CODE).map(([name, code]) => [name, code]));
@@ -104,14 +136,17 @@ function privateStatusCode(status) {
 export function decodePrivateStatus(status, { stage = "operation", errorContext } = {}) {
     if (status === "ok" || status === BLUEKEY_STATUS_CODE.ok) return undefined;
     const code = privateStatusCode(status);
-    const message = privateMessages[code] ?? privateMessages[BLUEKEY_STATUS_CODE.other];
-    const prefix = stage === "handshake" ? "BlueKey 握手失败：" : "";
+    const messages = isEnglish() ? privateMessagesEn : privateMessages;
+    const message = messages[code] ?? messages[BLUEKEY_STATUS_CODE.other];
+    const prefix = stage === "handshake" ? t("BlueKey 握手失败：", "BlueKey handshake failed: ") : "";
     const context = sanitizeErrorContext(status, errorContext, BlueKeyPrivateErrorContextByStatus);
     let contextualMessage = message;
     if (status === "spaceInsufficient" && context.has("requiredBytes") && context.has("availableBytes")) {
-        contextualMessage += `（需要 ${context.get("requiredBytes")} 字节，可用 ${context.get("availableBytes")} 字节）`;
+        contextualMessage += isEnglish()
+            ? ` (required ${context.get("requiredBytes")} bytes, available ${context.get("availableBytes")} bytes)`
+            : `（需要 ${context.get("requiredBytes")} 字节，可用 ${context.get("availableBytes")} 字节）`;
     } else if ((status === "invalidArgument" || status === "invalidLength") && context.has("field")) {
-        contextualMessage += "。请检查输入字段。";
+        contextualMessage += t("。请检查输入字段。", " Please check the input field.");
     }
     const error = new BlueKeyError(prefix + contextualMessage, {
         kind: code === BLUEKEY_STATUS_CODE.resultUnknown ? "resultUnknown" : "board",
@@ -133,13 +168,16 @@ export function throwPrivateStatus(status, options) {
 
 /** Keep transport failures separate from authenticated board status replies. */
 export function classifyTransportFailure(error, { outcomeUnknown = false } = {}) {
-    const failure = error instanceof Error ? error : Error(String(error ?? "BlueKey 通信失败"));
+    const failure = error instanceof Error ? error : Error(String(error ?? t("BlueKey 通信失败", "BlueKey communication failed")));
     if (failure.definitiveStatus) return failure;
     failure.source = "transport";
     if (outcomeUnknown) {
         failure.kind = "resultUnknown";
         failure.outcomeUnknown = true;
-        failure.message = "写入结果未知：设备可能已执行。请先检查设备状态，不要直接重试。";
+        failure.message = t(
+            "写入结果未知：设备可能已执行。请先检查设备状态，不要直接重试。",
+            "Write outcome unknown: the device may have applied the change. Check device state before retrying."
+        );
     } else if (failure.kind !== "resultUnknown" && failure.kind !== "protocol") {
         failure.kind = "transport";
     }

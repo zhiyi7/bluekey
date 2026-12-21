@@ -6,6 +6,7 @@ import {
     BlueKeyPrivateUuids, BLUEKEY_STATUS_CODE,
 } from "./bluekey_protocol.generated.js";
 import { BlueKeyError, classifyTransportFailure, throwPrivateStatus } from "./errors.js";
+import { t } from "./i18n.js";
 
 export const bytes = new TextEncoder();
 export const text = new TextDecoder("utf-8", { fatal: true });
@@ -40,7 +41,7 @@ export function pinConfirmationArguments(operation, confirmationId, identityToke
         !(identityToken instanceof Uint8Array) || identityToken.length !== 16 ||
         (managementToken !== undefined && (!(managementToken instanceof Uint8Array) || managementToken.length !== 32)) ||
         (name === "pin.confirm.login" && managementToken !== undefined)) {
-        throw Error("BlueKey 按键确认参数无效");
+        throw Error(t("BlueKey 按键确认参数无效", "Invalid BlueKey button confirmation parameters"));
     }
     return fields([2, operation], [3, confirmationId], [97, identityToken],
         ...(managementToken ? [[99, managementToken]] : []));
@@ -303,7 +304,7 @@ export class Board {
     async connect(select = true) {
         this.clearManagementIdentity();
         const bluetooth = navigator.bluetooth;
-        if (!bluetooth) throw Error("请在支持 Web Bluetooth 的 Chrome 或 Edge 中打开本机管理页");
+        if (!bluetooth) throw Error(t("请在支持 Web Bluetooth 的 Chrome 或 Edge 中打开本机管理页", "Open this page in Chrome or Edge with Web Bluetooth support"));
         if (select && !this.device) {
             const permitted = await bluetooth.getDevices?.().catch(() => []) ?? [];
             const savedId = localStorage.getItem(savedDeviceKey);
@@ -311,16 +312,16 @@ export class Board {
                 : permitted.length === 1 ? permitted[0] : undefined;
             if (!this.device) await this.selectDevice();
         }
-        if (!this.device) throw Error("请先选择 BlueKey");
+        if (!this.device) throw Error(t("请先选择 BlueKey", "Select a BlueKey first"));
         if (this.disconnectHandler) this.device.removeEventListener("gattserverdisconnected", this.disconnectHandler);
         this.disconnectHandler = () => {
             this.clearManagementIdentity();
             this.clearPrivateSession();
-            this.pending?.finish(undefined, Error("BlueKey 蓝牙连接已断开"));
+            this.pending?.finish(undefined, Error(t("BlueKey 蓝牙连接已断开", "BlueKey Bluetooth connection lost")));
             this.onDisconnect?.();
         };
         this.device.addEventListener("gattserverdisconnected", this.disconnectHandler, { once: true });
-        this.connectionStage = "建立蓝牙连接";
+        this.connectionStage = t("建立蓝牙连接", "Establishing Bluetooth connection");
         let gatt;
         for (let attempt = 0; ; attempt++) {
             try {
@@ -331,7 +332,7 @@ export class Board {
                 await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)));
             }
         }
-        this.connectionStage = "发现管理 GATT 服务";
+        this.connectionStage = t("发现管理 GATT 服务", "Discovering management GATT service");
         const service = await gatt.getPrimaryService(uuid("service"));
         const [request, response, status] = await Promise.all(
             ["request", "response", "status"].map((name) => service.getCharacteristic(uuid(name))),
@@ -342,10 +343,10 @@ export class Board {
         this.receiveFrame ??= (event) => this.onFrame(event.target.value);
         this.response = response;
         response.addEventListener("characteristicvaluechanged", this.receiveFrame);
-        this.connectionStage = "验证加密管理通道";
+        this.connectionStage = t("验证加密管理通道", "Verifying encrypted management channel");
         await response.startNotifications();
         for (let attempt = 0; (await status.readValue()).getUint8(0) !== 1; attempt++) {
-            if (attempt === 3) throw Error("BlueKey 蓝牙通道尚未就绪");
+            if (attempt === 3) throw Error(t("BlueKey 蓝牙通道尚未就绪", "BlueKey Bluetooth channel is not ready yet"));
             await new Promise(resolve => setTimeout(resolve, 120));
         }
         const info = await this.sendPlain(BlueKeyOp.device_hello, new Map());
@@ -384,7 +385,7 @@ export class Board {
 
     managementArguments(args, identityToken = this.managementIdentityToken) {
         if (!(args instanceof Map) || !(identityToken instanceof Uint8Array) || identityToken.length !== 16) {
-            throw Error("请先连接并解锁 BlueKey 管理会话");
+            throw Error(t("请先连接并解锁 BlueKey 管理会话", "Connect and unlock the BlueKey management session first"));
         }
         const result = new Map(args);
         result.set(97, identityToken);
@@ -518,7 +519,7 @@ export class Board {
     }
 
     async ensurePrivateChannel() {
-        if (!this.connected) throw Error("BlueKey 连接已断开");
+        if (!this.connected) throw Error(t("BlueKey 连接已断开", "BlueKey connection closed"));
         const session = this.privateSession;
         const renewalMarginMs = 5000;
         const expiredSoon = session && performance.now() >= session.establishedAt +
@@ -540,7 +541,7 @@ export class Board {
         }
         const identityToken = this.managementIdentityToken;
         if (!(identityToken instanceof Uint8Array) || identityToken.length !== 16) {
-            throw Error("请先连接并解锁 BlueKey 管理会话");
+            throw Error(t("请先连接并解锁 BlueKey 管理会话", "Connect and unlock the BlueKey management session first"));
         }
         const approvedArgs = new Map(args);
         approvedArgs.set(99, token);
@@ -549,7 +550,7 @@ export class Board {
         return await waiter(challenge, label, { identityToken, managementToken: token }, async (id) => {
             if (this.managementIdentityToken !== identityToken || identityToken.length !== 16 ||
                 !sameBytes(this.managementIdentityToken, identityToken)) {
-                throw Error("BlueKey 管理会话已变化，请重新发起操作");
+                throw Error(t("BlueKey 管理会话已变化，请重新发起操作", "BlueKey management session changed. Please retry."));
             }
             return await this.send(BlueKeyOp.pin_confirm_continue, new Map([
                 ["confirmationId", id], ["identityToken", identityToken], ["managementToken", token],
@@ -564,9 +565,9 @@ export class Board {
         }
         const token = challenge.get(2);
         const digits = challenge.get(3);
-        if (!(token instanceof Uint8Array) || token.length !== 16) throw Error("BlueKey 清除挑战参数无效");
+        if (!(token instanceof Uint8Array) || token.length !== 16) throw Error(t("BlueKey 清除挑战参数无效", "Invalid BlueKey reset challenge parameters"));
         if (!deviceResetConfirmationMatches(confirmationText, operationLabel, digits)) {
-            throw Error("确认文字不匹配");
+            throw Error(t("确认文字不匹配", "Confirmation text does not match"));
         }
         return await this.sendManagement(BlueKeyOp.device_reset_submit,
             fields([2, operation], [3, token], [4, digits], [99, managementToken]));
@@ -695,7 +696,7 @@ export class Board {
     }
 
     async exchange(data, receive) {
-        if (this.pending || !this.connected) throw Error("BlueKey 忙碌或连接已断开");
+        if (this.pending || !this.connected) throw Error(t("BlueKey 忙碌或连接已断开", "BlueKey is busy or disconnected"));
         const id = crypto.getRandomValues(new Uint32Array(1))[0] || 1;
         let pending;
         const reply = new Promise((resolve, reject) => {
@@ -711,7 +712,7 @@ export class Board {
             const keepAlive = () => {
                 clearTimeout(timer);
                 timer = setTimeout(() => {
-                    const error = Error("BlueKey 响应超时");
+                    const error = Error(t("BlueKey 响应超时", "BlueKey response timed out"));
                     error.name = "TimeoutError";
                     error.bluekeyReceivedRecords = records > 0;
                     finish(undefined, error);
@@ -777,7 +778,7 @@ export class Board {
             throw classifyTransportFailure(error);
         }
         if (boundEpoch !== undefined && boundEpoch !== (this.privateChannelEpoch ?? 0)) {
-            throw new BlueKeyError("管理会话已更新。请重新打开管理窗口并解锁。", {
+            throw new BlueKeyError(t("管理会话已更新。请重新打开管理窗口并解锁。", "Management session was replaced. Reopen the management window and unlock."), {
                 kind: "protocol", code: BLUEKEY_STATUS_CODE.pinRequired, source: "client",
             });
         }
@@ -848,14 +849,14 @@ async function encrypt(key, data, iv = zero) {
 async function decryptToken(key, data) {
     // Web Crypto uses PKCS#7. Append an encrypted padding block to the
     // unpadded CTAP PIN protocol 1 token before asking it to decrypt.
-    if (!(data instanceof Uint8Array) || data.length !== 32) throw Error("BlueKey返回了无效的管理令牌");
+    if (!(data instanceof Uint8Array) || data.length !== 32) throw Error(t("BlueKey返回了无效的管理令牌", "BlueKey returned an invalid management token"));
     const padding = await encrypt(key, new Uint8Array(16).fill(16), data.slice(-16));
     return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-CBC", iv: zero }, key, join(data, padding)));
 }
 
 export function pinBytes(pin) {
     const data = bytes.encode(pin);
-    if (Array.from(pin).length < 4 || data.length > 63 || data.includes(0)) throw Error("PIN 至少 4 个字符，UTF-8 最多 63 字节");
+    if (Array.from(pin).length < 4 || data.length > 63 || data.includes(0)) throw Error(t("PIN 至少 4 个字符，UTF-8 最多 63 字节", "PIN must be at least 4 characters and at most 63 UTF-8 bytes"));
     return data;
 }
 
@@ -864,7 +865,7 @@ export async function unlock(board, pin, waiter) {
     const pinEntry = board.pinEntry;
     if (!(identityToken instanceof Uint8Array) || identityToken.length !== 16 ||
         !(pinEntry instanceof Uint8Array) || pinEntry.length !== 16) {
-        throw Error("请重新打开 PIN 输入界面");
+        throw Error(t("请重新打开 PIN 输入界面", "Please reopen the PIN entry prompt"));
     }
     const { aes, hmac, cose } = await agreement(board);
     const input = pinBytes(pin);
@@ -872,19 +873,19 @@ export async function unlock(board, pin, waiter) {
     input.fill(0);
     const checkIdentity = () => {
         if (board.managementIdentityToken !== identityToken)
-            throw Error("BlueKey 管理会话已变化，请重新登录");
+            throw Error(t("BlueKey 管理会话已变化，请重新登录", "BlueKey management session changed. Please sign in again."));
     };
     let encrypted, token;
     try {
         encrypted = await encrypt(aes, hash.subarray(0, 16));
         checkIdentity();
-        if (board.pinEntry !== pinEntry) throw Error("PIN 输入请求已失效，请重新打开 PIN 输入界面");
+        if (board.pinEntry !== pinEntry) throw Error(t("PIN 输入请求已失效，请重新打开 PIN 输入界面", "PIN entry request expired. Please reopen the PIN prompt."));
         const challenge = await board.send(BlueKeyOp.pin_login, fields([1, 1], [2, 5], [3, cose],
             [6, encrypted], [97, identityToken], [98, pinEntry]));
         checkIdentity();
-        if (board.pinEntry !== pinEntry) throw Error("PIN 输入请求已失效，请重新打开 PIN 输入界面");
+        if (board.pinEntry !== pinEntry) throw Error(t("PIN 输入请求已失效，请重新打开 PIN 输入界面", "PIN entry request expired. Please reopen the PIN prompt."));
         board.clearPinEntry();
-        const result = await waiter(challenge, "登录管理", { identityToken },
+        const result = await waiter(challenge, t("登录管理", "Sign in to management"), { identityToken },
             id => board.send(BlueKeyOp.pin_confirm_login, pinConfirmationArguments(14, id, identityToken)));
         checkIdentity();
         token = await decryptToken(aes, result.get(2));
@@ -912,7 +913,7 @@ export async function setPIN(board, pin) {
     const pinEntry = board.pinEntry;
     if (!(identityToken instanceof Uint8Array) || identityToken.length !== 16 ||
         !(pinEntry instanceof Uint8Array) || pinEntry.length !== 16) {
-        throw Error("请重新打开 PIN 输入界面");
+        throw Error(t("请重新打开 PIN 输入界面", "Please reopen the PIN entry prompt"));
     }
     const { aes, hmac, cose } = await agreement(board);
     const input = pinBytes(pin);
@@ -924,7 +925,7 @@ export async function setPIN(board, pin) {
         encrypted = await encrypt(aes, padded);
         proof = new Uint8Array(await crypto.subtle.sign("HMAC", hmac, encrypted)).subarray(0, 16);
         if (board.managementIdentityToken !== identityToken || board.pinEntry !== pinEntry) {
-            throw Error("PIN 输入请求已失效，请重新打开 PIN 输入界面");
+            throw Error(t("PIN 输入请求已失效，请重新打开 PIN 输入界面", "PIN entry request expired. Please reopen the PIN prompt."));
         }
         await board.send(BlueKeyOp.pin_set, fields([1, 1], [2, 3], [3, cose], [4, proof],
             [5, encrypted], [97, identityToken], [98, pinEntry]));
@@ -960,7 +961,7 @@ export async function changePIN(board, token, oldPin, newPin, waiter) {
         const proof = new Uint8Array(await crypto.subtle.sign("HMAC", hmac, join(newCipher, oldCipher))).slice(0, 16);
         await board.confirm(BlueKeyOp.pin_change,
             fields([1, 1], [2, 4], [3, cose], [4, proof], [5, newCipher], [6, oldCipher], [99, token]),
-            token, "更改 PIN", waiter);
+            token, t("更改 PIN", "Change PIN"), waiter);
     } finally {
         hash.fill(0);
         padded.fill(0);

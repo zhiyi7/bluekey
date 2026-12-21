@@ -1,46 +1,81 @@
 import { hexBytes } from "./byte-format.mjs";
 import { BLUEKEY_PRIVATE_VERSION, BlueKeyItemMessageBudgets, BlueKeyOp } from "./bluekey_protocol.generated.js";
 import { encodeCbor } from "./transport.js";
+import { getLocale, isEnglish, t } from "./i18n.js";
 
 const itemKinds = [
-    { key: "login", label: "登录信息", plural: "登录信息", icon: "key", kind: BlueKeyItemMessageBudgets.login.kind },
-    { key: "creditCard", label: "支付卡", plural: "支付卡", icon: "shield", kind: BlueKeyItemMessageBudgets.creditCard.kind },
-    { key: "secureNote", label: "安全笔记", plural: "安全笔记", icon: "database", kind: BlueKeyItemMessageBudgets.secureNote.kind },
+    { key: "login", label: "登录信息", labelEn: "Logins", plural: "登录信息", icon: "key", kind: BlueKeyItemMessageBudgets.login.kind },
+    { key: "creditCard", label: "支付卡", labelEn: "Cards", plural: "支付卡", icon: "shield", kind: BlueKeyItemMessageBudgets.creditCard.kind },
+    { key: "secureNote", label: "安全笔记", labelEn: "Secure Notes", plural: "安全笔记", icon: "database", kind: BlueKeyItemMessageBudgets.secureNote.kind },
 ];
 
-const targetKindOptions = [[0, "网页"], [1, "Android 应用"], [2, "iOS 应用"], [3, "仅链接"]];
-const targetKindLabels = new Map(targetKindOptions);
-const webMatchOptions = [
-    [0, "基础域名匹配"],
-    [1, "主机名精准匹配"],
-    [5, "不用于自动填充"],
-];
-const appMatchOptions = [
-    [4, "应用精确匹配"],
-    [5, "不用于自动填充"],
-];
-const linkOnlyMatchOptions = [
-    [5, "不用于自动填充"],
-];
-const matchModeLabels = new Map([
-    [0, "基础域名匹配"],
-    [1, "主机名精准匹配"],
-    [2, "完整 URL"],
-    [3, "URL 前缀"],
-    [4, "应用精确匹配"],
-    [5, "不用于自动填充"],
-]);
-const customFieldOptions = [[0, "文本"], [1, "保密文本"], [2, "邮箱"], [3, "网址"], [4, "电话"], [5, "日期"]];
-const cardNetworkOptions = [
-    ["", "不设置"],
-    ["Visa", "Visa"],
-    ["Mastercard", "Mastercard"],
-    ["银联", "银联（UnionPay）"],
-    ["American Express", "American Express"],
-    ["JCB", "JCB"],
-    ["Discover", "Discover"],
-    ["Diners Club", "Diners Club"],
-];
+function kindLabel(kind) {
+    const info = kindByValue.get(kind);
+    if (!info) return "";
+    return isEnglish() ? info.labelEn : info.label;
+}
+
+function getTargetKindOptions() {
+    return [
+        [0, t("网页", "Web")],
+        [1, t("Android 应用", "Android App")],
+        [2, t("iOS 应用", "iOS App")],
+        [3, t("仅链接", "Link only")],
+    ];
+}
+function targetKindLabel(value) {
+    return new Map(getTargetKindOptions()).get(value) ?? t("其他", "Other");
+}
+function getWebMatchOptions() {
+    return [
+        [0, t("基础域名匹配", "Base domain")],
+        [1, t("主机名精准匹配", "Exact host")],
+        [5, t("不用于自动填充", "Never autofill")],
+    ];
+}
+function getAppMatchOptions() {
+    return [
+        [4, t("应用精确匹配", "Exact app")],
+        [5, t("不用于自动填充", "Never autofill")],
+    ];
+}
+function getLinkOnlyMatchOptions() {
+    return [
+        [5, t("不用于自动填充", "Never autofill")],
+    ];
+}
+function getMatchModeLabels() {
+    return new Map([
+        [0, t("基础域名匹配", "Base domain")],
+        [1, t("主机名精准匹配", "Exact host")],
+        [2, t("完整 URL", "Full URL")],
+        [3, t("URL 前缀", "URL prefix")],
+        [4, t("应用精确匹配", "Exact app")],
+        [5, t("不用于自动填充", "Never autofill")],
+    ]);
+}
+function getCustomFieldOptions() {
+    return [
+        [0, t("文本", "Text")],
+        [1, t("保密文本", "Secret")],
+        [2, t("邮箱", "Email")],
+        [3, t("网址", "URL")],
+        [4, t("电话", "Phone")],
+        [5, t("日期", "Date")],
+    ];
+}
+function getCardNetworkOptions() {
+    return [
+        ["", t("不设置", "None")],
+        ["Visa", "Visa"],
+        ["Mastercard", "Mastercard"],
+        ["银联", t("银联（UnionPay）", "UnionPay")],
+        ["American Express", "American Express"],
+        ["JCB", "JCB"],
+        ["Discover", "Discover"],
+        ["Diners Club", "Diners Club"],
+    ];
+}
 
 const kindByValue = new Map(itemKinds.map((item) => [item.kind, item]));
 const endCursor = 0xffffffffffffffffn;
@@ -233,11 +268,11 @@ export class ItemClient {
 
     async getCapabilities() {
         const token = this.getToken();
-        if (!token) throw Error("请先解锁 BlueKey 管理会话");
+        if (!token) throw Error(t("请先解锁 BlueKey 管理会话", "Unlock the BlueKey management session first"));
         if (this.capabilities && this.capabilitiesToken === token) return this.capabilities;
         const result = await this.getBoard().sendManagement(BlueKeyOp.item_capabilities, mapFields([99, token]));
         const kinds = result?.get(5);
-        if (!Array.isArray(kinds)) throw Error("设备返回了无效的条目容量信息");
+        if (!Array.isArray(kinds)) throw Error(t("设备返回了无效的条目容量信息", "Device returned invalid item capacity info"));
         const parsed = new Map();
         for (const entry of kinds) {
             const limit = entry instanceof Map ? entry.get(2) : undefined;
@@ -245,25 +280,26 @@ export class ItemClient {
                 (limit !== null && (!Number.isInteger(limit) || limit < 0)) ||
                 !Number.isInteger(entry.get(3)) || entry.get(3) < 0 || !Array.isArray(entry.get(5)) ||
                 !entry.get(5).every((field) => field instanceof Map && typeof field.get(1) === "string")) {
-                throw Error("设备返回了无效的条目字段容量信息");
+                throw Error(t("设备返回了无效的条目字段容量信息", "Device returned invalid item field limits"));
             }
             parsed.set(entry.get(1), entry);
         }
-        if (!parsed.size) throw Error("设备没有报告支持的条目分类");
+        if (!parsed.size) throw Error(t("设备没有报告支持的条目分类", "Device reported no supported item categories"));
         this.capabilities = parsed;
         this.capabilitiesToken = token;
         return this.capabilities;
     }
 
     async openView(kind, isActive = () => true) {
-        if (!kindByValue.has(kind)) throw Error("未知的条目分类");
-        if (this.capabilities && !this.capabilities.has(kind)) throw Error("设备未启用此条目分类");
+        if (!kindByValue.has(kind)) throw Error(t("未知的条目分类", "Unknown item category"));
+        if (this.capabilities && !this.capabilities.has(kind)) throw Error(t("设备未启用此条目分类", "This item category is disabled on the device"));
         const current = this.grants.get(kind);
         if (current) return current;
         const token = this.getToken();
-        if (!token) throw Error("请先解锁 BlueKey 管理会话");
+        if (!token) throw Error(t("请先解锁 BlueKey 管理会话", "Unlock the BlueKey management session first"));
+        const actionLabel = isEnglish() ? `View ${kindLabel(kind)}` : `查看${kindLabel(kind)}`;
         const result = await this.confirmOperation(BlueKeyOp.item_view_open,
-            mapFields([99, token], [2, kind]), "查看" + kindByValue.get(kind).label, isActive);
+            mapFields([99, token], [2, kind]), actionLabel, isActive);
         const grant = result?.get(1);
         if (!isActive()) {
             if (this.getToken() === token && grant instanceof Uint8Array && grant.length === 16) {
@@ -272,7 +308,7 @@ export class ItemClient {
             grant?.fill?.(0);
             return undefined;
         }
-        if (!(grant instanceof Uint8Array) || grant.length !== 16) throw Error("设备返回了无效的分类查看授权");
+        if (!(grant instanceof Uint8Array) || grant.length !== 16) throw Error(t("设备返回了无效的分类查看授权", "Device returned an invalid category view grant"));
         this.grants.set(kind, grant);
         return grant;
     }
@@ -420,7 +456,10 @@ export class ItemClient {
             if (error.code === 230) this.clearGrant(kind);
             if (error.outcomeUnknown || error.code === 233) {
                 error.outcomeUnknown = true;
-                error.message = "未能确认写入结果。重连后可刷新列表检查，也可以重新操作。";
+                error.message = t(
+                    "未能确认写入结果。重连后可刷新列表检查，也可以重新操作。",
+                    "Write outcome could not be confirmed. Reconnect and refresh the list to check, or try again."
+                );
             }
             throw error;
         }
@@ -447,7 +486,7 @@ function button(label, action, className = "btn btn-secondary", iconName) {
     return node;
 }
 
-function revealButton(label = "显示内容") {
+function revealButton(label = t("显示内容", "Show value")) {
     const node = document.createElement("button");
     node.type = "button";
     node.className = "reveal";
@@ -461,7 +500,7 @@ function revealButton(label = "显示内容") {
     return node;
 }
 
-function wireReveal(toggle, input, showLabel = "显示内容", hideLabel = "隐藏内容") {
+function wireReveal(toggle, input, showLabel = t("显示内容", "Show value"), hideLabel = t("隐藏内容", "Hide value")) {
     toggle.addEventListener("click", () => {
         const shown = input.type === "password";
         input.type = shown ? "text" : "password";
@@ -507,8 +546,10 @@ function secretField(label, name, value, { required = false, maxLength, placehol
     if (inputMode) input.inputMode = inputMode;
     disableAutofill(input);
     if (maxLength) input.dataset.maxBytes = String(maxLength);
-    const toggle = revealButton("显示" + label);
-    wireReveal(toggle, input, "显示" + label, "隐藏" + label);
+    const showLbl = isEnglish() ? `Show ${label}` : `显示${label}`;
+    const hideLbl = isEnglish() ? `Hide ${label}` : `隐藏${label}`;
+    const toggle = revealButton(showLbl);
+    wireReveal(toggle, input, showLbl, hideLbl);
     wrap.append(input, toggle);
     wrapper.append(title);
     if (actionButton) {
@@ -639,7 +680,9 @@ function optionalText(map, key, input, wasPresent) {
 function validateText(value, label, maxBytes, { minBytes = 0, required = false } = {}) {
     const length = utf8.encode(value).length;
     if ((required && !length) || length < minBytes || length > maxBytes) {
-        throw Error(label + "须为 " + (minBytes ? minBytes + " 至 " : "不超过 ") + maxBytes + " 个 UTF-8 字节");
+        throw Error(isEnglish()
+            ? `${label} must be ${minBytes ? `${minBytes} to ` : "at most "}${maxBytes} UTF-8 bytes`
+            : label + "须为 " + (minBytes ? minBytes + " 至 " : "不超过 ") + maxBytes + " 个 UTF-8 字节");
     }
 }
 
@@ -649,57 +692,73 @@ function validateFields(kind, values, capability) {
     const maximum = (name, fallback) => fieldLimit(capability, name, 5, fallback);
     const minimum = (name, fallback) => fieldLimit(capability, name, 4, fallback);
     const minBytes = (name, fallback) => fieldLimit(capability, name, 7, fallback);
-    if (values.has(5)) validateText(values.get(5), "标题", maxBytes("title", 128));
+    if (values.has(5)) validateText(values.get(5), t("标题", "Title"), maxBytes("title", 128));
     if (kind === BlueKeyItemMessageBudgets.login.kind) {
-        if (values.has(10)) validateText(values.get(10), "账号", maxBytes("username", 1024));
-        validateText(values.get(11), "密码", maxBytes("password", 1024));
+        if (values.has(10)) validateText(values.get(10), t("账号", "Username"), maxBytes("username", 1024));
+        validateText(values.get(11), t("密码", "Password"), maxBytes("password", 1024));
         const targets = values.get(12);
-        if (!Array.isArray(targets) || targets.length > maxItems("targets", 8)) throw Error("关联网站最多为 " + maxItems("targets", 8) + " 项");
+        const maxTargets = maxItems("targets", 8);
+        if (!Array.isArray(targets) || targets.length > maxTargets) {
+            throw Error(isEnglish() ? `Up to ${maxTargets} websites allowed` : "关联网站最多为 " + maxTargets + " 项");
+        }
         for (const target of targets) {
             if (!Number.isInteger(target.get(1)) || target.get(1) < minimum("targets.item.kind", 0) ||
                 target.get(1) > maximum("targets.item.kind", 3) || !Number.isInteger(target.get(4)) ||
                 target.get(4) < minimum("targets.item.mode", 0) || target.get(4) > maximum("targets.item.mode", 5)) {
-                throw Error("网站或应用的类型、匹配规则无效");
+                throw Error(t("网站或应用的类型、匹配规则无效", "Invalid target type or match mode"));
             }
-            validateText(target.get(2), "网站或应用", maxBytes("targets.item.reference", 2048));
-            if (target.has(3)) validateText(target.get(3), "网站标签", maxBytes("targets.item.label", 64));
+            validateText(target.get(2), t("网站或应用", "Website or app"), maxBytes("targets.item.reference", 2048));
+            if (target.has(3)) validateText(target.get(3), t("网站标签", "Website label"), maxBytes("targets.item.label", 64));
         }
-        if (values.has(13)) validateText(values.get(13), "备注", maxBytes("notes", 1024));
+        if (values.has(13)) validateText(values.get(13), t("备注", "Notes"), maxBytes("notes", 1024));
         const tags = values.get(15);
-        if (!Array.isArray(tags) || tags.length > maxItems("tags", 16)) throw Error("标签最多为 " + maxItems("tags", 16) + " 项");
-        for (const tag of tags) validateText(tag, "标签", maxBytes("tags.item", 64));
+        const maxTags = maxItems("tags", 16);
+        if (!Array.isArray(tags) || tags.length > maxTags) {
+            throw Error(isEnglish() ? `Up to ${maxTags} tags allowed` : "标签最多为 " + maxTags + " 项");
+        }
+        for (const tag of tags) validateText(tag, t("标签", "Tag"), maxBytes("tags.item", 64));
         const extras = values.get(16);
-        if (!Array.isArray(extras) || extras.length > maxItems("extra", 16)) throw Error("自定义字段最多为 " + maxItems("extra", 16) + " 项");
+        const maxExtras = maxItems("extra", 16);
+        if (!Array.isArray(extras) || extras.length > maxExtras) {
+            throw Error(isEnglish() ? `Up to ${maxExtras} custom fields allowed` : "自定义字段最多为 " + maxExtras + " 项");
+        }
         for (const extra of extras) {
             if (!(extra instanceof Map) || !Number.isInteger(extra.get(1)) || extra.get(1) < minimum("extra.item.kind", 0) ||
-                extra.get(1) > maximum("extra.item.kind", 5)) throw Error("自定义字段类型无效");
-            validateText(extra.get(2), "自定义字段名称", maxBytes("extra.item.label", 64));
-            validateText(extra.get(3), "自定义字段值", maxBytes("extra.item.value", 1024));
+                extra.get(1) > maximum("extra.item.kind", 5)) throw Error(t("自定义字段类型无效", "Invalid custom field type"));
+            validateText(extra.get(2), t("自定义字段名称", "Custom field name"), maxBytes("extra.item.label", 64));
+            validateText(extra.get(3), t("自定义字段值", "Custom field value"), maxBytes("extra.item.value", 1024));
         }
     } else if (kind === BlueKeyItemMessageBudgets.creditCard.kind) {
-        for (const [key, label, name, limit] of [[20, "持卡人", "cardholder", 128], [21, "卡组织", "network", 32],
-            [25, "发卡机构", "issuer", 128], [26, "备注", "notes", 1024]]) {
+        for (const [key, label, name, limit] of [
+            [20, t("持卡人", "Cardholder"), "cardholder", 128],
+            [21, t("卡组织", "Network"), "network", 32],
+            [25, t("发卡机构", "Issuer"), "issuer", 128],
+            [26, t("备注", "Notes"), "notes", 1024],
+        ]) {
             if (values.has(key)) validateText(values.get(key), label, maxBytes(name, limit));
         }
         const number = values.get(22);
-        validateText(number, "卡号", maxBytes("number", 24), { minBytes: minBytes("number", 1), required: true });
-        if (!/^\d+$/.test(number)) throw Error("卡号只能包含数字");
+        validateText(number, t("卡号", "Card number"), maxBytes("number", 24), { minBytes: minBytes("number", 1), required: true });
+        if (!/^\d+$/.test(number)) throw Error(t("卡号只能包含数字", "Card number must contain digits only"));
         if (values.has(23)) {
             const expiry = values.get(23);
             if (!Number.isInteger(expiry.get(1)) || expiry.get(1) < minimum("expiry.year", 1000) || expiry.get(1) > maximum("expiry.year", 9999) ||
                 !Number.isInteger(expiry.get(2)) || expiry.get(2) < minimum("expiry.month", 1) || expiry.get(2) > maximum("expiry.month", 12)) {
-                throw Error("有效期年份或月份无效");
+                throw Error(t("有效期年份或月份无效", "Invalid expiration year or month"));
             }
         }
         if (values.has(24) && (utf8.encode(values.get(24)).length < minBytes("cvv", 3) ||
             utf8.encode(values.get(24)).length > maxBytes("cvv", 6) || !/^\d+$/.test(values.get(24)))) {
-            throw Error("安全码须为 " + minBytes("cvv", 3) + " 至 " + maxBytes("cvv", 6) + " 位数字");
+            const minCvv = minBytes("cvv", 3), maxCvv = maxBytes("cvv", 6);
+            throw Error(isEnglish()
+                ? `Security code must be ${minCvv} to ${maxCvv} digits`
+                : "安全码须为 " + minCvv + " 至 " + maxCvv + " 位数字");
         }
     } else {
         if (values.get(30) !== 0) {
-            throw Error("笔记仅支持纯文本格式");
+            throw Error(t("笔记仅支持纯文本格式", "Only plain text notes are supported"));
         }
-        validateText(values.get(31), "正文", maxBytes("body", 16384));
+        validateText(values.get(31), t("正文", "Body"), maxBytes("body", 16384));
     }
 }
 
@@ -801,9 +860,38 @@ export class ItemManager {
         this.form.replaceChildren();
         this.renderList();
         this.renderDetailEmpty();
-        this.statusLine.textContent = "短按 BlueKey 授权查看当前分类。";
-        this.root.querySelector("[data-item-count]").textContent = "未读取";
+        this.statusLine.textContent = t("短按 BlueKey 授权查看当前分类。", "Short-press BlueKey to authorize viewing this category.");
+        this.root.querySelector("[data-item-count]").textContent = t("未读取", "Not loaded");
         this.updateRevokeButton();
+    }
+
+    refreshLocale() {
+        this.updateCategories();
+        const catalog = this.catalogs.get(this.kind);
+        if (catalog.limitText !== undefined) {
+            const used = this.currentCapability?.get(3);
+            if (used !== undefined) {
+                catalog.limitText = isEnglish() ? ` · ${used} saved` : ` · 已存 ${used} 条`;
+            }
+        }
+        const countNode = this.root.querySelector("[data-item-count]");
+        if (countNode) {
+            countNode.textContent = catalog.loaded
+                ? (isEnglish() ? `${catalog.entries.length}` : `${catalog.entries.length} 条`) + (catalog.limitText ?? "")
+                : (catalog.loading ? t("读取中", "Loading") : t("未读取", "Not loaded")) + (catalog.limitText ?? "");
+        }
+        if (!catalog.loaded && !catalog.loading) {
+            this.statusLine.textContent = isEnglish()
+                ? `Short-press BlueKey to view ${kindLabel(this.kind)}.`
+                : `短按 BlueKey，查看${kindLabel(this.kind)}。`;
+        } else if (catalog.complete && !catalog.loading) {
+            this.statusLine.textContent = isEnglish()
+                ? `Loaded ${catalog.entries.length}${catalog.limitText ?? ""}`
+                : `已读取 ${catalog.entries.length} 条${catalog.limitText ?? ""}`;
+        }
+        this.renderList();
+        if (this.record) this.renderDetail(this.record);
+        else this.renderDetailEmpty();
     }
 
     hideSensitive() {
@@ -820,10 +908,10 @@ export class ItemManager {
     }
 
     updateCategories() {
-        const current = kindByValue.get(this.kind);
+        const label = kindLabel(this.kind);
         const pageTitle = this.root.querySelector("[data-item-page-title]");
-        if (pageTitle) pageTitle.textContent = current.label;
-        this.root.querySelector("[data-item-kind-label]").textContent = current.label;
+        if (pageTitle) pageTitle.textContent = label;
+        this.root.querySelector("[data-item-kind-label]").textContent = label;
         this.onCapabilities?.(this.enabledKinds);
     }
 
@@ -845,8 +933,10 @@ export class ItemManager {
             this.showList();
             this.renderList();
             this.renderDetailEmpty();
-            this.statusLine.textContent = "短按 BlueKey，查看" + kindByValue.get(kind).label + "。";
-            this.root.querySelector("[data-item-count]").textContent = "未读取" + (catalog.limitText ?? "");
+            this.statusLine.textContent = isEnglish()
+                ? `Short-press BlueKey to view ${kindLabel(kind)}.`
+                : `短按 BlueKey，查看${kindLabel(kind)}。`;
+            this.root.querySelector("[data-item-count]").textContent = t("未读取", "Not loaded") + (catalog.limitText ?? "");
         }
         this.updateCategories();
         this.updateRevokeButton();
@@ -881,7 +971,7 @@ export class ItemManager {
         }
         this.renderList();
         try {
-            this.statusLine.textContent = "正在检查设备容量…";
+            this.statusLine.textContent = t("正在检查设备容量…", "Checking device capacity…");
             const capabilities = await this.client.getCapabilities();
             if (!active()) return;
             this.enabledKinds = capabilities;
@@ -895,19 +985,23 @@ export class ItemManager {
             this.currentCapability = capability;
             const limit = capability.get(2);
             const used = capability.get(3);
-            const limitText = " · 已存 " + used + " 条";
+            const limitText = isEnglish() ? ` · ${used} saved` : " · 已存 " + used + " 条";
             catalog.limitText = limitText;
             this.root.querySelector("[data-item-count]").textContent = catalog.loaded
-                ? catalog.entries.length + " 条" + limitText : "读取中" + limitText;
+                ? (isEnglish() ? `${catalog.entries.length}` : `${catalog.entries.length} 条`) + limitText
+                : t("读取中", "Loading") + limitText;
             this.createButton.disabled = limit !== null && used >= limit;
-            this.statusLine.textContent = this.client.grants.has(kind) ? "正在读取完整目录…" : "短按 BlueKey，查看" + kindByValue.get(kind).label + "。";
+            this.statusLine.textContent = this.client.grants.has(kind)
+                ? t("正在读取完整目录…", "Loading full directory…")
+                : (isEnglish() ? `Short-press BlueKey to view ${kindLabel(kind)}.` : "短按 BlueKey，查看" + kindLabel(kind) + "。");
             const entries = await this.client.list(kind, {
                 isActive: active,
                 onPage: (partial) => {
                     if (!active()) return;
                     catalog.entries = partial;
                     catalog.loaded = true;
-                    this.root.querySelector("[data-item-count]").textContent = partial.length + " 条" + limitText;
+                    this.root.querySelector("[data-item-count]").textContent =
+                        (isEnglish() ? `${partial.length}` : `${partial.length} 条`) + limitText;
                     this.renderList();
                 },
             });
@@ -916,7 +1010,9 @@ export class ItemManager {
             catalog.loaded = true;
             catalog.complete = true;
             catalog.loadError = undefined;
-            this.statusLine.textContent = "已读取 " + entries.length + " 条" + limitText;
+            this.statusLine.textContent = isEnglish()
+                ? `Loaded ${entries.length}${limitText}`
+                : "已读取 " + entries.length + " 条" + limitText;
             this.revokeButton.hidden = !this.client.grants.has(kind);
             this.updateRevokeButton();
         } catch (error) {
@@ -932,13 +1028,22 @@ export class ItemManager {
                 catalog.loaded = false;
                 catalog.complete = false;
                 catalog.loadError = error.message;
-                this.statusLine.textContent = "此分类的查看令牌已失效。固件可能只保留了最后打开的一类授权，请刷新并重新短按。";
+                this.statusLine.textContent = t(
+                    "此分类的查看令牌已失效。固件可能只保留了最后打开的一类授权，请刷新并重新短按。",
+                    "The view token for this category expired. The firmware may only keep the last opened grant; refresh and press the button again."
+                );
             } else if (active() && error.code === 231) {
-                this.statusLine.textContent = "凭据存储处于只读状态。请用新 PIN 重新解锁以继续恢复；当前不能写入条目。";
+                this.statusLine.textContent = t(
+                    "凭据存储处于只读状态。请用新 PIN 重新解锁以继续恢复；当前不能写入条目。",
+                    "Vault storage is read-only. Unlock with the new PIN to continue recovery; items cannot be written right now."
+                );
             } else if (active() && !board.connected) {
-                this.statusLine.textContent = "连接已断开。重新连接并解锁后，可继续读取已授权分类。";
+                this.statusLine.textContent = t(
+                    "连接已断开。重新连接并解锁后，可继续读取已授权分类。",
+                    "Disconnected. Reconnect and unlock to access authorized categories."
+                );
             } else if (active()) {
-                this.statusLine.textContent = error.message || "无法读取此分类。请刷新后重试。";
+                this.statusLine.textContent = error.message || t("无法读取此分类。请刷新后重试。", "Failed to load this category. Refresh and try again.");
             }
             this.revokeButton.hidden = !this.client.grants.has(kind);
             throw error;
@@ -946,7 +1051,8 @@ export class ItemManager {
             if (active()) {
                 catalog.loading = false;
                 this.root.querySelector("[data-item-count]").textContent = catalog.loaded
-                    ? catalog.entries.length + " 条" + (catalog.limitText ?? "") : "未读取" + (catalog.limitText ?? "");
+                    ? (isEnglish() ? `${catalog.entries.length}` : `${catalog.entries.length} 条`) + (catalog.limitText ?? "")
+                    : t("未读取", "Not loaded") + (catalog.limitText ?? "");
                 this.renderList();
             }
         }
@@ -959,15 +1065,18 @@ export class ItemManager {
         const visible = catalog.entries.filter((entry) => this.searchableText(entry).toLocaleLowerCase().includes(query));
         this.list.replaceChildren();
         if (!catalog.loaded) {
-            this.list.append(textNode("li", "item-empty", catalog.loading ? "正在读取已授权分类…" : "选择本分类后，网页会请求一次短按授权并读取列表。"));
+            this.list.append(textNode("li", "item-empty", catalog.loading
+                ? t("正在读取已授权分类…", "Loading authorized category…")
+                : t("选择本分类后，网页会请求一次短按授权并读取列表。", "Opening this category requests a button confirmation to read the list.")));
             this.list.scrollTop = scrollTop;
             return;
         }
         if (!visible.length) {
             const label = catalog.loading
-                ? (query ? "正在查找后续条目…" : "正在读取后续条目…")
-                : !catalog.complete ? (catalog.loadError ? "目录未完整读取，刷新后重试" : "目录尚未完整读取")
-                    : query ? "没有匹配的条目" : "此分类还没有条目";
+                ? (query ? t("正在查找后续条目…", "Searching more entries…") : t("正在读取后续条目…", "Loading more entries…"))
+                : !catalog.complete
+                    ? (catalog.loadError ? t("目录未完整读取，刷新后重试", "Directory load incomplete; refresh to retry") : t("目录尚未完整读取", "Directory not fully loaded"))
+                    : query ? t("没有匹配的条目", "No matching entries") : t("此分类还没有条目", "No entries in this category yet");
             this.list.append(textNode("li", "item-empty", label));
             this.list.scrollTop = scrollTop;
             return;
@@ -982,17 +1091,17 @@ export class ItemManager {
             const primary = summary instanceof Map ? summary.get(6) : "";
             const secondary = summary instanceof Map ? summary.get(7) : "";
             const fallback = this.kind === BlueKeyItemMessageBudgets.login.kind
-                ? (typeof primary === "string" && primary ? primary : typeof secondary === "string" ? secondary : "登录信息")
+                ? (typeof primary === "string" && primary ? primary : typeof secondary === "string" ? secondary : t("登录信息", "Login"))
                 : this.kind === BlueKeyItemMessageBudgets.creditCard.kind
-                    ? (typeof primary === "string" && primary ? primary : "支付卡") : "安全笔记";
+                    ? (typeof primary === "string" && primary ? primary : t("支付卡", "Card")) : t("安全笔记", "Secure Note");
             buttonNode.append(textNode("strong", "item-row-title", typeof declaredTitle === "string" && declaredTitle ? declaredTitle : fallback));
             if (entry.get(90) !== undefined || (summary instanceof Map && summary.has(90))) {
-                buttonNode.append(textNode("span", "item-row-warning", "记录无法读取"));
+                buttonNode.append(textNode("span", "item-row-warning", t("记录无法读取", "Unreadable record")));
             }
             else {
                 const cardTail = this.kind === BlueKeyItemMessageBudgets.creditCard.kind && typeof secondary === "string" && secondary
                     ? "••••" + secondary : secondary;
-                const detail = typeof primary === "number" ? primary + " 字节"
+                const detail = typeof primary === "number" ? (isEnglish() ? `${primary} bytes` : primary + " 字节")
                     : [primary, cardTail].filter((value) => typeof value === "string" && value).join(" · ");
                 if (detail) buttonNode.append(textNode("span", "item-row-meta", detail));
             }
@@ -1010,7 +1119,7 @@ export class ItemManager {
 
     async showDetail(entry) {
         if (entry.get(90) !== undefined || entry.get(5)?.has?.(90)) {
-            this.statusLine.textContent = "此条记录无法读取。其他条目仍可使用。";
+            this.statusLine.textContent = t("此条记录无法读取。其他条目仍可使用。", "This record cannot be read. Other entries remain usable.");
             return;
         }
         this.selected = entry;
@@ -1028,8 +1137,11 @@ export class ItemManager {
             this.renderDetail(record);
         } catch (error) {
             if (this.isActive(kind, epoch, board, token)) {
-                const detailError = error.code === 230 ? new Error("此分类的查看授权已失效。请刷新并重新短按授权。")
-                    : error.code === 228 ? new Error("此条记录无法读取。其他条目仍可使用。") : error;
+                const detailError = error.code === 230
+                    ? new Error(t("此分类的查看授权已失效。请刷新并重新短按授权。", "Category view grant expired. Refresh and confirm again."))
+                    : error.code === 228
+                        ? new Error(t("此条记录无法读取。其他条目仍可使用。", "This record cannot be read. Other entries remain usable."))
+                        : error;
                 this.renderDetailError(detailError);
                 this.revokeButton.hidden = !this.client.grants.has(kind);
             }
@@ -1038,80 +1150,99 @@ export class ItemManager {
     }
 
     renderDetailEmpty() {
-        this.detail.replaceChildren(textNode("p", "item-empty", "选择一条记录查看详情。"));
+        this.detail.replaceChildren(textNode("p", "item-empty", t("选择一条记录查看详情。", "Select an entry to view details.")));
     }
 
     renderDetailLoading() {
-        this.detail.replaceChildren(textNode("p", "item-empty", "正在接收详情；长笔记可能需要片刻。"));
+        this.detail.replaceChildren(textNode("p", "item-empty", t("正在接收详情；长笔记可能需要片刻。", "Loading details; long notes may take a moment.")));
     }
 
     renderDetailError(error) {
-        this.detail.replaceChildren(textNode("p", "item-error", error.message || "无法读取详情"));
+        this.detail.replaceChildren(textNode("p", "item-error", error.message || t("无法读取详情", "Unable to load details")));
     }
 
     renderDetail(record) {
         this.detail.replaceChildren();
         const info = record.fields;
         if (!info) {
-            this.detail.append(textNode("p", "item-error", "记录详情存在缺失或已确认损坏的数据区间。网页只显示可读内容，不能把部分内容保存覆盖原记录。"));
-            for (const gap of record.gaps) this.detail.append(textNode("p", "item-gap", "偏移 " + gap.offset + "，长度 " + gap.length + " 字节"));
+            this.detail.append(textNode("p", "item-error", t(
+                "记录详情存在缺失或已确认损坏的数据区间。网页只显示可读内容，不能把部分内容保存覆盖原记录。",
+                "This record has missing or damaged ranges. Only readable data is shown; partial content cannot overwrite the original."
+            )));
+            for (const gap of record.gaps) {
+                this.detail.append(textNode("p", "item-gap", isEnglish()
+                    ? `Offset ${gap.offset}, length ${gap.length} bytes`
+                    : "偏移 " + gap.offset + "，长度 " + gap.length + " 字节"));
+            }
             this.addDetailActions(record, false);
             return;
         }
         const editable = !record.partial && canEditRecord(this.kind, info);
         if (!editable && !record.partial) {
-            this.detail.append(textNode("p", "item-error", "此记录包含当前网页版本不支持的字段。可查看和复制已知字段；为避免丢失数据，网页不会覆盖保存。"));
+            this.detail.append(textNode("p", "item-error", t(
+                "此记录包含当前网页版本不支持的字段。可查看和复制已知字段；为避免丢失数据，网页不会覆盖保存。",
+                "This record contains fields unsupported by this web version. Known fields can be viewed and copied, but saving is disabled to prevent data loss."
+            )));
         }
         if (record.partial) {
-            this.detail.append(textNode("p", "item-error", "部分内容无法读取。下方标出仍可读取的区间；不能用部分内容覆盖原记录。"));
+            this.detail.append(textNode("p", "item-error", t(
+                "部分内容无法读取。下方标出仍可读取的区间；不能用部分内容覆盖原记录。",
+                "Some content could not be read. Readable ranges are shown below; partial content cannot overwrite the original."
+            )));
         }
         const itemTitle = info.get(5);
-        const title = typeof itemTitle === "string" && itemTitle ? itemTitle : "未命名";
+        const title = typeof itemTitle === "string" && itemTitle ? itemTitle : t("未命名", "Untitled");
         this.detail.append(textNode("h2", "item-detail-title", title));
         const body = document.createElement("div");
         body.className = "item-detail-fields";
+        const matchModes = getMatchModeLabels();
         if (this.kind === BlueKeyItemMessageBudgets.login.kind) {
-            this.appendValue(body, "账号", info.get(10) ?? "");
-            this.appendValue(body, "密码", info.get(11) ?? "", { secret: true });
+            this.appendValue(body, t("账号", "Username"), info.get(10) ?? "");
+            this.appendValue(body, t("密码", "Password"), info.get(11) ?? "", { secret: true });
             const targets = info.get(12) ?? [];
             for (const [index, target] of targets.entries()) {
                 if (target instanceof Map) {
                     const kindValue = target.get(1);
-                    const modeLabel = matchModeLabels.get(target.get(4)) ?? "未知规则";
-                    const prefix = targets.length > 1 ? `网站 ${index + 1}` : "网站";
+                    const modeLabel = matchModes.get(target.get(4)) ?? t("未知规则", "Unknown mode");
+                    const prefix = targets.length > 1
+                        ? (isEnglish() ? `Website ${index + 1}` : `网站 ${index + 1}`)
+                        : t("网站", "Website");
                     const labelSuffix = kindValue !== 0
-                        ? `${targetKindLabels.get(kindValue) ?? "其他"} · ${modeLabel}`
+                        ? `${targetKindLabel(kindValue)} · ${modeLabel}`
                         : modeLabel;
-                    this.appendValue(body, `${prefix}（${labelSuffix}）`, target.get(2) ?? "", { link: kindValue === 0 });
+                    const fieldLabel = isEnglish() ? `${prefix} (${labelSuffix})` : `${prefix}（${labelSuffix}）`;
+                    this.appendValue(body, fieldLabel, target.get(2) ?? "", { link: kindValue === 0 });
                 }
             }
-            if (info.has(13)) this.appendValue(body, "备注", info.get(13), { secret: true, multiline: true });
-            if (info.has(15) && info.get(15).length) this.appendValue(body, "标签", info.get(15).join(" · "));
+            if (info.has(13)) this.appendValue(body, t("备注", "Notes"), info.get(13), { secret: true, multiline: true });
+            if (info.has(15) && info.get(15).length) this.appendValue(body, t("标签", "Tags"), info.get(15).join(" · "));
             if (info.has(16) && info.get(16).length) {
                 for (const extra of info.get(16)) if (extra instanceof Map) {
                     const kind = extra.get(1);
                     const knownKind = Number.isInteger(kind) && [0, 1, 2, 3, 4, 5].includes(kind);
-                    const label = knownKind ? extra.get(2) || "自定义字段" : "自定义字段（未知类型 " + String(kind) + "）";
+                    const label = knownKind
+                        ? extra.get(2) || t("自定义字段", "Custom field")
+                        : (isEnglish() ? `Custom field (type ${String(kind)})` : "自定义字段（未知类型 " + String(kind) + "）");
                     this.appendValue(body, label, extra.get(3) ?? "", { secret: kind === 1 || !knownKind, suffix: knownKind ? 4 : 0 });
                 }
             }
         } else if (this.kind === BlueKeyItemMessageBudgets.creditCard.kind) {
-            this.appendValue(body, "持卡人", info.get(20) ?? "");
-            this.appendValue(body, "卡组织", info.get(21) ?? "");
-            this.appendValue(body, "卡号", info.get(22) ?? "", { secret: true, suffix: 4 });
+            this.appendValue(body, t("持卡人", "Cardholder"), info.get(20) ?? "");
+            this.appendValue(body, t("卡组织", "Network"), info.get(21) ?? "");
+            this.appendValue(body, t("卡号", "Card number"), info.get(22) ?? "", { secret: true, suffix: 4 });
             const expiry = info.get(23);
             if (expiry instanceof Map) {
-                this.appendValue(body, "有效期", String(expiry.get(1)).padStart(4, "0") + " / " + String(expiry.get(2)).padStart(2, "0"));
+                this.appendValue(body, t("有效期", "Expiration"), String(expiry.get(1)).padStart(4, "0") + " / " + String(expiry.get(2)).padStart(2, "0"));
                 const now = new Date();
                 if (expiry.get(1) < now.getFullYear() || (expiry.get(1) === now.getFullYear() && expiry.get(2) < now.getMonth() + 1)) {
-                    body.append(textNode("p", "item-expired", "此卡片已过期，仍可查看和保存。"));
+                    body.append(textNode("p", "item-expired", t("此卡片已过期，仍可查看和保存。", "This card has expired, but can still be viewed and saved.")));
                 }
             }
-            if (info.has(24)) this.appendValue(body, "安全码", info.get(24), { secret: true, suffix: 0 });
-            if (info.has(25)) this.appendValue(body, "发卡机构", info.get(25));
-            if (info.has(26)) this.appendValue(body, "备注", info.get(26), { secret: true, multiline: true });
+            if (info.has(24)) this.appendValue(body, t("安全码", "CVV"), info.get(24), { secret: true, suffix: 0 });
+            if (info.has(25)) this.appendValue(body, t("发卡机构", "Issuer"), info.get(25));
+            if (info.has(26)) this.appendValue(body, t("备注", "Notes"), info.get(26), { secret: true, multiline: true });
         } else {
-            this.appendValue(body, "正文", info.get(31) ?? "", { secret: true, multiline: true });
+            this.appendValue(body, t("正文", "Body"), info.get(31) ?? "", { secret: true, multiline: true });
         }
         this.detail.append(body);
         this.addDetailActions(record, editable);
@@ -1120,8 +1251,8 @@ export class ItemManager {
     async copyValue(value, label) {
         try {
             await navigator.clipboard.writeText(value);
-            this.status("已复制" + label);
-        } catch { this.status("无法写入系统剪贴板", true); }
+            this.status(isEnglish() ? `Copied ${label}` : "已复制" + label);
+        } catch { this.status(t("无法写入系统剪贴板", "Could not write to clipboard"), true); }
     }
 
     appendValue(parent, label, value, { secret = false, suffix = 4, multiline = false, link = false } = {}) {
@@ -1129,23 +1260,26 @@ export class ItemManager {
         row.className = "item-value";
         row.append(textNode("span", "item-value-label", label));
         const output = textNode(multiline ? "pre" : "span", "item-value-text",
-            value?.partial ? "部分内容存在缺口" : secret ? masked(String(value), suffix) : String(value));
+            value?.partial ? t("部分内容存在缺口", "Partial content missing") : secret ? masked(String(value), suffix) : String(value));
         row.append(output);
         const showValue = () => {
             if (!value?.partial) return;
             output.replaceChildren();
             let fragment = 0;
             for (const segment of value.segments) {
-                if (segment === undefined) output.append(textNode("span", "item-missing-range", "〔缺失或损坏的数据〕"));
+                if (segment === undefined) output.append(textNode("span", "item-missing-range", t("〔缺失或损坏的数据〕", "[missing or damaged data]")));
                 else {
                     fragment++;
                     output.append(textNode("span", "", segment));
-                    if (segment.length) row.append(button("复制可读片段 " + fragment,
-                        () => this.copyValue(segment, label + "可读片段"), "item-text-action"));
+                    if (segment.length) {
+                        const copyFragLabel = isEnglish() ? `Copy fragment ${fragment}` : "复制可读片段 " + fragment;
+                        const copiedFragLabel = isEnglish() ? `${label} fragment` : label + "可读片段";
+                        row.append(button(copyFragLabel, () => this.copyValue(segment, copiedFragLabel), "item-text-action"));
+                    }
                 }
             }
         };
-        const reveal = secret ? button(value?.partial ? "显示可读内容" : "显示", () => {
+        const reveal = secret ? button(value?.partial ? t("显示可读内容", "Show readable content") : t("显示", "Show"), () => {
             if (value?.partial) {
                 showValue();
                 reveal.hidden = true;
@@ -1154,20 +1288,22 @@ export class ItemManager {
             const shown = reveal.getAttribute("aria-pressed") !== "true";
             output.textContent = shown ? String(value) : masked(String(value), suffix);
             reveal.setAttribute("aria-pressed", String(shown));
-            reveal.textContent = shown ? "隐藏" : "显示";
+            reveal.textContent = shown ? t("隐藏", "Hide") : t("显示", "Show");
         }, "item-text-action") : undefined;
         if (reveal) row.append(reveal);
-        if (!value?.partial && String(value)) row.append(button("复制" + label, () => this.copyValue(String(value), label), "item-text-action"));
+        if (!value?.partial && String(value)) {
+            row.append(button(isEnglish() ? `Copy ${label}` : "复制" + label, () => this.copyValue(String(value), label), "item-text-action"));
+        }
         const href = link && !value?.partial ? safeWebUrl(String(value)) : undefined;
-        if (href) row.append(button("打开网站", () => window.open(href, "_blank", "noopener,noreferrer"), "item-text-action"));
+        if (href) row.append(button(t("打开网站", "Open URL"), () => window.open(href, "_blank", "noopener,noreferrer"), "item-text-action"));
         parent.append(row);
     }
 
     addDetailActions(record, editable) {
         const actions = document.createElement("div");
         actions.className = "item-detail-actions";
-        if (editable) actions.append(button("编辑", () => this.openEditor(record), "btn btn-primary"));
-        actions.append(button("删除", () => this.run(() => this.deleteItem(this.selected)), "btn btn-danger"));
+        if (editable) actions.append(button(t("编辑", "Edit"), () => this.openEditor(record), "btn btn-primary"));
+        actions.append(button(t("删除", "Delete"), () => this.run(() => this.deleteItem(this.selected)), "btn btn-danger"));
         this.detail.append(actions);
     }
 
@@ -1185,8 +1321,8 @@ export class ItemManager {
 
     async revokeView() {
         const kind = this.kind;
-        const title = kindByValue.get(kind).label;
-        if (!(await this.confirm("关闭" + title + "查看授权？"))) return;
+        const title = kindLabel(kind);
+        if (!(await this.confirm(isEnglish() ? `Revoke view access for ${title}?` : "关闭" + title + "查看授权？"))) return;
         try { await this.client.closeView(kind); }
         catch (error) {
             if (error.code !== 230) throw error;
@@ -1197,7 +1333,9 @@ export class ItemManager {
             this.renderList();
             this.renderDetailEmpty();
             this.updateRevokeButton();
-            this.statusLine.textContent = title + "查看授权此前已失效。网页已清除此分类内容。";
+            this.statusLine.textContent = isEnglish()
+                ? `${title} view access had already expired. Cleared cached entries.`
+                : title + "查看授权此前已失效。网页已清除此分类内容。";
             return;
         }
         this.catalogs.get(kind).loaded = false;
@@ -1208,8 +1346,10 @@ export class ItemManager {
         this.renderList();
         this.renderDetailEmpty();
         this.updateRevokeButton();
-        this.statusLine.textContent = title + "查看授权已关闭。网页保留其他分类令牌，设备会分别检查其有效性。";
-        this.status("已关闭" + title + "查看授权");
+        this.statusLine.textContent = isEnglish()
+            ? `${title} view access revoked. Other category tokens are kept and checked separately by the device.`
+            : title + "查看授权已关闭。网页保留其他分类令牌，设备会分别检查其有效性。";
+        this.status(isEnglish() ? `Revoked ${title} view access` : "已关闭" + title + "查看授权");
     }
 
     targetRow(target = mapFields([1, 0], [2, ""], [4, 0]), originalIndex = -1) {
@@ -1219,18 +1359,19 @@ export class ItemManager {
         row.dataset.originalIndex = String(originalIndex);
         const initialKind = target.get(1) ?? 0;
         const initialMode = target.get(4) ?? (initialKind === 1 || initialKind === 2 ? 4 : initialKind === 3 ? 5 : 0);
-        const baseOptions = initialKind === 1 || initialKind === 2 ? appMatchOptions
-            : initialKind === 3 ? linkOnlyMatchOptions : webMatchOptions;
+        const baseOptions = initialKind === 1 || initialKind === 2 ? getAppMatchOptions()
+            : initialKind === 3 ? getLinkOnlyMatchOptions() : getWebMatchOptions();
+        const matchModes = getMatchModeLabels();
         const hasPreferred = baseOptions.some(([value]) => value === initialMode);
         const options = hasPreferred ? baseOptions
-            : [...baseOptions, ...(initialMode !== undefined && matchModeLabels.has(initialMode)
-                ? [[initialMode, matchModeLabels.get(initialMode)]] : [])];
+            : [...baseOptions, ...(initialMode !== undefined && matchModes.has(initialMode)
+                ? [[initialMode, matchModes.get(initialMode)]] : [])];
         const modeSelect = document.createElement("select");
         modeSelect.name = "target-mode";
-        modeSelect.setAttribute("aria-label", "匹配规则");
+        modeSelect.setAttribute("aria-label", t("匹配规则", "Match mode"));
         disableAutofill(modeSelect);
         for (const [optionValue, optionLabel] of options) modeSelect.append(new Option(optionLabel, String(optionValue)));
-        modeSelect.value = String(hasPreferred || (initialMode !== undefined && matchModeLabels.has(initialMode))
+        modeSelect.value = String(hasPreferred || (initialMode !== undefined && matchModes.has(initialMode))
             ? initialMode : baseOptions[0][0]);
 
         const input = document.createElement("input");
@@ -1239,27 +1380,27 @@ export class ItemManager {
         input.value = target.get(2) ?? "";
         disableAutofill(input);
         input.spellcheck = false;
-        input.placeholder = "例如：github.com 或 https://github.com";
-        input.setAttribute("aria-label", "关联网址");
+        input.placeholder = t("例如：github.com 或 https://github.com", "e.g. github.com or https://github.com");
+        input.setAttribute("aria-label", t("关联网址", "Website URL"));
         input.dataset.maxBytes = String(fieldLimit(this.currentCapability, "targets.item.reference", 2, 2048));
         row.append(
             input,
             modeSelect,
-            button("移除", () => row.remove(), "btn btn-ghost btn-sm item-remove-btn", "trash"),
+            button(t("移除", "Remove"), () => row.remove(), "btn btn-ghost btn-sm item-remove-btn", "trash"),
         );
         return row;
     }
 
-    extraRow(extra = mapFields([1, 0], [2, "自定义字段"], [3, ""]), originalIndex = -1, onRemove) {
+    extraRow(extra = mapFields([1, 0], [2, t("自定义字段", "Custom field")], [3, ""]), originalIndex = -1, onRemove) {
         const row = document.createElement("div");
         row.className = "item-subcard item-extra-row";
         row.dataset.extraRow = "true";
         row.dataset.originalIndex = String(originalIndex);
-        const kind = selectField("类型", "extra-kind", extra.get(1) ?? 0, customFieldOptions);
+        const kind = selectField(t("类型", "Type"), "extra-kind", extra.get(1) ?? 0, getCustomFieldOptions());
         const isSecret = extra.get(1) === 1;
-        const { wrapper: valueField, input: valueInput, toggle: valueToggle } = secretField("值", "extra-value", extra.get(3) ?? "", {
+        const { wrapper: valueField, input: valueInput, toggle: valueToggle } = secretField(t("值", "Value"), "extra-value", extra.get(3) ?? "", {
             maxLength: fieldLimit(this.currentCapability, "extra.item.value", 2, 1024),
-            placeholder: "输入字段值",
+            placeholder: t("输入字段值", "Enter field value"),
         });
         if (!isSecret) {
             valueInput.type = "text";
@@ -1270,17 +1411,17 @@ export class ItemManager {
             valueInput.type = secret ? "password" : "text";
             valueToggle.hidden = !secret;
             valueToggle.setAttribute("aria-pressed", "false");
-            valueToggle.setAttribute("aria-label", "显示值");
+            valueToggle.setAttribute("aria-label", t("显示值", "Show value"));
         });
         const top = document.createElement("div");
         top.className = "item-extra-top";
         top.append(
             kind,
-            field("名称", "extra-label", extra.get(2) ?? "", {
+            field(t("名称", "Label"), "extra-label", extra.get(2) ?? "", {
                 maxLength: fieldLimit(this.currentCapability, "extra.item.label", 2, 64),
-                placeholder: "例如：恢复码",
+                placeholder: t("例如：恢复码", "e.g. Recovery code"),
             }),
-            button("移除", () => {
+            button(t("移除", "Remove"), () => {
                 row.remove();
                 onRemove?.();
             }, "btn btn-ghost btn-sm item-remove-btn", "trash"),
@@ -1290,12 +1431,18 @@ export class ItemManager {
     }
 
     addByteCounter(wrapper, input, maximum = 16384) {
-        const counter = textNode("span", "item-byte-counter", "剩余 " + maximum.toLocaleString() + " UTF-8 字节");
+        const counter = textNode("span", "item-byte-counter", isEnglish()
+            ? `${maximum.toLocaleString()} UTF-8 bytes remaining`
+            : "剩余 " + maximum.toLocaleString() + " UTF-8 字节");
         const update = () => {
             const bytes = utf8.encode(input.value).length;
             counter.textContent = bytes <= maximum
-                ? "已用 " + bytes.toLocaleString() + "，剩余 " + (maximum - bytes).toLocaleString() + " / " + maximum.toLocaleString() + " UTF-8 字节"
-                : "已超出 " + (bytes - maximum).toLocaleString() + " / " + maximum.toLocaleString() + " UTF-8 字节";
+                ? (isEnglish()
+                    ? `${bytes.toLocaleString()} used, ${(maximum - bytes).toLocaleString()} / ${maximum.toLocaleString()} UTF-8 bytes left`
+                    : "已用 " + bytes.toLocaleString() + "，剩余 " + (maximum - bytes).toLocaleString() + " / " + maximum.toLocaleString() + " UTF-8 字节")
+                : (isEnglish()
+                    ? `${(bytes - maximum).toLocaleString()} bytes over ${maximum.toLocaleString()} UTF-8 byte limit`
+                    : "已超出 " + (bytes - maximum).toLocaleString() + " / " + maximum.toLocaleString() + " UTF-8 字节");
             counter.classList.toggle("item-error", bytes > maximum);
         };
         input.addEventListener("input", update);
@@ -1309,13 +1456,13 @@ export class ItemManager {
 
     async closeEditor() {
         if (this.form.dataset.initialSignature && this.formSignature() !== this.form.dataset.initialSignature &&
-            !(await this.confirm("放弃尚未保存的修改？"))) return;
+            !(await this.confirm(t("放弃尚未保存的修改？", "Discard unsaved changes?")))) return;
         this.dialog.close();
     }
 
     openEditor(record = undefined) {
         if (!this.currentCapability) {
-            this.statusLine.textContent = "正在读取设备字段能力，请稍后再新建或编辑。";
+            this.statusLine.textContent = t("正在读取设备字段能力，请稍后再新建或编辑。", "Loading device field capabilities; please wait before creating or editing.");
             return;
         }
         const kind = this.kind;
@@ -1325,36 +1472,43 @@ export class ItemManager {
         this.form.replaceChildren();
         this.form.dataset.editing = record ? "true" : "false";
         this.form.dataset.recordId = record ? itemIdKey(record.id) : "";
-        this.root.querySelector("[data-item-dialog-title]").textContent = record ? "编辑" + kindByValue.get(kind).label : "新建" + kindByValue.get(kind).label;
+        const titleNode = this.root.querySelector("[data-item-dialog-title]");
+        if (titleNode) {
+            titleNode.textContent = record
+                ? (isEnglish() ? `Edit ${kindLabel(kind)}` : "编辑" + kindLabel(kind))
+                : (isEnglish() ? `New ${kindLabel(kind)}` : "新建" + kindLabel(kind));
+        }
         const desc = this.root.querySelector("[data-item-dialog-desc]");
-        if (desc) desc.textContent = record ? "修改后将加密保存到 BlueKey，保存前会检查字段长度。" : "填写后将加密保存到 BlueKey，保存前会检查字段长度。";
+        if (desc) desc.textContent = record
+            ? t("修改后将加密保存到 BlueKey，保存前会检查字段长度。", "Changes are encrypted and saved to BlueKey after validating field limits.")
+            : t("填写后将加密保存到 BlueKey，保存前会检查字段长度。", "Entries are encrypted and saved to BlueKey after validating field limits.");
         const body = document.createElement("div");
         body.className = "item-modal-scroll stack";
         if (kind === BlueKeyItemMessageBudgets.login.kind) {
             const topGrid = document.createElement("div");
             topGrid.className = "form-grid";
             topGrid.append(
-                field("标题", "title", fields?.get(5) ?? "", {
+                field(t("标题", "Title"), "title", fields?.get(5) ?? "", {
                     maxLength: fieldLimit(this.currentCapability, "title", 2, 128),
-                    placeholder: "例如：GitHub",
+                    placeholder: t("例如：GitHub", "e.g. GitHub"),
                 }),
-                field("账号", "username", fields?.get(10) ?? "", {
+                field(t("账号", "Username"), "username", fields?.get(10) ?? "", {
                     maxLength: fieldLimit(this.currentCapability, "username", 2, 1024),
-                    placeholder: "用户名、邮箱或手机号",
+                    placeholder: t("用户名、邮箱或手机号", "Username, email, or phone"),
                 }),
             );
             body.append(topGrid);
-            const generateBtn = button("生成密码", () => {
+            const generateBtn = button(t("生成密码", "Generate"), () => {
                 passwordInput.value = generatePassword();
                 passwordInput.dispatchEvent(new Event("input", { bubbles: true }));
                 passwordInput.type = "text";
                 passwordToggle.setAttribute("aria-pressed", "true");
-                passwordToggle.setAttribute("aria-label", "隐藏密码");
+                passwordToggle.setAttribute("aria-label", t("隐藏密码", "Hide password"));
                 passwordInput.focus();
             }, "btn btn-secondary item-gen-btn", "sparkles");
-            const { wrapper: password, input: passwordInput, toggle: passwordToggle } = secretField("密码", "password", fields?.get(11) ?? "", {
+            const { wrapper: password, input: passwordInput, toggle: passwordToggle } = secretField(t("密码", "Password"), "password", fields?.get(11) ?? "", {
                 maxLength: fieldLimit(this.currentCapability, "password", 2, 1024),
-                placeholder: "输入或生成强密码",
+                placeholder: t("输入或生成强密码", "Enter or generate a strong password"),
                 actionButton: generateBtn,
             });
             body.append(password);
@@ -1365,28 +1519,31 @@ export class ItemManager {
                 targetsList.append(this.targetRow(target, index));
             });
             if (!targetsList.childElementCount) targetsList.append(this.targetRow());
-            const targetsGroup = formGroup("关联网站", "item-target-group", button("添加网址", () => {
+            const targetsGroup = formGroup(t("关联网站", "Websites"), "item-target-group", button(t("添加网址", "Add URL"), () => {
                 if (targetsList.childElementCount >= fieldLimit(this.currentCapability, "targets", 3, 8)) return;
                 targetsList.append(this.targetRow());
             }, "btn btn-secondary btn-sm", "plus"));
             targetsGroup.append(
                 targetsList,
-                textNode("small", "item-group-hint", "直接填写域名（如 github.com）或完整网址，基础域名与主机名精准匹配均忽略协议。"),
+                textNode("small", "item-group-hint", t(
+                    "直接填写域名（如 github.com）或完整网址，基础域名与主机名精准匹配均忽略协议。",
+                    "Enter a domain (e.g. github.com) or full URL. Base domain and exact host matching ignore protocol."
+                )),
             );
             body.append(targetsGroup);
-            body.append(field("备注", "notes", fields?.get(13) ?? "", {
+            body.append(field(t("备注", "Notes"), "notes", fields?.get(13) ?? "", {
                 multiline: true, maxLength: fieldLimit(this.currentCapability, "notes", 2, 1024),
-                placeholder: "补充说明或恢复提示",
+                placeholder: t("补充说明或恢复提示", "Additional notes or recovery hints"),
             }));
             const extrasList = document.createElement("div");
             extrasList.className = "item-complex-list";
-            const extrasEmpty = textNode("p", "item-group-empty", "暂无自定义字段，可按需添加。");
+            const extrasEmpty = textNode("p", "item-group-empty", t("暂无自定义字段，可按需添加。", "No custom fields yet."));
             const syncExtrasEmpty = () => { extrasEmpty.hidden = extrasList.childElementCount > 0; };
             (fields?.get(16) ?? []).forEach((extra, index) => {
                 if (extra instanceof Map) extrasList.append(this.extraRow(extra, index, syncExtrasEmpty));
             });
             syncExtrasEmpty();
-            const extras = formGroup("自定义字段", "item-extra-group", button("添加自定义字段", () => {
+            const extras = formGroup(t("自定义字段", "Custom fields"), "item-extra-group", button(t("添加自定义字段", "Add field"), () => {
                 if (extrasList.childElementCount >= fieldLimit(this.currentCapability, "extra", 3, 16)) return;
                 extrasList.append(this.extraRow(undefined, -1, syncExtrasEmpty));
                 syncExtrasEmpty();
@@ -1395,47 +1552,48 @@ export class ItemManager {
             body.append(extras);
         } else if (kind === BlueKeyItemMessageBudgets.creditCard.kind) {
             const currentNetwork = fields?.get(21) ?? "";
-            const networkOptions = currentNetwork && !cardNetworkOptions.some(([value]) => value === currentNetwork)
-                ? [...cardNetworkOptions, [currentNetwork, currentNetwork]]
-                : cardNetworkOptions;
+            const baseNetworks = getCardNetworkOptions();
+            const networkOptions = currentNetwork && !baseNetworks.some(([value]) => value === currentNetwork)
+                ? [...baseNetworks, [currentNetwork, currentNetwork]]
+                : baseNetworks;
             const cardHead = document.createElement("div");
             cardHead.className = "form-grid";
             cardHead.append(
-                field("标题", "title", fields?.get(5) ?? "", {
+                field(t("标题", "Title"), "title", fields?.get(5) ?? "", {
                     maxLength: fieldLimit(this.currentCapability, "title", 2, 128),
-                    placeholder: "例如：招商银行信用卡",
+                    placeholder: t("例如：招商银行信用卡", "e.g. Visa Platinum"),
                 }),
-                selectField("卡组织", "network", currentNetwork, networkOptions),
+                selectField(t("卡组织", "Network"), "network", currentNetwork, networkOptions),
             );
             const cardHolderNumber = document.createElement("div");
             cardHolderNumber.className = "form-grid item-card-holder-number";
             cardHolderNumber.append(
-                field("持卡人", "cardholder", fields?.get(20) ?? "", {
+                field(t("持卡人", "Cardholder"), "cardholder", fields?.get(20) ?? "", {
                     maxLength: fieldLimit(this.currentCapability, "cardholder", 2, 128),
-                    placeholder: "卡面姓名",
+                    placeholder: t("卡面姓名", "Name on card"),
                 }),
-                field("卡号", "number", fields?.get(22) ?? "", {
+                field(t("卡号", "Card number"), "number", fields?.get(22) ?? "", {
                     required: true, maxLength: fieldLimit(this.currentCapability, "number", 2, 24),
-                    placeholder: "输入卡号数字", inputMode: "numeric",
+                    placeholder: t("输入卡号数字", "Card digits"), inputMode: "numeric",
                 }),
             );
             const expiry = fields?.get(23);
             const cardMeta = document.createElement("div");
             cardMeta.className = "form-grid item-card-meta-row";
             cardMeta.append(
-                field("有效期年份", "year", expiry instanceof Map ? expiry.get(1) : "", {
+                field(t("有效期年份", "Exp. year"), "year", expiry instanceof Map ? expiry.get(1) : "", {
                     type: "number", maxLength: 4, min: 1000, max: 9999, placeholder: "YYYY", inputMode: "numeric",
                 }),
-                field("有效期月份", "month", expiry instanceof Map ? expiry.get(2) : "", {
+                field(t("有效期月份", "Exp. month"), "month", expiry instanceof Map ? expiry.get(2) : "", {
                     type: "number", maxLength: 2, min: 1, max: 12, placeholder: "MM", inputMode: "numeric",
                 }),
-                secretField("安全码", "cvv", fields?.get(24) ?? "", {
+                secretField(t("安全码", "CVV"), "cvv", fields?.get(24) ?? "", {
                     maxLength: fieldLimit(this.currentCapability, "cvv", 2, 6),
-                    placeholder: "3–6 位", inputMode: "numeric",
+                    placeholder: t("3–6 位", "3–6 digits"), inputMode: "numeric",
                 }).wrapper,
-                field("发卡机构（可选）", "issuer", fields?.get(25) ?? "", {
+                field(t("发卡机构（可选）", "Issuer (optional)"), "issuer", fields?.get(25) ?? "", {
                     maxLength: fieldLimit(this.currentCapability, "issuer", 2, 128),
-                    placeholder: "例如：招商银行",
+                    placeholder: t("例如：招商银行", "e.g. Chase"),
                 }),
             );
             body.append(cardHead, cardHolderNumber, cardMeta);
@@ -1446,32 +1604,32 @@ export class ItemManager {
                     const clearExpiry = document.createElement("label");
                     clearExpiry.className = "check";
                     clearExpiry.append(Object.assign(document.createElement("input"), { type: "checkbox", name: "clear-expiry" }),
-                        textNode("span", "", "清除有效期"));
+                        textNode("span", "", t("清除有效期", "Clear expiration")));
                     clearRow.append(clearExpiry);
                 }
                 if (fields?.has(24)) {
                     const clearCVV = document.createElement("label");
                     clearCVV.className = "check";
                     clearCVV.append(Object.assign(document.createElement("input"), { type: "checkbox", name: "clear-cvv" }),
-                        textNode("span", "", "清除安全码"));
+                        textNode("span", "", t("清除安全码", "Clear CVV")));
                     clearRow.append(clearCVV);
                 }
                 body.append(clearRow);
             }
-            body.append(field("备注", "notes", fields?.get(26) ?? "", {
+            body.append(field(t("备注", "Notes"), "notes", fields?.get(26) ?? "", {
                 multiline: true, maxLength: fieldLimit(this.currentCapability, "notes", 2, 1024),
-                placeholder: "账单日、客服电话或用途说明",
+                placeholder: t("账单日、客服电话或用途说明", "Billing date, support number, or notes"),
             }));
         } else {
-            const noteBody = field("正文", "body", fields?.get(31) ?? "", {
+            const noteBody = field(t("正文", "Body"), "body", fields?.get(31) ?? "", {
                 multiline: true,
-                placeholder: "输入需要加密保存的纯文本笔记内容",
+                placeholder: t("输入需要加密保存的纯文本笔记内容", "Enter plain text note content to encrypt and save"),
             });
             this.addByteCounter(noteBody, noteBody.querySelector("textarea"), fieldLimit(this.currentCapability, "body", 2, 16384));
             body.append(
-                field("标题", "title", fields?.get(5) ?? "", {
+                field(t("标题", "Title"), "title", fields?.get(5) ?? "", {
                     maxLength: fieldLimit(this.currentCapability, "title", 2, 128),
-                    placeholder: "例如：服务器恢复密钥",
+                    placeholder: t("例如：服务器恢复密钥", "e.g. Server recovery key"),
                 }),
                 noteBody,
             );
@@ -1481,8 +1639,8 @@ export class ItemManager {
         const save = document.createElement("button");
         save.type = "submit";
         save.className = "btn btn-primary";
-        save.textContent = record ? "保存修改" : "创建条目";
-        actions.append(button("取消", () => this.closeEditor(), "btn btn-ghost"), save);
+        save.textContent = record ? t("保存修改", "Save changes") : t("创建条目", "Create entry");
+        actions.append(button(t("取消", "Cancel"), () => this.closeEditor(), "btn btn-ghost"), save);
         this.form.append(body, actions);
         this.form.dataset.initialSignature = this.formSignature();
         this.dialog.showModal();
@@ -1549,7 +1707,7 @@ export class ItemManager {
             const year = inputValue(form, "year");
             const month = inputValue(form, "month");
             if (!form.elements.namedItem("clear-expiry")?.checked && (year || month || existing?.has(23))) {
-                if (!year || !month) throw Error("请同时填写有效期年份和月份");
+                if (!year || !month) throw Error(t("请同时填写有效期年份和月份", "Enter both expiration year and month"));
                 values.set(23, mapFields([1, Number(year)], [2, Number(month)]));
             }
             const cvv = inputValue(form, "cvv");
@@ -1575,14 +1733,14 @@ export class ItemManager {
         const editing = this.form.dataset.editing === "true";
         const existing = editing ? this.record?.fields : undefined;
         const item = editing ? this.selected : undefined;
-        if (editing && (!existing || !item)) throw Error("要编辑的条目已失效，请重新读取");
+        if (editing && (!existing || !item)) throw Error(t("要编辑的条目已失效，请重新读取", "The item being edited is stale. Reload and try again."));
         const values = this.createFields(this.form, existing);
         let result;
         try {
             result = await this.client.save(kind, values, item);
         } catch (error) {
             this.updateRevokeButton();
-            this.showWriteError("保存", error);
+            this.showWriteError(t("保存", "Save"), error);
             throw error;
         }
         this.dialog.close();
@@ -1596,7 +1754,7 @@ export class ItemManager {
         await this.load(true);
         const match = this.catalogs.get(kind).entries.find((entry) => itemIdKey(entry.get(1)) === itemIdKey(result.id));
         if (match) await this.showDetail(match);
-        this.status("条目已保存");
+        this.status(t("条目已保存", "Item saved"));
     }
 
     async deleteItem(item) {
@@ -1604,13 +1762,17 @@ export class ItemManager {
         const board = this.getBoard();
         const token = this.getToken();
         const summary = item.get(5);
-        const title = summary instanceof Map && typeof summary.get(5) === "string" && summary.get(5) ? summary.get(5) : "未命名";
-        if (!(await this.confirm("删除「" + title + "」这条" + kindByValue.get(this.kind).label + "？删除后无法恢复。"))) return;
-        if (kind !== this.kind || board !== this.getBoard() || token !== this.getToken()) throw Error("页面或管理会话已变化，请重新读取条目后再操作");
+        const title = summary instanceof Map && typeof summary.get(5) === "string" && summary.get(5) ? summary.get(5) : t("未命名", "Untitled");
+        if (!(await this.confirm(isEnglish()
+            ? `Delete “${title}” (${kindLabel(this.kind)})? This cannot be undone.`
+            : "删除「" + title + "」这条" + kindLabel(this.kind) + "？删除后无法恢复。"))) return;
+        if (kind !== this.kind || board !== this.getBoard() || token !== this.getToken()) {
+            throw Error(t("页面或管理会话已变化，请重新读取条目后再操作", "Page or session changed. Reload items before trying again."));
+        }
         try { await this.client.remove(kind, item); }
         catch (error) {
             this.updateRevokeButton();
-            this.showWriteError("删除", error);
+            this.showWriteError(t("删除", "Delete"), error);
             throw error;
         }
         if (kind !== this.kind || board !== this.getBoard() || token !== this.getToken()) {
@@ -1623,20 +1785,33 @@ export class ItemManager {
         this.record = undefined;
         this.showList();
         await this.load(true);
-        this.status("条目已删除");
+        this.status(t("条目已删除", "Item deleted"));
     }
 
     showWriteError(action, error) {
         if (error.outcomeUnknown || error.code === 233) {
-            this.statusLine.textContent = action + "结果未确认。重连后可刷新列表检查，也可以重新操作。";
+            this.statusLine.textContent = isEnglish()
+                ? `${action} outcome could not be confirmed. Reconnect and refresh the list to check, or retry.`
+                : action + "结果未确认。重连后可刷新列表检查，也可以重新操作。";
         } else if (error.code === 232) {
-            this.statusLine.textContent = "条目已变化或已删除。当前表单仍保留；刷新列表并重新读取后再对照修改。";
+            this.statusLine.textContent = t(
+                "条目已变化或已删除。当前表单仍保留；刷新列表并重新读取后再对照修改。",
+                "This item changed or was deleted. Your form input is kept; refresh and reload before editing again."
+            );
         } else if (error.code === 231) {
-            this.statusLine.textContent = "凭据存储处于只读状态。请用新 PIN 重新解锁以继续恢复；没有写入条目。";
+            this.statusLine.textContent = t(
+                "凭据存储处于只读状态。请用新 PIN 重新解锁以继续恢复；没有写入条目。",
+                "Vault storage is read-only. Unlock with the new PIN to continue recovery; nothing was written."
+            );
         } else if (error.code === 230) {
-            this.statusLine.textContent = "此分类查看授权已失效。请重新短按授权后再试；条目没有更改。";
+            this.statusLine.textContent = t(
+                "此分类查看授权已失效。请重新短按授权后再试；条目没有更改。",
+                "Category view grant expired. Re-authorize on the device and try again; nothing was changed."
+            );
         } else {
-            this.statusLine.textContent = error.message || action + "失败。请检查输入并重试。";
+            this.statusLine.textContent = error.message || (isEnglish()
+                ? `${action} failed. Check your input and try again.`
+                : action + "失败。请检查输入并重试。");
         }
     }
 

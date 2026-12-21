@@ -1,3 +1,5 @@
+import { getLocale, isEnglish, t } from "./i18n.js";
+
 export const DEVICE_RESET_OPTIONS = Object.freeze([
     Object.freeze({
         operation: 1,
@@ -24,6 +26,28 @@ export const DEVICE_RESET_OPTIONS = Object.freeze([
         disconnectMessage: "设备正在重启以完成「清空用户数据」。重启后请重新连接并设置新的设备 PIN。",
         buttonLabel: "清空用户数据…",
         clearsBonds: false,
+        en: Object.freeze({
+            title: "Clear User Data",
+            confirmationLabel: "Clear User Data",
+            badge: "Keeps settings & pairings",
+            summary: "Removes all personal credentials, seeds, and the current PIN so the device can be restored from backup or set up fresh.",
+            clears: Object.freeze([
+                "All logins, cards, and secure notes",
+                "All passkeys (FIDO2 / WebAuthn)",
+                "All TOTP codes and shortcut snippets",
+                "USB PIV, OpenPGP, and OTP slot data",
+                "Current device PIN (you will set a new PIN afterward)",
+            ]),
+            keeps: Object.freeze([
+                "Device name, LED effects, button settings",
+                "Existing Bluetooth pairings (no need to re-pair)",
+            ]),
+            consequence: "All unbacked-up credentials, passkeys, and TOTP codes will be permanently lost. The device will reboot and ask for a new PIN.",
+            touchPromptTitle: "Short-press BlueKey to confirm: Clear User Data",
+            touchPromptDescription: "Short-press BOOT (or your main button) to permanently clear all logins, cards, secure notes, passkeys, TOTP codes, shortcuts, PIV/OpenPGP/OTP, and the current PIN (settings and Bluetooth pairings are kept). The device will reboot afterward.",
+            disconnectMessage: "Device is rebooting to finish “Clear User Data”. Reconnect afterward and set a new PIN.",
+            buttonLabel: "Clear User Data…",
+        }),
     }),
     Object.freeze({
         operation: 2,
@@ -47,6 +71,25 @@ export const DEVICE_RESET_OPTIONS = Object.freeze([
         disconnectMessage: "设备已断开连接并正在重启以完成「重置设置与配对」。请先在系统蓝牙中移除旧配对，重新配对后再用原 PIN 解锁。",
         buttonLabel: "重置设置与配对…",
         clearsBonds: true,
+        en: Object.freeze({
+            title: "Reset Settings & Pairings",
+            confirmationLabel: "Reset Settings & Pairings",
+            badge: "Keeps PIN & user data",
+            summary: "Restores appearance, button, and security settings to factory defaults and clears all Bluetooth pairings on the device.",
+            clears: Object.freeze([
+                "All device settings (name, multi-click interval, keyboard interval, main button, 10 LED effects, PIN cache)",
+                "All Bluetooth pairings (computers and phones must re-pair)",
+            ]),
+            keeps: Object.freeze([
+                "Current device PIN",
+                "All user data (logins, cards, secure notes, passkeys, TOTP codes, and shortcuts)",
+            ]),
+            consequence: "The Bluetooth connection will disconnect immediately and the device will reboot. Remove the old pairing from system Bluetooth settings, re-pair, and unlock with your existing PIN.",
+            touchPromptTitle: "Short-press BlueKey to confirm: Reset Settings & Pairings",
+            touchPromptDescription: "Short-press BOOT (or your main button) to restore factory settings and clear all Bluetooth pairings (your PIN and user data are kept). The connection will drop and the device will reboot.",
+            disconnectMessage: "Device disconnected and is rebooting to finish “Reset Settings & Pairings”. Remove the old Bluetooth pairing, re-pair, and unlock with your existing PIN.",
+            buttonLabel: "Reset Settings & Pairings…",
+        }),
     }),
     Object.freeze({
         operation: 3,
@@ -72,6 +115,27 @@ export const DEVICE_RESET_OPTIONS = Object.freeze([
         disconnectMessage: "设备已断开连接并正在重启以完成「全部擦除（恢复出厂）」。请先在系统蓝牙中移除旧配对，重新配对后再设置新的设备 PIN。",
         buttonLabel: "全部擦除（恢复出厂）…",
         clearsBonds: true,
+        en: Object.freeze({
+            title: "Factory Erase (Erase All)",
+            confirmationLabel: "Erase All",
+            badge: "Factory reset · Irreversible",
+            summary: "Completely erases all user data, PIN, settings, Bluetooth pairings, and autofill authorizations, returning BlueKey to a fresh factory state.",
+            clears: Object.freeze([
+                "All logins, cards, secure notes, passkeys, TOTP codes, and shortcuts",
+                "USB PIV, OpenPGP, and OTP slot data",
+                "Current device PIN and software root key",
+                "All device settings (restored to defaults) and all Bluetooth pairings",
+                "Registered autofill client authorizations",
+            ]),
+            keeps: Object.freeze([
+                "Only the firmware itself; no personal data, settings, or pairings remain",
+            ]),
+            consequence: "All data, PIN, settings, Bluetooth pairings, and autofill grants will be permanently lost. The device will disconnect and reboot to factory state.",
+            touchPromptTitle: "Short-press BlueKey to confirm: Factory Erase (Erase All)",
+            touchPromptDescription: "Short-press BOOT (or your main button) to permanently erase all user data, PIN, device settings, Bluetooth pairings, and autofill grants. The connection will drop and the device will reboot.",
+            disconnectMessage: "Device disconnected and is rebooting to finish “Factory Erase (Erase All)”. Remove the old Bluetooth pairing, re-pair, and set a new PIN.",
+            buttonLabel: "Factory Erase…",
+        }),
     }),
 ]);
 
@@ -79,15 +143,23 @@ export function getDeviceResetOption(operation) {
     return DEVICE_RESET_OPTIONS.find(option => option.operation === operation);
 }
 
+export function getLocalizedDeviceResetOption(option, locale = getLocale()) {
+    if (!option) return option;
+    if (locale === "en" && option.en) {
+        return { ...option, ...option.en };
+    }
+    return option;
+}
+
 export function formatDeviceResetConfirmation(option, digits) {
     if (!option?.confirmationLabel || typeof digits !== "string" || !/^[0-9]{4}$/.test(digits)) {
-        throw Error("BlueKey 清除确认信息无效");
+        throw Error(t("BlueKey 清除确认信息无效", "Invalid BlueKey reset confirmation data"));
     }
     return `${option.confirmationLabel} ${digits}`;
 }
 
 export function parseDeviceResetChallenge(challenge, expectedOperation) {
-    if (!(challenge instanceof Map)) throw Error("设备返回的清除挑战无效");
+    if (!(challenge instanceof Map)) throw Error(t("设备返回的清除挑战无效", "Invalid reset challenge returned by device"));
     const operation = challenge.get(1);
     const token = challenge.get(2);
     const digits = challenge.get(3);
@@ -96,7 +168,7 @@ export function parseDeviceResetChallenge(challenge, expectedOperation) {
         !(token instanceof Uint8Array) || token.length !== 16 ||
         typeof digits !== "string" || !/^[0-9]{4}$/.test(digits) ||
         !Number.isInteger(remainingMs) || remainingMs < 1 || remainingMs > 120000) {
-        throw Error("设备返回的清除挑战参数无效");
+        throw Error(t("设备返回的清除挑战参数无效", "Invalid reset challenge parameters returned by device"));
     }
     return { operation, token, digits, remainingMs };
 }
@@ -117,7 +189,18 @@ export function parseDeviceResetStatus(statusMap) {
     };
 }
 
-export function deviceResetStageLabel(stage, operation) {
+export function deviceResetStageLabel(stage, operation, locale = getLocale()) {
+    if (locale === "en") {
+        if (stage === 0) return "Clearing credentials and TOTP records";
+        if (stage === 1) return "Clearing PIV / OpenPGP / OTP records";
+        if (stage === 2) return "Clearing passkeys and resetting user domain";
+        if (stage === 3) return operation === 1 ? "Finalizing reset" : "Restoring default device settings";
+        if (stage === 4) return operation === 3 ? "Clearing Bluetooth pairings" :
+            operation === 1 ? "Finalizing reset" : "Clearing Bluetooth pairings and finalizing";
+        if (stage === 5 && operation === 3) return "Erasing the entire Vault partition";
+        if (stage === 6 && operation === 3) return "Vault erased and verified empty; clearing Bluetooth pairings";
+        return "Executing reset";
+    }
     if (stage === 0) return "正在清除凭据与验证码记录";
     if (stage === 1) return "正在清除 PIV / OpenPGP / OTP 记录";
     if (stage === 2) return "正在清除通行密钥并重置用户域";
@@ -158,27 +241,29 @@ export async function waitForDeviceResetExecution({
     now = () => Date.now(),
 }) {
     if (!Number.isInteger(waitMs) || waitMs < 1 || waitMs > 120000) {
-        throw Error("设备返回的按键确认窗口无效");
+        throw Error(t("设备返回的按键确认窗口无效", "Invalid button confirmation window returned by device"));
     }
+    const localized = getLocalizedDeviceResetOption(option);
     let cancelled = false;
     let startedOnBoard = false;
     let disconnectBeforeCompletion = option.operation === 3
-        ? "设备已断开，尚未确认整区擦除完成。请重新连接确认设备状态。"
-        : option.disconnectMessage;
+        ? t("设备已断开，尚未确认整区擦除完成。请重新连接确认设备状态。",
+            "Device disconnected before full partition erase was confirmed. Reconnect to check device status.")
+        : localized.disconnectMessage;
     const deadline = now() + waitMs;
     const completionDeadline = () => deadline + 30000;
 
     keyPrompt.open({
-        action: option.title,
-        title: option.touchPromptTitle,
-        description: option.touchPromptDescription,
+        action: localized.title,
+        title: localized.touchPromptTitle,
+        description: localized.touchPromptDescription,
         total: waitMs,
         onCancel: () => { cancelled = true; },
     });
 
     try {
         for (;;) {
-            if (!isActive()) throw Error(option.title + "已中止");
+            if (!isActive()) throw Error(isEnglish() ? `${localized.title} aborted` : `${localized.title}已中止`);
             if (!startedOnBoard) {
                 if (cancelled) {
                     await cancelReset(challengeToken).catch(() => {});
@@ -187,15 +272,18 @@ export async function waitForDeviceResetExecution({
                 const remaining = deadline - now();
                 if (remaining <= 0) {
                     await cancelReset(challengeToken).catch(() => {});
-                    throw Error(option.title + "等待按键确认超时，未改动任何数据");
+                    throw Error(isEnglish()
+                        ? `${localized.title} timed out waiting for button confirmation. No data was changed.`
+                        : `${localized.title}等待按键确认超时，未改动任何数据`);
                 }
                 keyPrompt.update(remaining);
             } else if (now() >= completionDeadline()) {
-                throw Error("设备清除耗时过长，请重新连接并检查清除状态");
+                throw Error(t("设备清除耗时过长，请重新连接并检查清除状态",
+                    "Device reset is taking too long. Reconnect to check reset status."));
             }
 
             await sleep(pollIntervalMs);
-            if (!isActive()) throw Error(option.title + "已中止");
+            if (!isActive()) throw Error(isEnglish() ? `${localized.title} aborted` : `${localized.title}已中止`);
             if (!startedOnBoard && cancelled) {
                 await cancelReset(challengeToken).catch(() => {});
                 return { outcome: "cancelled" };
@@ -221,7 +309,10 @@ export async function waitForDeviceResetExecution({
                 }
                 if (option.operation === 3 && snapshot.stage === 6 && snapshot.phase === 1 &&
                     snapshot.workerState !== 3) {
-                    const verifiedMessage = "Vault 已擦除并验空；蓝牙已断开，尚未确认配对清理完成。";
+                    const verifiedMessage = t(
+                        "Vault 已擦除并验空；蓝牙已断开，尚未确认配对清理完成。",
+                        "Vault erased and verified empty; Bluetooth disconnected before pairing cleanup was confirmed."
+                    );
                     if (disconnectBeforeCompletion !== verifiedMessage) {
                         disconnectBeforeCompletion = verifiedMessage;
                         onExpectDisconnect?.(disconnectBeforeCompletion);
@@ -230,10 +321,12 @@ export async function waitForDeviceResetExecution({
                 onProgress?.(snapshot);
                 if (option.operation === 3 && snapshot.workerState === 3)
                     throw Error(snapshot.stage === 6
-                        ? "Vault 已擦除并验空，但蓝牙配对清理未完成。"
-                        : "恢复出厂未完成，请检查设备清除状态。");
+                        ? t("Vault 已擦除并验空，但蓝牙配对清理未完成。",
+                            "Vault erased and verified empty, but Bluetooth pairing cleanup did not finish.")
+                        : t("恢复出厂未完成，请检查设备清除状态。",
+                            "Factory reset did not finish. Check device reset status."));
                 if (snapshot.phase === 2) {
-                    return { outcome: "complete", status: snapshot, message: option.disconnectMessage };
+                    return { outcome: "complete", status: snapshot, message: localized.disconnectMessage };
                 }
             }
         }

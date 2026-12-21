@@ -239,22 +239,9 @@ BLE 基线保留现行配对行为：启用 LE Secure Connections、禁用旧式
 
 RP2350 使用 Pico SDK 2.2.0、TF-PSA-Crypto 1.0.0、LittleFS 2.11.3，与 ESP-IDF 配置无关。`firmware/boards/rp2350-zero/sdkconfig.h` 和 `tools/regression/vault_host/include/sdkconfig.h` 是公共源码所需的兼容头，不是可选择的 ESP32 配置。日用构建使用 `python3 tools/bluekey_device.py --board rp2350 --only build`，默认输出到 `firmware/build/rp2350-zero`，然后按 [RP2350 构建、签名和板级说明](rp2350/bluekey-production-protection-design.md#5-签名材料与自动化构建)签名或验收。`--only sdk-install` 下载锁定版本的 SDK 源码及子模块，不覆盖现有目录；ARM GCC、CMake、Ninja 和支持签名的 picotool 仍须预装。专用卡应用／CCID 夹具或不同 BOOTSEL 策略使用另一构建目录。
 
-## ESP32 网页 USB 刷机与救援
+## 网页刷机工具
 
-桌面 Chrome／Edge 通过 Web Serial 连接设备的 ESP ROM，不需要主固件能运行。在 BlueKey 管理页打开「USB 刷机与救援」，选正确的 Flash 容量。网页没有芯片准入名单，已知旧布局仍按原容量核对；这不恢复旧板型的构建支持。先按住 BOOT、短按 RESET、再松开 BOOT，手动进入下载模式；写入中断后在确认布局不变的前提下，可重新进入 ROM，用同一签名镜像重刷应用。
-
-- **刷写主固件**：选择本地签名应用，网页核对镜像目标与设备是否匹配，并检查布局和签名后只写应用分区，保留 Vault、设置、配对、引导和分区表。地址以 [ESP32 Flash 布局](esp32-flash-layout.md)为准。
-- **手动启动**：刷写或擦除完成且安全状态复核通过后，网页关闭串口并提示松开 BOOT、短按 RESET。不通过 USB 发送复位；写入完成不等于启动通过。
-- **清空设备数据**：这是独立的破坏性操作，须明确授权；网页这项操作会同时擦除已核对的系统 NVS（含板端配对）和 LittleFS Vault（含用户记录与 BlueKey 设置），不改当前应用、分区表、引导或永久位。只清 Vault 时不能用网页的整套清空数据操作。
-- **适用限制**：网页拒绝已开 Secure Boot、已有已编程密钥用途、已启用 Flash Encryption 或无法核对板上分区表的设备。首次安装、旧布局迁移和受保护的设备走相应板型的已核对开发流程。安全下载模式不一定能读回校验；ROM 接受写入和应用正常启动分别确认，不能用生产静默版没有串口日志来判定启动失败。
-
-网页的 esptool-js 已打包入仓；只有更新该依赖时才需在 `web/flash` 重建：
-
-```sh
-npm ci
-./node_modules/.bin/esbuild esptool-js --bundle --format=esm --outfile=esptool.mjs
-cp node_modules/esptool-js/LICENSE esptool-LICENSE
-```
+BlueKey 管理页已移除内置的 `web/flash` 刷机模块；首页「Web Flasher」入口直接跳转到独立托管的 [BlueKey Web Flasher](https://bluekey-flasher.zhiyi-25c.workers.dev)（支持桌面 Chrome／Edge）。
 
 ## ESP32 设备根与永久保护
 

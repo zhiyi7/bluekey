@@ -6,17 +6,27 @@ import { ItemClient, ItemManager } from "./items.js";
 import {
     lightOrder, lightStepLimit, unavailablePin, supportsLightColor, validLightSequences,
     decodeLightTimings, encodeLightTimings, decodeBoardCapabilities, validConfirmPin,
-    boardShortcutSlots,
+    boardShortcutSlots, shortcutGestureLabel,
 } from "./board-settings.js";
 import {
-    DEVICE_RESET_OPTIONS, getDeviceResetOption, formatDeviceResetConfirmation,
+    DEVICE_RESET_OPTIONS, getDeviceResetOption, getLocalizedDeviceResetOption, formatDeviceResetConfirmation,
     parseDeviceResetChallenge, parseDeviceResetStatus, deviceResetStageLabel,
     waitForDeviceResetExecution,
 } from "./device-reset.js";
-
+import {
+    applyDomTranslations, getLocale, isEnglish, msg, onLocaleChange, t, toggleLocale,
+} from "./i18n.js";
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+
+function syncMaintenanceNavLabel() {
+    const label = $$("#workspace nav .nav-label")[2];
+    if (label) label.textContent = msg("nav.group.maintenance");
+}
+
+applyDomTranslations(document);
+syncMaintenanceNavLabel();
 
 const settings = $("#settings");
 const pinCacheForm = $("#pin-cache");
@@ -29,32 +39,51 @@ let lightsEditable = false;
 let importedLights = false;
 let shortcutSlots = [];
 
+let lastDeviceInfo = null;
+let lastBound = false;
+let lastBonds = [];
+let lastLightSequences = null;
+let deviceState = "offline";
+
 function applyBoardSettings(data) {
     boardCapabilities = decodeBoardCapabilities(data?.get(18));
     const confirm = data?.get(16);
     activeConfirmPin = validConfirmPin(boardCapabilities, confirm) ? confirm : undefined;
     const select = settings.elements.confirm;
     const choices = [unavailablePin, ...(boardCapabilities?.confirmPins ?? [])];
-    select.replaceChildren(...(activeConfirmPin === undefined ? [new Option("不可用", "")]
-        : choices.map((pin) => new Option(pin === unavailablePin ? "不设置" :
+    select.replaceChildren(...(activeConfirmPin === undefined ? [new Option(t("不可用", "Unavailable"), "")]
+        : choices.map((pin) => new Option(pin === unavailablePin ? t("不设置", "None") :
             `GPIO${pin}`, String(pin)))));
     select.disabled = activeConfirmPin === undefined || choices.length === 1;
     if (activeConfirmPin !== undefined) select.value = String(activeConfirmPin);
-    $("#confirm-hint").textContent = activeConfirmPin === undefined ? "未取得此设备的确认键能力，保留现有设置。" :
-        choices.length === 1 ? "此设备没有可配置的主按键。" :
-        "主按键用于快捷输入和 USB OTP 槽位。关闭主按键后，USB 槽由 BOOT 触发，蓝牙快捷输入停用。等待确认时，两键均可用。";
+    $("#confirm-hint").textContent = activeConfirmPin === undefined
+        ? t("未取得此设备的确认键能力，保留现有设置。", "Could not load button capabilities; keeping existing setting.")
+        : choices.length === 1
+            ? t("此设备没有可配置的主按键。", "This device has no configurable main button.")
+            : t(
+                "主按键用于快捷输入和 USB OTP 槽位。关闭主按键后，USB 槽由 BOOT 触发，蓝牙快捷输入停用。等待确认时，两键均可用。",
+                "The main button triggers shortcuts and USB OTP slots. When disabled, BOOT triggers USB slots and BLE shortcuts are off. Both keys confirm prompts."
+            );
     shortcutSlots = boardShortcutSlots(boardCapabilities, activeConfirmPin);
-    $("#shortcut-capability").textContent = activeConfirmPin === undefined ? "未取得此设备的快捷键能力。" :
-        shortcutSlots.length && activeConfirmPin === unavailablePin ? "设置主按键后，才可在设备上触发快捷输入。" : "";
+    const shortcutHint = $("#shortcut-capability");
+    shortcutHint.textContent = activeConfirmPin === undefined
+        ? t("未取得此设备的快捷键能力。", "Could not load shortcut button capabilities.")
+        : shortcutSlots.length && activeConfirmPin === unavailablePin
+            ? t("设置主按键后，才可在设备上触发快捷输入。", "Configure a main button to trigger shortcuts on the device.")
+            : "";
     const sequences = boardCapabilities && decodeLightTimings(data?.get(9), boardCapabilities.mask);
+    lastLightSequences = sequences;
     lightsEditable = !!(boardCapabilities?.mask && sequences);
     importedLights = false;
     const lightHint = $("#light-capability");
-    lightHint.textContent = !boardCapabilities ? "未取得此设备的灯效能力。" :
-        !boardCapabilities.mask ? "此设备没有可配置的灯色。" :
-        !sequences ? "设备当前的灯效无法读取；可恢复板载默认灯效。" : "";
+    lightHint.textContent = !boardCapabilities
+        ? t("未取得此设备的灯效能力。", "Could not load LED capabilities.")
+        : !boardCapabilities.mask
+            ? t("此设备没有可配置的灯色。", "This device has no configurable LED colors.")
+            : !sequences
+                ? t("设备当前的灯效无法读取；可恢复板载默认灯效。", "Current LED effects could not be read. You can restore defaults.")
+                : "";
     lightHint.hidden = !lightHint.textContent;
-    const shortcutHint = $("#shortcut-capability");
     shortcutHint.hidden = !shortcutHint.textContent;
     $("#lights").hidden = !lightsEditable;
     $("#lights-form button[type=submit]").disabled = !lightsEditable;
@@ -63,28 +92,35 @@ function applyBoardSettings(data) {
     syncLightTestButtons();
 }
 
+function slotDisplayLabel(slot) {
+    return shortcutGestureLabel(slot.index, getLocale()) || slot.clickLabel;
+}
+
 const toastHost = $("#toasts");
 const keyPrompt = new BoardKeyPrompt();
 const toastDialogs = $$("dialog");
 const lights = [
-    { name: "配对窗口", desc: "未开管理窗口时，长按 BOOT 5 秒进入蓝牙配对（若蓝牙已关闭会自动打开）。", loop: true },
-    { name: "配对成功", desc: "新设备完成蓝牙配对和绑定。", loop: false },
-    { name: "配对超时", desc: "配对窗口到期仍未完成配对。", loop: false },
-    { name: "等待确认", desc: "有登录或注册请求正在等待按确认键。", loop: true },
-    { name: "操作成功", desc: "认证通过后的提示。", loop: false },
-    { name: "认证失败", desc: "认证请求被拒绝、PIN 错误或超时。", loop: false },
-    { name: "凭据写入", desc: "新通行密钥或更新后的凭据写入完成。", loop: false },
-    { name: "管理窗口", desc: "快速五击 BOOT 打开管理入口时（若蓝牙已关闭会自动打开；期间长按 BOOT 5 秒可关闭蓝牙）。", loop: true },
-    { name: "等待输入 PIN", desc: "管理页已显示 PIN 输入框。", loop: true },
-    { name: "PIN 冷却", desc: "连续输错后暂停接受新的 PIN 尝试。", loop: false },
+    { name: "配对窗口", nameEn: "Pairing window", desc: "未开管理窗口时，长按 BOOT 5 秒进入蓝牙配对（若蓝牙已关闭会自动打开）。", descEn: "Hold BOOT for 5 seconds outside the management window to enter Bluetooth pairing (turns Bluetooth on if off).", loop: true },
+    { name: "配对成功", nameEn: "Pairing succeeded", desc: "新设备完成蓝牙配对和绑定。", descEn: "A new device completed Bluetooth pairing and bonding.", loop: false },
+    { name: "配对超时", nameEn: "Pairing timed out", desc: "配对窗口到期仍未完成配对。", descEn: "Pairing window expired before pairing completed.", loop: false },
+    { name: "等待确认", nameEn: "Waiting for touch", desc: "有登录或注册请求正在等待按确认键。", descEn: "A sign-in or registration request is waiting for button press.", loop: true },
+    { name: "操作成功", nameEn: "Success", desc: "认证通过后的提示。", descEn: "Shown after successful authentication.", loop: false },
+    { name: "认证失败", nameEn: "Failure", desc: "认证请求被拒绝、PIN 错误或超时。", descEn: "Request rejected, wrong PIN, or timed out.", loop: false },
+    { name: "凭据写入", nameEn: "Credential saved", desc: "新通行密钥或更新后的凭据写入完成。", descEn: "A new or updated passkey was written.", loop: false },
+    { name: "管理窗口", nameEn: "Management window", desc: "快速五击 BOOT 打开管理入口时（若蓝牙已关闭会自动打开；期间长按 BOOT 5 秒可关闭蓝牙）。", descEn: "5 quick presses on BOOT open the management window (turns Bluetooth on if off; hold 5s inside to turn it off).", loop: true },
+    { name: "等待输入 PIN", nameEn: "Waiting for PIN", desc: "管理页已显示 PIN 输入框。", descEn: "The web page is showing the PIN prompt.", loop: true },
+    { name: "PIN 冷却", nameEn: "PIN cooldown", desc: "连续输错后暂停接受新的 PIN 尝试。", descEn: "Temporarily paused after too many failed PIN attempts.", loop: false },
 ];
+const lightName = (event) => isEnglish() ? event.nameEn : event.name;
+const lightDesc = (event) => isEnglish() ? event.descEn : event.desc;
 const colors = [
-    { name: "橙", key: "orange" },
-    { name: "白", key: "white" },
-    { name: "红", key: "red" },
-    { name: "绿", key: "green" },
-    { name: "蓝", key: "blue" },
+    { name: "橙", nameEn: "Orange", key: "orange" },
+    { name: "白", nameEn: "White", key: "white" },
+    { name: "红", nameEn: "Red", key: "red" },
+    { name: "绿", nameEn: "Green", key: "green" },
+    { name: "蓝", nameEn: "Blue", key: "blue" },
 ];
+const colorName = (color) => isEnglish() ? color.nameEn : color.name;
 let credentialCapacity = 512;
 let board, lastDevice, token, busy, chooseDevice;
 let confirmation;
@@ -98,7 +134,7 @@ const itemClient = new ItemClient({
     getBoard: () => board,
     getToken: () => token,
     confirmOperation: (operation, args, label, isActive) => {
-        if (!board || !token) throw Error("请先连接并解锁 BlueKey");
+        if (!board || !token) throw Error(t("请先连接并解锁 BlueKey", "Connect and unlock BlueKey first"));
         const current = board;
         const session = token;
         return current.confirm(operation, args, session, label, (challenge, action, owner, proceed) =>
@@ -117,7 +153,7 @@ const itemManager = new ItemManager({
     client: itemClient,
     getBoard: () => board,
     getToken: () => token,
-    confirm: (message) => ask("确认操作", message, "确认"),
+    confirm: (message) => ask(t("确认操作", "Confirm"), message, t("确认", "Confirm")),
     run,
     status,
     onCapabilities: (enabledKinds) => {
@@ -201,7 +237,7 @@ function showToast(message, error) {
     const body = element("span", "", message);
     const close = element("button", "toast-close");
     close.type = "button";
-    close.setAttribute("aria-label", "关闭提示");
+    close.setAttribute("aria-label", t("关闭提示", "Dismiss"));
     close.append(icon("x"));
     toast.append(icon(error ? "alert" : "info"), body, close);
     toastHost.append(toast);
@@ -237,35 +273,64 @@ for (const dialog of toastDialogs) {
 }
 
 function setDevice(label, state) {
+    deviceState = state;
     $("#device").textContent = label;
     $("#device-pill").dataset.state = state;
+}
+
+function deviceStatusLabel() {
+    if (!board) return deviceState === "connecting" ? t("正在连接…", "Connecting…") : t("尚未连接", "Not connected");
+    const base = deviceName || "BlueKey";
+    return token
+        ? (isEnglish() ? `${base} · Unlocked` : `${base} · 已解锁`)
+        : (isEnglish() ? `${base} · Connected` : `${base} · 已连接`);
 }
 
 function render() {
     const connected = Boolean(board);
     const unlocked = Boolean(token);
-    const flashing = !connected && location.hash === "#usb-flash";
-    $("#welcome").hidden = connected || flashing;
+    $("#welcome").hidden = connected;
     $("#lock-view").hidden = !connected || unlocked;
     $("#workspace").hidden = !unlocked;
-    $("#usb-flash").hidden = !flashing;
     $("#lock").hidden = !unlocked;
     $("#disconnect").hidden = !connected;
-    $(".brand-sub").textContent = flashing ? "固件维护" : connected ? "本机管理台" : "无线安全密钥";
-    document.title = flashing ? "BlueKey USB 刷机与救援" : connected ? "BlueKey 管理" : "BlueKey · 无线安全密钥";
-    if (flashing) openFlashPage();
+    $(".brand-sub").textContent = connected
+        ? t("本机管理台", "Local Manager")
+        : t("无线安全密钥", "Wireless Security Key");
+    document.title = connected
+        ? t("BlueKey 管理", "BlueKey Manager")
+        : t("BlueKey · 无线安全密钥", "BlueKey · Wireless Security Key");
+    setDevice(deviceStatusLabel(), connected ? (unlocked ? "online" : "locked") : deviceState);
     const firstSetup = board?.vaultPhase === 3;
     const unavailable = board?.vaultPhase === 4;
     $("#unlock").hidden = firstSetup || unavailable;
     $("#setup-pin").hidden = !firstSetup;
     $("#setup-steps").hidden = !firstSetup;
-    $("#lock-eyebrow").textContent = firstSetup ? "首次使用" : unavailable ? "需要检查" : "设备已连接";
+    $("#lock-eyebrow").textContent = firstSetup
+        ? t("首次使用", "First-time setup")
+        : unavailable
+            ? t("需要检查", "Needs attention")
+            : t("设备已连接", "Device connected");
     $(".lock-icon use").setAttribute("href", firstSetup ? "#icon-key" : unavailable ? "#icon-alert" : "#icon-lock");
-    $("#pin-title").textContent = firstSetup ? "创建你的设备 PIN" : unavailable ? "设备存储不可用" : "输入设备 PIN";
+    $("#pin-title").textContent = firstSetup
+        ? t("创建你的设备 PIN", "Create your device PIN")
+        : unavailable
+            ? t("设备存储不可用", "Device storage unavailable")
+            : t("输入设备 PIN", "Enter device PIN");
     $("#pin-description").textContent = firstSetup
-        ? "这台 BlueKey 还没有 PIN。请设置一个新的设备 PIN，输入两次并记住它。"
-        : unavailable ? "设备无法打开凭据存储。已有数据已保留，请检查设备启动日志。"
-        : "解锁这次管理会话。PIN 只在这台电脑和 BlueKey 之间使用。";
+        ? t(
+            "这台 BlueKey 还没有 PIN。请设置一个新的设备 PIN，输入两次并记住它。",
+            "This BlueKey does not have a PIN yet. Create a new PIN, enter it twice, and remember it."
+        )
+        : unavailable
+            ? t(
+                "设备无法打开凭据存储。已有数据已保留，请检查设备启动日志。",
+                "The device could not open credential storage. Existing data is preserved; check the boot logs."
+            )
+            : t(
+                "解锁这次管理会话。PIN 只在这台电脑和 BlueKey 之间使用。",
+                "Unlock this management session. Your PIN is used only between this computer and BlueKey."
+            );
     if (connected) $("#lock-device-name").textContent = deviceName || "BlueKey";
 }
 
@@ -292,7 +357,9 @@ function locked() {
     shortcuts.clear();
     shortcutsLoading = true;
     renderShortcutList();
-    $("#passkey-count").textContent = "— · 本设备共可存储 " + credentialCapacity + " 个";
+    $("#passkey-count").textContent = isEnglish()
+        ? `— · up to ${credentialCapacity} total`
+        : "— · 本设备共可存储 " + credentialCapacity + " 个";
     $("#totp-count").textContent = "—";
     for (const input of $$('input[data-secret], input[type="password"]')) {
         input.value = "";
@@ -300,11 +367,14 @@ function locked() {
     }
     for (const button of $$('.reveal[aria-pressed="true"]')) {
         button.setAttribute("aria-pressed", "false");
-        button.setAttribute("aria-label", "显示内容");
+        button.setAttribute("aria-label", t("显示内容", "Show value"));
     }
-    $("#new-pin-count").textContent = "0 / 63 字节";
+    $("#new-pin-count").textContent = isEnglish() ? "0 / 63 bytes" : "0 / 63 字节";
     $("#new-pin-count").classList.remove("is-over");
-    if (board) setDevice((deviceName || "BlueKey") + " · 已连接", "locked");
+    lastDeviceInfo = null;
+    lastBonds = [];
+    lastBound = false;
+    if (board) setDevice(deviceStatusLabel(), "locked");
     render();
     if (board) requestAnimationFrame(() => $(".lock-card form:not([hidden]) input[name='pin']")?.focus());
 }
@@ -313,12 +383,12 @@ function disconnected() {
     board = undefined;
     deviceName = "";
     locked();
-    setDevice("尚未连接", "offline");
+    setDevice(t("尚未连接", "Not connected"), "offline");
 }
 
 async function run(action) {
     if (busy) {
-        status("正在处理上一个操作，请稍候");
+        status(t("正在处理上一个操作，请稍候", "Previous operation is still running; please wait"));
         return;
     }
     busy = true;
@@ -327,7 +397,7 @@ async function run(action) {
     buttons.forEach(button => { button.disabled = true; });
     try { await action(); }
     catch (error) {
-        status(error.message || "操作失败", true);
+        status(error.message || t("操作失败", "Operation failed"), true);
         if (error.code === 54 || error.code === 48) locked();
     } finally {
         busy = false;
@@ -349,16 +419,16 @@ function submit(selector, action) {
 }
 
 function manage(operation, args = [], ignoreMissing = false) {
-    if (!board || !token) throw Error("请先连接并解锁");
+    if (!board || !token) throw Error(t("请先连接并解锁", "Connect and unlock first"));
     const name = BlueKeyBusinessOperation[operation];
-    if (!name) throw Error("未定义的 BlueKey 管理操作");
+    if (!name) throw Error(t("未定义的 BlueKey 管理操作", "Undefined BlueKey management operation"));
     return board.sendManagement(name, fields([1, operation], [99, token], ...args), ignoreMissing);
 }
 
 function confirmManage(operation, args, label, isActive) {
-    if (!board || !token) throw Error("请先连接并解锁");
+    if (!board || !token) throw Error(t("请先连接并解锁", "Connect and unlock first"));
     const name = BlueKeyBusinessOperation[operation];
-    if (!name) throw Error("未定义的 BlueKey 管理操作");
+    if (!name) throw Error(t("未定义的 BlueKey 管理操作", "Undefined BlueKey management operation"));
     return board.confirm(name, fields([1, operation], [99, token], ...args),
         token, label, (challenge, action, session, proceed) =>
             waitForBoardConfirmation(challenge, action, session, proceed, isActive));
@@ -389,7 +459,9 @@ window.addEventListener("pagehide", () => {
 });
 
 function requireVisibleTransfer(epoch) {
-    if (document.hidden || epoch !== visibilityEpoch) throw Error("页面离开前台，传输已中止。");
+    if (document.hidden || epoch !== visibilityEpoch) {
+        throw Error(t("页面离开前台，传输已中止。", "Page left the foreground; transfer aborted."));
+    }
 }
 
 async function waitForBoardConfirmation(challenge, label, session, proceed, isActive = () => true) {
@@ -398,7 +470,9 @@ async function waitForBoardConfirmation(challenge, label, session, proceed, isAc
     const id = challenge.get(90);
     const remaining = challenge.get(91);
     if (!(id instanceof Uint8Array) || id.length !== 16 || !Number.isInteger(remaining) ||
-        remaining < 1 || remaining > 90000) throw Error("设备返回了无效的按键确认请求");
+        remaining < 1 || remaining > 90000) {
+        throw Error(t("设备返回了无效的按键确认请求", "Device returned an invalid button confirmation request"));
+    }
     const control = operation => current.send(BlueKeyPinOperation[operation],
         pinConfirmationArguments(operation, id, identityToken, managementToken));
     const waiting = { cancelled: false };
@@ -409,9 +483,11 @@ async function waitForBoardConfirmation(challenge, label, session, proceed, isAc
     function checkActive() {
         const now = Date.now();
         if (waiting.cancelled || document.hidden || current !== board || !isActive() || now - lastActive > 3000) {
-            throw Error(label + "已中止，请重新发起");
+            throw Error(isEnglish() ? `${label} aborted. Please try again.` : label + "已中止，请重新发起");
         }
-        if (now >= deadline) throw Error(label + "等待按键超时，请重新发起");
+        if (now >= deadline) {
+            throw Error(isEnglish() ? `${label} timed out waiting for button press. Please try again.` : label + "等待按键超时，请重新发起");
+        }
         lastActive = now;
     }
     try {
@@ -427,7 +503,7 @@ async function waitForBoardConfirmation(challenge, label, session, proceed, isAc
             if (state.get(92) === true) {
                 continued = true;
                 keyPrompt.close();
-                status("设备已确认，正在" + label);
+                status(isEnglish() ? `Confirmed on device. Running: ${label}` : "设备已确认，正在" + label);
                 return await proceed(id);
             }
         }
@@ -453,7 +529,7 @@ function settleConfirm(value) {
     resolve?.(value);
 }
 
-function ask(title, message, confirmLabel = "确认") {
+function ask(title, message, confirmLabel = t("确认", "Confirm")) {
     $("#confirm-title").textContent = title;
     $("#confirm-text").replaceChildren(...(Array.isArray(message) ? message : [message]));
     $("#confirm-ok").textContent = confirmLabel;
@@ -496,15 +572,6 @@ function selectPanel() {
     }
 }
 
-let flashPage;
-function openFlashPage() {
-    if (!flashPage) {
-        flashPage = import("./flash/app.mjs").catch((error) => {
-            $("#usb-flash [data-flash=status]").textContent = `无法加载 USB 刷机工具：${error?.message ?? error}`;
-        });
-    }
-}
-
 function loadSelectedList() {
     if (!token) return;
     if (location.hash === "#passkey-settings") schedule(showPasskeys);
@@ -530,10 +597,6 @@ function schedule(action) {
 }
 
 window.addEventListener("hashchange", (event) => {
-    if ($("#usb-flash").dataset.busy === "true" && location.hash !== "#usb-flash") {
-        location.hash = "#usb-flash";
-        return;
-    }
     const nextHash = new URL(event.newURL).hash;
     if (nextHash !== "#totp-settings") leaveTOTPPage();
     if (itemKindForHash(nextHash) === undefined) itemManager.hideSensitive();
@@ -552,23 +615,24 @@ for (const button of $$(".reveal")) {
         const show = input.type === "password";
         input.type = show ? "text" : "password";
         button.setAttribute("aria-pressed", String(show));
-        button.setAttribute("aria-label", show ? "隐藏内容" : "显示内容");
+        button.setAttribute("aria-label", show ? t("隐藏内容", "Hide value") : t("显示内容", "Show value"));
     });
 }
 
-const fileFieldNames = new Map();
-
 function resetFileLabel(input) {
     const label = input?.closest(".file-field")?.querySelector(".file-name");
-    if (label && fileFieldNames.has(input)) label.textContent = fileFieldNames.get(input);
+    if (!label) return;
+    const key = label.dataset.i18n;
+    label.textContent = key ? msg(key) : "";
 }
 
 for (const input of $$('input[type="file"]')) {
     const label = input.closest(".file-field")?.querySelector(".file-name");
     if (!label) continue;
-    fileFieldNames.set(input, label.textContent);
     input.addEventListener("change", () => {
-        label.textContent = input.files?.[0]?.name ?? fileFieldNames.get(input);
+        const file = input.files?.[0];
+        if (file) label.textContent = file.name;
+        else resetFileLabel(input);
     });
 }
 
@@ -586,7 +650,7 @@ function syncLightTestButtons() {
     lightTestButtons.forEach((button, index) => {
         const active = testingEvent === index;
         button.disabled = !lightsEditable;
-        button.textContent = active ? "停止" : "测试";
+        button.textContent = active ? t("停止", "Stop") : t("测试", "Test");
         button.classList.toggle("btn-primary", active);
         button.classList.toggle("btn-quiet", !active);
     });
@@ -643,10 +707,12 @@ function buildLightStep(index, position) {
     select.className = "light-select";
     colors.forEach((color, bit) => {
         if (supportsLightColor(boardCapabilities?.mask, bit)) {
-            select.append(new Option(color.name, String(bit), false, bit === step.color));
+            select.append(new Option(colorName(color), String(bit), false, bit === step.color));
         }
     });
-    select.setAttribute("aria-label", lights[index].name + " · 第 " + (position + 1) + " 步颜色");
+    select.setAttribute("aria-label", isEnglish()
+        ? `${lightName(lights[index])} · Step ${position + 1} color`
+        : `${lightName(lights[index])} · 第 ${position + 1} 步颜色`);
     const swatch = element("span", "swatch c-" + colors[step.color].key);
     select.addEventListener("change", () => {
         state.steps[position].color = Number(select.value);
@@ -663,7 +729,9 @@ function buildLightStep(index, position) {
         input.max = String(max);
         input.required = true;
         input.value = String(step[key]);
-        input.setAttribute("aria-label", lights[index].name + " · 第 " + (position + 1) + " 步" + label);
+        input.setAttribute("aria-label", isEnglish()
+            ? `${lightName(lights[index])} · Step ${position + 1} ${label}`
+            : `${lightName(lights[index])} · 第 ${position + 1} 步${label}`);
         input.addEventListener("input", () => {
             state.steps[position][key] = Number(input.value);
         });
@@ -673,12 +741,12 @@ function buildLightStep(index, position) {
 
     const actions = element("div", "light-actions");
     actions.append(
-        lightAction("chevron", "上移", () => moveLightStep(index, position, -1), position === 0, "icon-up"),
-        lightAction("chevron", "下移", () => moveLightStep(index, position, 1), position === state.steps.length - 1, "icon-down"),
-        lightAction("trash", "删除这一步", () => removeLightStep(index, position)),
+        lightAction("chevron", t("上移", "Move up"), () => moveLightStep(index, position, -1), position === 0, "icon-up"),
+        lightAction("chevron", t("下移", "Move down"), () => moveLightStep(index, position, 1), position === state.steps.length - 1, "icon-down"),
+        lightAction("trash", t("删除这一步", "Remove step"), () => removeLightStep(index, position)),
     );
 
-    row.append(colorCell, number("on", "亮灯（ms）", 10, 5000), number("off", "间隔（ms）", 0, 5000), actions);
+    row.append(colorCell, number("on", t("亮灯（ms）", "On (ms)"), 10, 5000), number("off", t("间隔（ms）", "Off (ms)"), 0, 5000), actions);
     return row;
 }
 
@@ -715,84 +783,98 @@ function addLightStep(index) {
     renderLightSteps(index);
 }
 
-lights.forEach((event, index) => {
-    const state = lightState[index];
-    const group = element("section", "light-event");
+function buildLightEvents() {
+    const host = $("#lights");
+    host.replaceChildren();
+    lights.forEach((event, index) => {
+        const state = lightState[index];
+        const group = element("section", "light-event");
 
-    const head = element("div", "light-event-head");
-    const copy = element("div");
-    copy.append(element("h3", "", event.name), element("p", "", event.desc));
+        const head = element("div", "light-event-head");
+        const copy = element("div");
+        copy.append(element("h3", "", lightName(event)), element("p", "", lightDesc(event)));
 
-    const side = element("div", "light-event-side");
-    const summary = element("div", "light-summary");
-    summary.setAttribute("aria-hidden", "true");
-    const test = document.createElement("button");
-    test.type = "button";
-    test.className = "btn btn-quiet btn-sm";
-    test.textContent = "测试";
-    test.addEventListener("click", () => void run(() => toggleLightTest(index)));
-    lightTestButtons[index] = test;
-    side.append(summary, test);
-    head.append(copy, side);
-    group.append(head);
+        const side = element("div", "light-event-side");
+        const summary = element("div", "light-summary");
+        summary.setAttribute("aria-hidden", "true");
+        const test = document.createElement("button");
+        test.type = "button";
+        test.className = "btn btn-quiet btn-sm";
+        test.textContent = t("测试", "Test");
+        test.addEventListener("click", () => void run(() => toggleLightTest(index)));
+        lightTestButtons[index] = test;
+        side.append(summary, test);
+        head.append(copy, side);
+        group.append(head);
 
-    const table = element("div", "light-table");
-    const headRow = element("div", "light-row light-head");
-    for (const label of ["颜色", "亮灯（ms）", "间隔（ms）", ""]) {
-        headRow.append(element("span", "", label));
-    }
-    const list = element("div", "light-steps");
-    const empty = element("p", "light-empty", "这个事件目前不亮灯。点「添加一步」开始。");
-    table.append(headRow, list, empty);
+        const table = element("div", "light-table");
+        const headRow = element("div", "light-row light-head");
+        for (const label of [t("颜色", "Color"), t("亮灯（ms）", "On (ms)"), t("间隔（ms）", "Off (ms)"), ""]) {
+            headRow.append(element("span", "", label));
+        }
+        const list = element("div", "light-steps");
+        const empty = element("p", "light-empty", t("这个事件目前不亮灯。点「添加一步」开始。", "No LED pattern set for this event. Click “Add step” to start."));
+        table.append(headRow, list, empty);
 
-    const foot = element("div", "light-foot");
-    const repeatField = element("label", "light-repeat");
-    const repeatsInput = document.createElement("input");
-    repeatsInput.type = "number";
-    repeatsInput.min = event.loop ? "0" : "1";
-    repeatsInput.max = "99";
-    repeatsInput.required = true;
-    repeatsInput.value = String(state.repeats);
-    repeatsInput.setAttribute("aria-label", event.name + " · 总循环次数");
-    repeatsInput.addEventListener("input", () => {
-        state.repeats = Number(repeatsInput.value);
+        const foot = element("div", "light-foot");
+        const repeatField = element("label", "light-repeat");
+        const repeatsInput = document.createElement("input");
+        repeatsInput.type = "number";
+        repeatsInput.min = event.loop ? "0" : "1";
+        repeatsInput.max = "99";
+        repeatsInput.required = true;
+        repeatsInput.value = String(state.repeats);
+        repeatsInput.setAttribute("aria-label", isEnglish() ? `${lightName(event)} · Repeat count` : `${lightName(event)} · 总循环次数`);
+        repeatsInput.addEventListener("input", () => {
+            state.repeats = Number(repeatsInput.value);
+        });
+        repeatField.append(
+            element("span", "", t("总循环次数", "Repeats")),
+            repeatsInput,
+            element("em", "", event.loop ? t("0 = 循环到状态结束", "0 = loop until state ends") : t("1–99 次", "1–99 times")),
+        );
+        const add = document.createElement("button");
+        add.type = "button";
+        add.className = "btn btn-quiet btn-sm";
+        add.append(icon("plus"), document.createTextNode(t("添加一步", "Add step")));
+        add.addEventListener("click", () => addLightStep(index));
+        foot.append(repeatField, add);
+
+        state.summary = summary;
+        state.list = list;
+        state.empty = empty;
+        state.repeatsInput = repeatsInput;
+        state.add = add;
+
+        state.defaultPreview = element("p", "muted light-default");
+        group.append(table, foot, state.defaultPreview);
+        host.append(group);
+        renderLightSteps(index);
     });
-    repeatField.append(
-        element("span", "", "总循环次数"),
-        repeatsInput,
-        element("em", "", event.loop ? "0 = 循环到状态结束" : "1–99 次"),
-    );
-    const add = document.createElement("button");
-    add.type = "button";
-    add.className = "btn btn-quiet btn-sm";
-    add.append(icon("plus"), document.createTextNode("添加一步"));
-    add.addEventListener("click", () => addLightStep(index));
-    foot.append(repeatField, add);
+}
+buildLightEvents();
 
-    state.summary = summary;
-    state.list = list;
-    state.empty = empty;
-    state.repeatsInput = repeatsInput;
-    state.add = add;
-
-    state.defaultPreview = element("p", "muted light-default");
-    group.append(table, foot, state.defaultPreview);
-    $("#lights").append(group);
-    renderLightSteps(index);
-});
+function renderLightDefaultPreview(state, index) {
+    const defaults = boardCapabilities?.defaultLights[index];
+    state.defaultPreview.hidden = !defaults;
+    if (!defaults) return;
+    if (isEnglish()) {
+        const steps = defaults.steps.map(({ color, on, off }) => `${colorName(colors[color])} ${on} ms / off ${off} ms`);
+        const repeats = defaults.repeats ? `${defaults.repeats}×` : "loop until state ends";
+        state.defaultPreview.textContent = steps.length ? `Board default: ${steps.join(" → ")} (${repeats})` : "Board default: off";
+    } else {
+        const steps = defaults.steps.map(({ color, on, off }) => `${colorName(colors[color])}灯 ${on} ms / 间隔 ${off} ms`);
+        const repeats = defaults.repeats ? `${defaults.repeats} 次` : "循环到状态结束";
+        state.defaultPreview.textContent = steps.length ? `板载默认：${steps.join(" → ")}（${repeats}）` : "板载默认：不亮灯";
+    }
+}
 
 function applyLightTimings(sequences) {
     lightState.forEach((state, index) => {
         state.repeats = sequences?.[index].repeats ?? 0;
         state.steps = sequences?.[index].steps.map((step) => ({ ...step })) ?? [];
         renderLightSteps(index);
-        const defaults = boardCapabilities?.defaultLights[index];
-        state.defaultPreview.hidden = !defaults;
-        if (defaults) {
-            const steps = defaults.steps.map(({ color, on, off }) => `${colors[color].name}灯 ${on} ms / 间隔 ${off} ms`);
-            const repeats = defaults.repeats ? `${defaults.repeats} 次` : "循环到状态结束";
-            state.defaultPreview.textContent = steps.length ? `板载默认：${steps.join(" → ")}（${repeats}）` : "板载默认：不亮灯";
-        }
+        renderLightDefaultPreview(state, index);
     });
 }
 
@@ -812,92 +894,114 @@ async function readSettings() {
     settings.elements.key.value = data.get(7);
     applyBoardSettings(data);
     const bound = Boolean(data.get(8));
-    const bindState = $("#bind-state");
-    bindState.textContent = bound ? "已绑定此电脑" : "未绑定";
-    bindState.className = bound ? "pill pill-success" : "pill";
-    setDevice(deviceName + " · 已解锁", "online");
+    lastBound = bound;
+    renderBindState();
+    setDevice(deviceStatusLabel(), "online");
     await readBonds();
+}
+
+function renderBindState() {
+    const bindState = $("#bind-state");
+    bindState.textContent = lastBound ? t("已绑定此电脑", "Bound to this computer") : t("未绑定", "Not bound");
+    bindState.className = lastBound ? "pill pill-success" : "pill";
+}
+
+function renderBonds(peers) {
+    const list = $("#bond-list");
+    if (!peers.length) {
+        list.replaceChildren(element("p", "bond-empty", t("暂无已配对设备", "No paired devices")));
+        return;
+    }
+    list.replaceChildren(...peers.map((peer) => {
+        const address = hexBytes(peer.subarray(1), ":").toUpperCase();
+        const row = element("div", "bond-row");
+        const label = element("span", "bond-address", address);
+        const remove = element("button", "btn btn-quiet", t("删除", "Remove"));
+        remove.type = "button";
+        remove.addEventListener("click", () => void run(async () => {
+            if (!(await ask(
+                t("删除配对", "Remove pairing"),
+                isEnglish()
+                    ? `Remove pairing for ${address}? That device will need to re-pair next time.`
+                    : `删除 ${address} 的配对记录？该设备下次需要重新配对。`,
+                t("删除", "Remove")
+            ))) return;
+            await manage(22, [[2, peer]]);
+            status(t("已删除配对", "Pairing removed"));
+            await readBonds();
+        }));
+        row.append(label, remove);
+        return row;
+    }));
 }
 
 async function readBonds() {
     if (!token) return;
     try {
         const data = await manage(21);
-        const peers = data.get(1) ?? [];
-        const list = $("#bond-list");
-        if (!peers.length) {
-            list.replaceChildren(element("p", "bond-empty", "暂无已配对设备"));
-            return;
-        }
-        list.replaceChildren(...peers.map((peer) => {
-            const address = hexBytes(peer.subarray(1), ":").toUpperCase();
-            const row = element("div", "bond-row");
-            const label = element("span", "bond-address", address);
-            const remove = element("button", "btn btn-quiet", "删除");
-            remove.type = "button";
-            remove.addEventListener("click", () => void run(async () => {
-                if (!(await ask("删除配对", `删除 ${address} 的配对记录？该设备下次需要重新配对。`, "删除"))) return;
-                await manage(22, [[2, peer]]);
-                status("已删除配对");
-                await readBonds();
-            }));
-            row.append(label, remove);
-            return row;
-        }));
+        lastBonds = data.get(1) ?? [];
+        renderBonds(lastBonds);
     } catch (error) {
         status(error.message, true);
     }
 }
 
+function renderDeviceInfo(info) {
+    if (!info) return;
+    const mac = info.get(9);
+    const uptime = Number(info.get(16)) || 0;
+    const hours = Math.floor(uptime / 3600);
+    const minutes = Math.floor((uptime % 3600) / 60);
+    const seconds = uptime % 60;
+    const yes = (value) => value ? t("是", "Yes") : t("否", "No");
+    const formatSpace = (bytes) => {
+        if (!Number.isFinite(bytes)) return "—";
+        const kb = bytes / 1024;
+        const human = kb >= 1024 ? (kb / 1024).toFixed(2) + " MB" : Math.round(kb) + " KB";
+        return isEnglish()
+            ? `${bytes.toLocaleString()} bytes (${human})`
+            : `${bytes.toLocaleString()} 字节（${human}）`;
+    };
+    const credentialCap = Number(info.get(23));
+    if (Number.isInteger(credentialCap) && credentialCap > 0) credentialCapacity = credentialCap;
+    const storage = info.get(35);
+    const rows = [
+        [t("固件版本", "Firmware version"), info.get(1)],
+        [t("凭据存储格式", "Vault format"), info.get(22)],
+        [t("构建时间", "Build time"), `${info.get(2)} ${info.get(3)}`],
+        [t("固件 SDK", "Firmware SDK"), info.get(4)],
+        [t("芯片", "Chip"), isEnglish() ? `${info.get(5)} v${info.get(6)} · ${info.get(7)} cores` : `${info.get(5)} v${info.get(6)} · ${info.get(7)} 核`],
+        ["Flash", `${info.get(8)} KB`],
+        [info.get(26) ? t("蓝牙 MAC", "Bluetooth MAC") : t("设备标识", "Device ID"), hexBytes(mac, ":").toUpperCase()],
+        ["Secure Boot", yes(info.get(10))],
+        ["Flash Encryption", yes(info.get(11))],
+        [t("存储后端", "Storage backend"), storage?.get(1) ?? t("未知", "Unknown")],
+        [t("凭据加密", "Vault encryption"), t("是", "Yes")],
+        [t("根密钥来源", "Root key source"), info.get(13) ? t("软件根", "Software root") : "eFuse HMAC"],
+        [t("换 PIN 状态", "PIN rotation state"), rotationStatus(info)],
+        [t("空闲堆", "Free heap"), isEnglish() ? `${info.get(14)} KB (min ${info.get(15)} KB)` : `${info.get(14)} KB（最低 ${info.get(15)} KB）`],
+        [t("运行时间", "Uptime"), isEnglish() ? `${hours}h ${minutes}m ${seconds}s` : `${hours} 小时 ${minutes} 分 ${seconds} 秒`],
+        [t("复位原因", "Reset reason"), info.get(17)],
+        [t("通行密钥", "Passkeys"), isEnglish() ? `${info.get(18)} saved` : `已存 ${info.get(18)} 条`],
+        [t("验证码", "TOTP codes"), info.get(19) === null ? t("暂不可读", "Locked / unreadable") : (isEnglish() ? `${info.get(19)} saved` : `已存 ${info.get(19)} 条`)],
+        [t("快捷文本", "Shortcuts"), isEnglish() ? `${info.get(20)} saved` : `已存 ${info.get(20)} 条`],
+        ...(info.get(26) ? [[t("已配对设备", "Paired devices"), `${info.get(21)} / ${info.get(26)}`]] : []),
+        [t("凭据存储分区大小", "Vault partition size"), formatSpace(storage?.get(2) ?? info.get(29))],
+        [t("已分配空间", "Allocated space"), formatSpace(storage?.get(3))],
+        [t("维护预留", "Maintenance reserve"), formatSpace(storage?.get(4))],
+        [t("估计可写空间", "Estimated free space"), formatSpace(storage?.get(5))],
+    ];
+    $("#device-info").replaceChildren(...rows.flatMap(([label, value]) => [
+        element("dt", null, label),
+        element("dd", null, String(value)),
+    ]));
+}
+
 async function readDeviceInfo() {
     if (!token) return;
     try {
-        const info = await manage(20);
-        const mac = info.get(9);
-        const uptime = Number(info.get(16)) || 0;
-        const hours = Math.floor(uptime / 3600);
-        const minutes = Math.floor((uptime % 3600) / 60);
-        const seconds = uptime % 60;
-        const yes = (value) => value ? "是" : "否";
-        const formatSpace = (bytes) => {
-            if (!Number.isFinite(bytes)) return "—";
-            const kb = bytes / 1024;
-            const human = kb >= 1024 ? (kb / 1024).toFixed(2) + " MB" : Math.round(kb) + " KB";
-            return `${bytes.toLocaleString()} 字节（${human}）`;
-        };
-        const credentialCap = Number(info.get(23));
-        if (Number.isInteger(credentialCap) && credentialCap > 0) credentialCapacity = credentialCap;
-        const storage = info.get(35);
-        const rows = [
-            ["固件版本", info.get(1)],
-            ["凭据存储格式", info.get(22)],
-            ["构建时间", `${info.get(2)} ${info.get(3)}`],
-            ["固件 SDK", info.get(4)],
-            ["芯片", `${info.get(5)} v${info.get(6)} · ${info.get(7)} 核`],
-            ["Flash", `${info.get(8)} KB`],
-            [info.get(26) ? "蓝牙 MAC" : "设备标识", hexBytes(mac, ":").toUpperCase()],
-            ["Secure Boot", yes(info.get(10))],
-            ["Flash Encryption", yes(info.get(11))],
-            ["存储后端", storage?.get(1) ?? "未知"],
-            ["凭据加密", "是"],
-            ["根密钥来源", info.get(13) ? "软件根" : "eFuse HMAC"],
-            ["换 PIN 状态", rotationStatus(info)],
-            ["空闲堆", `${info.get(14)} KB（最低 ${info.get(15)} KB）`],
-            ["运行时间", `${hours} 小时 ${minutes} 分 ${seconds} 秒`],
-            ["复位原因", info.get(17)],
-            ["通行密钥", `已存 ${info.get(18)} 条`],
-            ["验证码", info.get(19) === null ? "暂不可读" : `已存 ${info.get(19)} 条`],
-            ["快捷文本", `已存 ${info.get(20)} 条`],
-            ...(info.get(26) ? [["已配对设备", `${info.get(21)} / ${info.get(26)}`]] : []),
-            ["凭据存储分区大小", formatSpace(storage?.get(2) ?? info.get(29))],
-            ["已分配空间", formatSpace(storage?.get(3))],
-            ["维护预留", formatSpace(storage?.get(4))],
-            ["估计可写空间", formatSpace(storage?.get(5))],
-        ];
-        $("#device-info").replaceChildren(...rows.flatMap(([label, value]) => [
-            element("dt", null, label),
-            element("dd", null, String(value)),
-        ]));
+        lastDeviceInfo = await manage(20);
+        renderDeviceInfo(lastDeviceInfo);
     } catch (error) {
         status(error.message, true);
     }
@@ -920,7 +1024,7 @@ click("#export-settings", async () => {
     link.download = "BlueKey-config.json";
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    status("配置已导出");
+    status(t("配置已导出", "Configuration exported"));
 });
 
 $("#import-settings").addEventListener("change", (event) => {
@@ -929,10 +1033,10 @@ $("#import-settings").addEventListener("change", (event) => {
     input.value = "";
     if (!file) return;
     void run(async () => {
-        if (file.size > 8192) throw Error("配置文件太大");
+        if (file.size > 8192) throw Error(t("配置文件太大", "Configuration file is too large"));
         let data;
         try { data = JSON.parse(await file.text()); }
-        catch { throw Error("配置文件不是有效的 JSON"); }
+        catch { throw Error(t("配置文件不是有效的 JSON", "Configuration file is not valid JSON")); }
         if (data?.version === 3 && Array.isArray(data.lights) && data.lights.length === lights.length - 1) {
             if (boardCapabilities) data.lights.push(boardCapabilities.defaultLights.at(-1));
             data.version = 4;
@@ -942,13 +1046,13 @@ $("#import-settings").addEventListener("change", (event) => {
             typeof data.name !== "string" || !data.name.trim() || bytes.encode(data.name.trim()).length > 24 ||
             !between(data.clickMs, 200, 500) || !between(data.keyMs, 8, 60) ||
             (data.pinCacheSeconds !== undefined && !between(data.pinCacheSeconds, -1, pinCacheMaxSeconds))) {
-            throw Error("配置文件格式不正确");
+            throw Error(t("配置文件格式不正确", "Invalid configuration file format"));
         }
         if (boardCapabilities && data.confirmPin !== undefined && !validConfirmPin(boardCapabilities, data.confirmPin)) {
-            throw Error("当前设备不支持此配置的主按键");
+            throw Error(t("当前设备不支持此配置的主按键", "This device does not support the main button in this config"));
         }
         if (boardCapabilities && data.lights !== undefined && !validLightSequences(data.lights, boardCapabilities.mask)) {
-            throw Error("当前设备不支持此配置的灯效");
+            throw Error(t("当前设备不支持此配置的灯效", "This device does not support the LED effects in this config"));
         }
         settings.elements.name.value = data.name.trim();
         settings.elements.click.value = data.clickMs;
@@ -962,24 +1066,44 @@ $("#import-settings").addEventListener("change", (event) => {
         if (importedLights) applyLightTimings(data.lights);
         const omitted = (data.lights !== undefined && !importedLights) ||
             (data.confirmPin !== undefined && settings.elements.confirm.disabled);
-        status(omitted ? "已预览可修改的设置，未导入不可用的确认键或灯效；点「保存设置」写入设备" :
-            "已预览导入的配置，点「保存设置」才会写入设备");
+        status(omitted
+            ? t(
+                "已预览可修改的设置，未导入不可用的确认键或灯效；点「保存设置」写入设备",
+                "Previewed supported settings (unavailable button or LED settings were skipped). Click “Save settings” to apply."
+            )
+            : t(
+                "已预览导入的配置，点「保存设置」才会写入设备",
+                "Imported configuration is previewed. Click “Save settings” to write it to the device."
+            ));
     });
 });
 
 /* ---------- connection ---------- */
 
 function pinPrompt(current) {
-    if (current.vaultPhase === 4) return "设备无法打开凭据存储。已有数据已保留，请检查设备启动日志。";
-    if (current.vaultPhase === 1) return "换 PIN 尚未完成，请输入新 PIN 继续迁移";
-    if (current.vaultPhase === 2) return "新 PIN 已生效，请用新 PIN 解锁并重试清理";
-    if (current.vaultPhase === 3) return "请两次输入新 PIN，核对后确认首次设置。";
-    return "输入 BlueKey 上的 PIN，然后短按设备键确认登录";
+    if (current.vaultPhase === 4) {
+        return t("设备无法打开凭据存储。已有数据已保留，请检查设备启动日志。",
+            "The device could not open credential storage. Existing data is preserved; check the boot logs.");
+    }
+    if (current.vaultPhase === 1) {
+        return t("换 PIN 尚未完成，请输入新 PIN 继续迁移",
+            "PIN change is incomplete. Enter the new PIN to continue migration.");
+    }
+    if (current.vaultPhase === 2) {
+        return t("新 PIN 已生效，请用新 PIN 解锁并重试清理",
+            "The new PIN is active. Unlock with it to retry cleanup.");
+    }
+    if (current.vaultPhase === 3) {
+        return t("请两次输入新 PIN，核对后确认首次设置。",
+            "Enter your new PIN twice to confirm first-time setup.");
+    }
+    return t("输入 BlueKey 上的 PIN，然后短按设备键确认登录",
+        "Enter your BlueKey PIN, then short-press the device button to sign in.");
 }
 
 async function showPinEntry(current) {
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    if (current !== board || document.hidden) throw Error("请在当前页面打开 PIN 输入界面");
+    if (current !== board || document.hidden) throw Error(t("请在当前页面打开 PIN 输入界面", "Open the PIN prompt in the active tab"));
     const entry = await current.send(BlueKeyOp.pin_openentry, new Map());
     const confirmationId = entry instanceof Map ? entry.get(90) : undefined;
     const remaining = entry instanceof Map ? entry.get(91) : undefined;
@@ -990,12 +1114,12 @@ async function showPinEntry(current) {
         !(identityToken instanceof Uint8Array) || identityToken.length !== 16) {
         confirmationId?.fill?.(0);
         identityToken?.fill?.(0);
-        throw Error("设备返回了无效的 PIN 输入请求");
+        throw Error(t("设备返回了无效的 PIN 输入请求", "Device returned an invalid PIN entry request"));
     }
     if (current !== board || document.hidden) {
         confirmationId.fill(0);
         identityToken.fill(0);
-        throw Error("PIN 输入请求已失效");
+        throw Error(t("PIN 输入请求已失效", "PIN entry request expired"));
     }
     const previousIdentity = current.managementIdentityToken;
     const identityChanged = previousIdentity instanceof Uint8Array &&
@@ -1015,7 +1139,9 @@ function updatePinEntryCountdown() {
     countdown.hidden = !board?.pinEntryUntil || Boolean(token) || Boolean(confirmation);
     if (countdown.hidden) return;
     const seconds = Math.ceil((board.pinEntryUntil - Date.now()) / 1000);
-    countdown.textContent = seconds > 0 ? "本次登录还剩约 " + seconds + " 秒" : "管理窗口已结束，请重新五击 BOOT。";
+    countdown.textContent = seconds > 0
+        ? (isEnglish() ? `~${seconds} s remaining for this sign-in` : `本次登录还剩约 ${seconds} 秒`)
+        : t("管理窗口已结束，请重新五击 BOOT。", "Management window ended. Press BOOT 5 times to reopen.");
 }
 
 setInterval(updatePinEntryCountdown, 1000);
@@ -1023,11 +1149,22 @@ setInterval(updatePinEntryCountdown, 1000);
 function rotationStatus(info) {
     const phase = info.get(31);
     const [type, slot, error] = info.get(32) ?? [];
-    const label = phase === 1 ? "迁移中" : phase === 2 ? "待清理" : phase === 3 ? "尚未设置 PIN" : "正常";
+    const label = phase === 1
+        ? t("迁移中", "Migrating")
+        : phase === 2
+            ? t("待清理", "Pending cleanup")
+            : phase === 3
+                ? t("尚未设置 PIN", "PIN not set")
+                : t("正常", "Normal");
     if (!error) return label;
-    const types = ["", "通行密钥", "验证码", "快捷文本"];
-    const errors = ["", "元数据提交失败", "记录不可用", "新旧副本冲突", "写入失败", "清理失败", "记录版本不受支持"];
-    return [label, type ? types[type] + "槽位 " + slot : "", errors[error]].filter(Boolean).join("，");
+    const types = isEnglish()
+        ? ["", "Passkey", "TOTP", "Shortcut"]
+        : ["", "通行密钥", "验证码", "快捷文本"];
+    const errors = isEnglish()
+        ? ["", "Metadata commit failed", "Record unavailable", "Copy conflict", "Write failed", "Cleanup failed", "Unsupported record version"]
+        : ["", "元数据提交失败", "记录不可用", "新旧副本冲突", "写入失败", "清理失败", "记录版本不受支持"];
+    const slotText = type ? (isEnglish() ? `${types[type]} slot ${slot}` : `${types[type]}槽位 ${slot}`) : "";
+    return [label, slotText, errors[error]].filter(Boolean).join(isEnglish() ? ", " : "，");
 }
 
 async function connectDevice() {
@@ -1039,15 +1176,21 @@ async function connectDevice() {
         const expectedResetMessage = resetExpectingDisconnect;
         cancelBoardConfirmation();
         disconnected();
-        status(expectedResetMessage || "蓝牙已断开。请重新五击 BOOT，再点「连接 BlueKey」。");
+        status(expectedResetMessage || t(
+            "蓝牙已断开。请重新五击 BOOT，再点「连接 BlueKey」。",
+            "Bluetooth disconnected. Press BOOT 5 times, then click “Connect BlueKey”."
+        ));
     };
     current.onManagementSessionEnded = () => {
         if (current !== board) return;
         cancelBoardConfirmation();
         locked();
-        status("管理会话已更新。请重新打开管理窗口并解锁。");
+        status(t(
+            "管理会话已更新。请重新打开管理窗口并解锁。",
+            "Management session was replaced. Reopen the management window and unlock."
+        ));
     };
-    setDevice("正在连接…", "connecting");
+    setDevice(t("正在连接…", "Connecting…"), "connecting");
     try {
         if (chooseDevice && navigator.bluetooth) await current.selectDevice();
         const name = await current.connect();
@@ -1058,13 +1201,16 @@ async function connectDevice() {
         lastDevice = current.device;
         chooseDevice = false;
         board = current;
-        deviceName = (name || "BlueKey") + " · 蓝牙";
+        deviceName = (name || "BlueKey") + t(" · 蓝牙", " · BLE");
         locked();
         if (current.vaultPhase !== 4) {
             try { await showPinEntry(current); }
             catch (error) {
                 if (error.code !== 0xe2) throw error;
-                status("蓝牙已连接。请五击 BOOT 打开管理窗口。" + pinPrompt(current));
+                status(t(
+                    "蓝牙已连接。请五击 BOOT 打开管理窗口。",
+                    "Bluetooth connected. Press BOOT 5 times to open the management window. "
+                ) + pinPrompt(current));
                 return;
             }
         }
@@ -1072,14 +1218,19 @@ async function connectDevice() {
     } catch (error) {
         current.disconnect();
         if (current === board) disconnected();
-        else setDevice("尚未连接", "offline");
+        else setDevice(t("尚未连接", "Not connected"), "offline");
         if (error.name === "NotFoundError") {
-            throw Error("没有选到 BlueKey。请快速五击 BOOT，指示灯闪烁时再点「连接设备」。");
+            throw Error(t(
+                "没有选到 BlueKey。请快速五击 BOOT，指示灯闪烁时再点「连接设备」。",
+                "No BlueKey selected. Press BOOT 5 times quickly and click “Connect BlueKey” while the LED blinks."
+            ));
         }
         if (current.device) {
             chooseDevice = true;
-            throw Error((current.connectionStage ? current.connectionStage + "失败。 " : "") +
-                error.message + "。再次点击「连接设备」可重新选择。", { cause: error });
+            const stagePrefix = current.connectionStage
+                ? (isEnglish() ? `${current.connectionStage} failed. ` : `${current.connectionStage}失败。 `)
+                : "";
+            throw Error(stagePrefix + error.message + t("。再次点击「连接设备」可重新选择。", " Click “Connect BlueKey” again to pick a device."), { cause: error });
         }
         throw error;
     }
@@ -1111,11 +1262,11 @@ click("#disconnect", async () => {
     }
     disconnected();
     current?.disconnect();
-    status("网页连接已断开");
+    status(t("网页连接已断开", "Disconnected from device"));
 });
 
 async function ensurePINEntry(current) {
-    if (current !== board || document.hidden) throw Error("请在仍连接的管理页面重新发起");
+    if (current !== board || document.hidden) throw Error(t("请在仍连接的管理页面重新发起", "Please retry from the active connected tab"));
     if (!(current.managementIdentityToken instanceof Uint8Array) || current.managementIdentityToken.length !== 16 ||
         !(current.pinEntry instanceof Uint8Array) || current.pinEntry.length !== 16 || Date.now() >= current.pinEntryUntil) {
         await showPinEntry(current);
@@ -1136,8 +1287,13 @@ async function unlockManagement(current, pin, firstSetup = false) {
     board.vaultPhase = phase;
     if (phase === 1 || phase === 2) {
         const info = await manage(20);
-        status(rotationStatus(info) + "。当前可读取或备份健康记录。锁定后再输入新 PIN 可重试");
-    } else status(firstSetup ? "PIN 已设置，管理已解锁" : "管理已解锁，可以开始设置");
+        status(rotationStatus(info) + t(
+            "。当前可读取或备份健康记录。锁定后再输入新 PIN 可重试",
+            ". Healthy records can be read or backed up. Lock and enter the new PIN to retry."
+        ));
+    } else status(firstSetup
+        ? t("PIN 已设置，管理已解锁", "PIN set. Management unlocked.")
+        : t("管理已解锁，可以开始设置", "Management unlocked"));
     if (location.hash === "#passkey-settings") await showPasskeys();
     if (location.hash === "#totp-settings") await showTOTP();
     if (location.hash === "#shortcut-settings") await readAllShortcuts();
@@ -1163,7 +1319,7 @@ submit("#unlock", async (form) => {
 $("#setup-pin").addEventListener("input", (event) => {
     if (event.target.name !== "pin") return;
     const length = bytes.encode(event.target.value).length;
-    $("#new-pin-count").textContent = length + " / 63 字节";
+    $("#new-pin-count").textContent = isEnglish() ? `${length} / 63 bytes` : `${length} / 63 字节`;
     $("#new-pin-count").classList.toggle("is-over", length > 63);
 });
 
@@ -1173,12 +1329,15 @@ submit("#setup-pin", async (form) => {
     const pin = form.elements.pin.value;
     if (pin !== form.elements.repeat.value) {
         form.elements.repeat.select();
-        throw Error("两次输入的新 PIN 不一致。请核对后重试。");
+        throw Error(t("两次输入的新 PIN 不一致。请核对后重试。", "The two PINs do not match. Please try again."));
     }
     pinBytes(pin).fill(0);
-    if (!(await ask("确认首次设置设备 PIN",
-        "这将成为这台 BlueKey 的新设备 PIN。以后解锁需要它，请确认你已核对并记住。",
-        "我已记住，设置新 PIN"))) return;
+    if (!(await ask(
+        t("确认首次设置设备 PIN", "Confirm new device PIN"),
+        t("这将成为这台 BlueKey 的新设备 PIN。以后解锁需要它，请确认你已核对并记住。",
+            "This will become your BlueKey’s PIN. You will need it to unlock the device — make sure you remember it."),
+        t("我已记住，设置新 PIN", "I remember it, set PIN")
+    ))) return;
     await ensurePINEntry(current);
     form.reset();
     try {
@@ -1195,11 +1354,14 @@ submit("#setup-pin", async (form) => {
     }
     current.vaultPhase = 0;
     render();
-    status("新 PIN 已设置，请务必记住。现在短按设备键确认登录。");
+    status(t(
+        "新 PIN 已设置，请务必记住。现在短按设备键确认登录。",
+        "New PIN set. Remember it! Now short-press the device button to sign in."
+    ));
     try {
         await unlockManagement(current, pin, true);
     } catch (error) {
-        throw Error("新 PIN 已设置，请务必记住。登录未完成。 " + error.message, { cause: error });
+        throw Error(t("新 PIN 已设置，请务必记住。登录未完成。 ", "New PIN set. Remember it! Sign-in did not complete. ") + error.message, { cause: error });
     }
 });
 
@@ -1207,7 +1369,7 @@ submit("#setup-pin", async (form) => {
 
 async function saveConfiguration(source = "device") {
     const name = settings.elements.name.value.trim();
-    if (!name || bytes.encode(name).length > 24) throw Error("设备名称须为 1 至 24 个 UTF-8 字节");
+    if (!name || bytes.encode(name).length > 24) throw Error(t("设备名称须为 1 至 24 个 UTF-8 字节", "Device name must be 1 to 24 UTF-8 bytes"));
     if (testingEvent !== null) {
         await manage(27);
         testingEvent = null;
@@ -1216,13 +1378,13 @@ async function saveConfiguration(source = "device") {
     const args = [[2, name], [7, Number(settings.elements.click.value)], [8, Number(settings.elements.key.value)]];
     if (source === "lights" || importedLights) {
         const timings = lightsEditable && encodeLightTimings(lightState, boardCapabilities.mask);
-        if (!timings) throw Error("灯效不受此设备支持，或亮灯、间隔、循环次数超出范围");
+        if (!timings) throw Error(t("灯效不受此设备支持，或亮灯、间隔、循环次数超出范围", "LED effects are unsupported on this device or have out-of-range values"));
         args.push([9, timings]);
     }
     if (source === "device" && !settings.elements.confirm.disabled) {
         const raw = settings.elements.confirm.value;
         const confirmPin = raw === "" ? undefined : Number(raw);
-        if (!validConfirmPin(boardCapabilities, confirmPin)) throw Error("此 GPIO 不能用作主按键");
+        if (!validConfirmPin(boardCapabilities, confirmPin)) throw Error(t("此 GPIO 不能用作主按键", "This GPIO cannot be used as the main button"));
         if (confirmPin !== activeConfirmPin) args.push([16, confirmPin]);
     }
     if (source === "device" && importedPinCacheSeconds !== undefined) args.push([pinCacheKey, importedPinCacheSeconds]);
@@ -1232,16 +1394,21 @@ async function saveConfiguration(source = "device") {
 }
 
 submit("#settings", async () => {
-    if (await saveConfiguration("device")) status("设备设置已保存");
+    if (await saveConfiguration("device")) status(t("设备设置已保存", "Device settings saved"));
 });
 
 submit("#lights-form", async () => {
-    if (await saveConfiguration("lights")) status("灯效已保存");
+    if (await saveConfiguration("lights")) status(t("灯效已保存", "LED effects saved"));
 });
 
 click("#reset-lights", async () => {
     if (!boardCapabilities?.mask) return;
-    if (!(await ask("恢复默认灯效", "会把设备上的灯效恢复为出厂默认并立即写入，当前自定义灯效将丢失。", "恢复默认"))) return;
+    if (!(await ask(
+        t("恢复默认灯效", "Restore default LED effects"),
+        t("会把设备上的灯效恢复为出厂默认并立即写入，当前自定义灯效将丢失。",
+            "Restores factory default LED effects immediately. Your custom patterns will be lost."),
+        t("恢复默认", "Restore defaults")
+    ))) return;
     if (testingEvent !== null) {
         await manage(27);
         testingEvent = null;
@@ -1249,7 +1416,7 @@ click("#reset-lights", async () => {
     }
     await manage(25);
     await readSettings();
-    status("灯效已恢复默认");
+    status(t("灯效已恢复默认", "LED effects restored to defaults"));
 });
 
 /* ---------- PIN ---------- */
@@ -1272,18 +1439,18 @@ submit("#pin-cache", async (form) => {
     const mode = form.elements.mode.value;
     const seconds = mode === "none" ? 0 : mode === "until-power-off" ? -1 : form.elements.seconds.valueAsNumber;
     if (!Number.isInteger(seconds) || seconds < -1 || seconds > pinCacheMaxSeconds ||
-        (mode === "custom" && seconds < 1)) throw Error("请输入有效的缓存秒数");
+        (mode === "custom" && seconds < 1)) throw Error(t("请输入有效的缓存秒数", "Enter a valid cache duration in seconds"));
     await manage(23, [[2, seconds]]);
     importedPinCacheSeconds = undefined;
     showPinCacheSettings(seconds);
-    status("PIN 缓存时间已保存");
+    status(t("PIN 缓存时间已保存", "PIN cache duration saved"));
 });
 
 submit("#change", async (form) => {
     const current = board;
     const oldPin = form.elements.old.value;
     const nextPin = form.elements.new.value;
-    if (nextPin !== form.elements.repeat.value) throw Error("两次输入的新 PIN 不一致");
+    if (nextPin !== form.elements.repeat.value) throw Error(t("两次输入的新 PIN 不一致", "The two new PINs do not match"));
     form.reset();
     const progress = $("#pin-progress");
     try {
@@ -1309,9 +1476,12 @@ submit("#change", async (form) => {
     try {
         await showPinEntry(current);
     } catch (error) {
-        throw Error("PIN 已修改。 " + error.message, { cause: error });
+        throw Error(t("PIN 已修改。 ", "PIN changed. ") + error.message, { cause: error });
     }
-    status("PIN 已修改，管理窗口已重新打开。请输入新 PIN，再短按确认登录。");
+    status(t(
+        "PIN 已修改，管理窗口已重新打开。请输入新 PIN，再短按确认登录。",
+        "PIN changed and management window reopened. Enter the new PIN and short-press to confirm."
+    ));
 });
 
 /* ---------- passkeys ---------- */
@@ -1329,32 +1499,36 @@ function passkeyEntry(id, rp, hash, account) {
     badge.append(icon("key"));
     const main = element("div", "entry-main");
     const title = element("div", "entry-title");
-    title.append(document.createTextNode(rp || "旧凭据 · " + hash.slice(0, 8)));
-    if (!rp) title.append(element("span", "pill pill-warn", "仅哈希"));
+    title.append(document.createTextNode(rp || (isEnglish() ? `Legacy credential · ${hash.slice(0, 8)}` : "旧凭据 · " + hash.slice(0, 8))));
+    if (!rp) title.append(element("span", "pill pill-warn", t("仅哈希", "Hash only")));
     const details = [];
     if (!rp) details.push("ID " + hash.slice(0, 16) + "…");
-    details.push(account || "无账户名称");
+    details.push(account || t("无账户名称", "No account name"));
     main.append(title, element("div", "entry-meta", details.join(" · ")));
 
     const actions = element("div", "entry-actions");
     const remove = element("button", "icon-btn entry-delete");
     remove.type = "button";
-    remove.title = "删除通行密钥";
-    remove.setAttribute("aria-label", "删除 " + (rp || "旧凭据") + " · " + (account || "无账户名称") + " 的通行密钥");
+    remove.title = t("删除通行密钥", "Delete passkey");
+    remove.setAttribute("aria-label", isEnglish()
+        ? `Delete passkey for ${rp || "legacy credential"} · ${account || "no account"}`
+        : "删除 " + (rp || "旧凭据") + " · " + (account || "无账户名称") + " 的通行密钥");
     remove.append(icon("trash"));
     remove.addEventListener("click", () => void run(async () => {
-        const domain = rp || "未知域名";
-        const user = account || "未命名用户";
+        const domain = rp || t("未知域名", "Unknown domain");
+        const user = account || t("未命名用户", "Unnamed user");
         const em = (value) => element("strong", "confirm-em", value);
-        if (!(await ask("删除通行密钥", [
-            "您确认删除 ", em(domain), " 下的 ", em(user), " 吗？删除后不可恢复，也将失去登录网站的能力。",
-        ], "确认"))) return;
-        if (!(await ask("最后一次确认", [
-            "这是最后一次确认机会，删除后你将失去登录 ", em(user), " 用户的能力。",
-        ], "我明白，我确定删除"))) return;
+        if (!(await ask(t("删除通行密钥", "Delete passkey"), isEnglish()
+            ? ["Delete passkey for ", em(user), " on ", em(domain), "? This cannot be undone and you may lose access to the site."]
+            : ["您确认删除 ", em(domain), " 下的 ", em(user), " 吗？删除后不可恢复，也将失去登录网站的能力。"],
+            t("确认", "Confirm")))) return;
+        if (!(await ask(t("最后一次确认", "Final confirmation"), isEnglish()
+            ? ["Last chance: deleting this passkey removes sign-in access for ", em(user), "."]
+            : ["这是最后一次确认机会，删除后你将失去登录 ", em(user), " 用户的能力。"],
+            t("我明白，我确定删除", "I understand, delete")))) return;
         await manage(24, [[2, id]]);
         await showPasskeys(true);
-        status(`已删除 ${domain} 下的 ${user}`);
+        status(isEnglish() ? `Deleted ${user} on ${domain}` : `已删除 ${domain} 下的 ${user}`);
     }));
     actions.append(remove);
 
@@ -1363,7 +1537,7 @@ function passkeyEntry(id, rp, hash, account) {
 }
 
 async function showPasskeys(quiet = false) {
-    if (!quiet) status("正在读取通行密钥");
+    if (!quiet) status(t("正在读取通行密钥", "Loading passkeys"));
     const result = [];
     let faults = 0;
     let start = 0;
@@ -1385,22 +1559,32 @@ async function showPasskeys(quiet = false) {
             result.push(passkeyEntry(id, rp, hash, item.get(3)));
         }
         const next = page.get(2);
-        if (!Number.isInteger(next) || next <= start || next > credentialCapacity) throw Error("通行密钥列表游标无效");
+        if (!Number.isInteger(next) || next <= start || next > credentialCapacity) throw Error(t("通行密钥列表游标无效", "Invalid passkey list cursor"));
         start = next;
     }
     $("#passkey-count").textContent = listingCount(result.length - faults, faults, credentialCapacity);
     $("#passkey-list").replaceChildren(...(result.length ? result
-        : [emptyState("key", "还没有通行密钥", "在支持通行密钥的网站上注册，记录就会出现在这里。")]));
-    if (!quiet) status(faults ? "已列出无法读取的通行密钥槽位" :
-        result.length ? "已读取 " + result.length + " 个通行密钥" : "设备上还没有通行密钥");
+        : [emptyState("key", t("还没有通行密钥", "No passkeys yet"),
+            t("在支持通行密钥的网站上注册，记录就会出现在这里。", "Register a passkey on a supported website and it will appear here."))]));
+    if (!quiet) status(faults
+        ? t("已列出无法读取的通行密钥槽位", "Listed unreadable passkey slots")
+        : result.length
+            ? (isEnglish() ? `Loaded ${result.length} passkeys` : "已读取 " + result.length + " 个通行密钥")
+            : t("设备上还没有通行密钥", "No passkeys stored on this device"));
 }
 
 click("#passkeys", showPasskeys);
 
 function recordFault([kind, slot, code]) {
-    const type = { 1: "通行密钥", 2: "验证码", 3: "快捷文本", 4: "登录信息", 5: "支付卡", 6: "安全笔记", 67: "通行密钥", 75: "快捷文本", 84: "验证码" }[kind] ?? "记录";
-    const error = { 228: "认证或格式检查失败", 229: "记录版本不受支持" }[code] ?? "设备存储读取失败";
-    return type + (kind >= 1 && kind <= 6 ? "第 " : "槽位 ") + slot + " · " + error;
+    const type = (isEnglish()
+        ? { 1: "Passkey", 2: "TOTP", 3: "Shortcut", 4: "Login", 5: "Card", 6: "Secure note", 67: "Passkey", 75: "Shortcut", 84: "TOTP" }
+        : { 1: "通行密钥", 2: "验证码", 3: "快捷文本", 4: "登录信息", 5: "支付卡", 6: "安全笔记", 67: "通行密钥", 75: "快捷文本", 84: "验证码" })[kind] ?? t("记录", "Record");
+    const error = (isEnglish()
+        ? { 228: "Authentication or format check failed", 229: "Unsupported record version" }
+        : { 228: "认证或格式检查失败", 229: "记录版本不受支持" })[code] ?? t("设备存储读取失败", "Storage read failed");
+    return isEnglish()
+        ? `${type} ${kind >= 1 && kind <= 6 ? "#" : "slot "}${slot} · ${error}`
+        : type + (kind >= 1 && kind <= 6 ? "第 " : "槽位 ") + slot + " · " + error;
 }
 
 function unreadableEntry(fault) {
@@ -1408,6 +1592,7 @@ function unreadableEntry(fault) {
 }
 
 function listingCount(count, faults) {
+    if (isEnglish()) return `${count} saved${faults ? ` · ${faults} unreadable` : ""}`;
     return "已存 " + count + " 条" + (faults ? " · " + faults + " 条无法读取" : "");
 }
 
@@ -1423,9 +1608,9 @@ const formatCode = (value) => {
 async function copyCode(value) {
     try {
         await navigator.clipboard.writeText(value);
-        status("验证码已复制");
+        status(t("验证码已复制", "Code copied"));
     } catch {
-        status("复制失败，请手动选择验证码", true);
+        status(t("复制失败，请手动选择验证码", "Copy failed; select the code manually"), true);
     }
 }
 
@@ -1455,7 +1640,7 @@ function bytesEqual(a, b) {
 }
 
 function totpEntry(id, item) {
-    const label = item.get(1) || "未命名验证码";
+    const label = item.get(1) || t("未命名验证码", "Untitled TOTP");
     const issuer = item.get(6);
     const period = item.get(3) ?? 30;
     const touch = item.get(9) === true;
@@ -1472,7 +1657,9 @@ function totpEntry(id, item) {
     const side = element("div", "totp-side");
     const code = element("button", "totp-code");
     code.type = "button";
-    code.setAttribute("aria-label", touch ? "按键查看 " + label + " 的验证码" : "复制 " + label + " 的验证码");
+    code.setAttribute("aria-label", touch
+        ? (isEnglish() ? `Press button to view code for ${label}` : "按键查看 " + label + " 的验证码")
+        : (isEnglish() ? `Copy code for ${label}` : "复制 " + label + " 的验证码"));
     code.addEventListener("click", () => {
         if (totpVisit?.grant && code.dataset.code && Date.now() / 1000 < Number(code.dataset.expires)) {
             void copyCode(code.dataset.code);
@@ -1484,13 +1671,13 @@ function totpEntry(id, item) {
                 const updated = await confirmManage(
                     4,
                     [[98, visit.grant], [2, id], [3, Math.floor(Date.now() / 1000)]],
-                    "查看验证码",
+                    t("查看验证码", "View TOTP code"),
                     () => activeTOTPVisit(visit)
                 );
                 if (!activeTOTPVisit(visit) || !row.isConnected) return;
                 setTOTPCode(row, updated);
                 updateTOTPCountdown();
-                status("验证码已计算，点击可复制");
+                status(t("验证码已计算，点击可复制", "Code computed. Click to copy."));
             });
         }
     });
@@ -1506,16 +1693,18 @@ function totpEntry(id, item) {
     const actions = element("div", "entry-actions");
     const edit = element("button", "btn btn-ghost");
     edit.type = "button";
-    edit.append(icon("pencil"), document.createTextNode("编辑"));
+    edit.append(icon("pencil"), document.createTextNode(t("编辑", "Edit")));
     edit.addEventListener("click", () => editTOTP(id, item));
     const remove = element("button", "btn btn-ghost");
     remove.type = "button";
-    remove.append(icon("trash"), document.createTextNode("删除"));
+    remove.append(icon("trash"), document.createTextNode(t("删除", "Delete")));
     remove.addEventListener("click", () => void run(async () => {
-        if (!(await ask("删除验证码", "确定删除「" + label + "」吗？删除后无法恢复。", "删除"))) return;
+        if (!(await ask(t("删除验证码", "Delete TOTP"),
+            isEnglish() ? `Delete “${label}”? This cannot be undone.` : "确定删除「" + label + "」吗？删除后无法恢复。",
+            t("删除", "Delete")))) return;
         const extra = totpVisit?.grant ? [[98, totpVisit.grant]] : [];
         await manage(6, [[2, id], ...extra]);
-        reportTOTPWrite("验证码已删除");
+        reportTOTPWrite(t("验证码已删除", "TOTP deleted"));
     }));
     actions.append(edit, remove);
 
@@ -1536,9 +1725,9 @@ function setTOTPCode(row, item) {
     } else {
         delete code.dataset.code;
         delete code.dataset.expires;
-        code.textContent = touch ? "按键查看" : "—";
+        code.textContent = touch ? t("按键查看", "Press to view") : "—";
         $("progress", row).value = 0;
-        $(".totp-timer span", row).textContent = touch ? "需要按键" : "";
+        $(".totp-timer span", row).textContent = touch ? t("需要按键", "Touch required") : "";
     }
 }
 
@@ -1552,7 +1741,8 @@ function leaveTOTPPage(revoke = true) {
     $("#totp-unlock-card").hidden = true;
     $("#totp-unlock-form").reset();
     if (!previous) return;
-    $("#totp-list").replaceChildren(emptyState("clock", "尚未读取", "打开此页面后会自动读取设备上的验证码。"));
+    $("#totp-list").replaceChildren(emptyState("clock", t("尚未读取", "Not loaded"),
+        t("打开此页面后会自动读取设备上的验证码。", "Saved TOTP codes are loaded automatically when you open this page.")));
     $("#totp-count").textContent = "—";
     if (revoke && previous.grant && board && token) {
         const session = token;
@@ -1597,20 +1787,21 @@ async function showTOTP(quiet = false, newPasswordKey) {
                 if (!await authorizeTOTPVisit(visit, newPasswordKey)) return;
             } else {
                 $("#totp-unlock-card").hidden = false;
-                $("#totp-list").replaceChildren(emptyState("lock", "已设置验证码密码", "请在上方输入验证码密码以解锁列表。"));
-                $("#totp-count").textContent = "已锁定";
+                $("#totp-list").replaceChildren(emptyState("lock", t("已设置验证码密码", "TOTP password required"),
+                    t("请在上方输入验证码密码以解锁列表。", "Enter the TOTP password above to unlock the list.")));
+                $("#totp-count").textContent = t("已锁定", "Locked");
                 $("#totp-unlock-password").focus();
-                if (!quiet) status("请输入验证码密码");
+                if (!quiet) status(t("请输入验证码密码", "Enter TOTP password"));
                 return;
             }
         } else {
             const grant = opened.get(1);
-            if (!(grant instanceof Uint8Array) || grant.length !== 16) throw Error("设备返回了无效的验证码页面授权");
+            if (!(grant instanceof Uint8Array) || grant.length !== 16) throw Error(t("设备返回了无效的验证码页面授权", "Device returned an invalid TOTP view grant"));
             visit.grant = grant;
             $("#totp-unlock-card").hidden = true;
         }
     }
-    if (!quiet) status("正在读取验证码");
+    if (!quiet) status(t("正在读取验证码", "Loading TOTP codes"));
     visit.needsList = true;
     const result = [];
     let faults = 0;
@@ -1620,7 +1811,7 @@ async function showTOTP(quiet = false, newPasswordKey) {
         const page = await readTOTP(visit, 18, [[2, Math.floor(Date.now() / 1000)], [3, start]]);
         if (!page || !activeTOTPVisit(visit) || document.hidden) return;
         const total = page.get(3);
-        if (!Number.isInteger(total) || total < 0) throw Error("验证码记录数无效");
+        if (!Number.isInteger(total) || total < 0) throw Error(t("验证码记录数无效", "Invalid TOTP entry count"));
         for (const item of page.get(1)) {
             if (item.has(90)) {
                 result.push(unreadableEntry(item.get(90)));
@@ -1628,22 +1819,26 @@ async function showTOTP(quiet = false, newPasswordKey) {
                 continue;
             }
             const id = item.get(7);
-            if (!(id instanceof Uint8Array) || id.length !== 15) throw Error("验证码 ID 无效");
+            if (!(id instanceof Uint8Array) || id.length !== 15) throw Error(t("验证码 ID 无效", "Invalid TOTP ID"));
             result.push(totpEntry(id, item));
         }
         const next = page.get(2);
         if (!Number.isInteger(next) || next < start || next > total || (next === start && next !== total))
-            throw Error("验证码列表游标无效");
+            throw Error(t("验证码列表游标无效", "Invalid TOTP list cursor"));
         if (next === total) break;
         start = next;
     }
     $("#totp-list").replaceChildren(...(result.length ? result
-        : [emptyState("clock", "还没有验证码", "添加一个 Base32 种子或 otpauth 链接，验证码就会显示在这里。")]));
+        : [emptyState("clock", t("还没有验证码", "No TOTP codes yet"),
+            t("添加一个 Base32 种子或 otpauth 链接，验证码就会显示在这里。", "Add a Base32 secret or otpauth link to display codes here."))]));
     $("#totp-count").textContent = faults ? listingCount(result.length - faults, faults, result.length) : String(result.length);
     visit.needsList = false;
     updateTOTPCountdown();
-    if (!quiet) status(faults ? "已列出无法读取的验证码" :
-        result.length ? "已读取验证码，到期后自动刷新" : "设备上还没有验证码");
+    if (!quiet) status(faults
+        ? t("已列出无法读取的验证码", "Listed unreadable TOTP entries")
+        : result.length
+            ? t("已读取验证码，到期后自动刷新", "TOTP codes loaded; auto-refreshing on expiry")
+            : t("设备上还没有验证码", "No TOTP codes stored on this device"));
 }
 
 async function authorizeTOTPVisit(visit, key) {
@@ -1660,13 +1855,13 @@ async function authorizeTOTPVisit(visit, key) {
         if (error.code === 0x31 && activeTOTPVisit(visit) && !document.hidden) {
             const retry = await manage(31, []).catch(() => null);
             if (retry?.has(4)) visit.challenge = retry.get(4);
-            throw Error("验证码密码错误");
+            throw Error(t("验证码密码错误", "Incorrect TOTP password"));
         }
         throw error;
     }
-    if (!bytesEqual(opened.get(5), expectedServer)) throw Error("设备验证码双向认证失败");
+    if (!bytesEqual(opened.get(5), expectedServer)) throw Error(t("设备验证码双向认证失败", "Mutual TOTP authentication failed"));
     const grant = opened.get(1);
-    if (!(grant instanceof Uint8Array) || grant.length !== 16) throw Error("设备返回了无效的验证码页面授权");
+    if (!(grant instanceof Uint8Array) || grant.length !== 16) throw Error(t("设备返回了无效的验证码页面授权", "Device returned an invalid TOTP view grant"));
     if (!activeTOTPVisit(visit) || document.hidden) {
         if (session === token) await manage(32, [[98, grant]]).catch(() => {});
         return false;
@@ -1685,7 +1880,7 @@ submit("#totp-unlock-form", async (form) => {
         return;
     }
     const password = form.elements.password.value;
-    if (!password) throw Error("请输入验证码密码");
+    if (!password) throw Error(t("请输入验证码密码", "Enter TOTP password"));
     const key = await oathDeriveKey(password, visit.oathId);
     try {
         if (!await authorizeTOTPVisit(visit, key)) return;
@@ -1704,11 +1899,13 @@ function closeTOTPPasswordDialog() {
 $("#totp-password-button").addEventListener("click", () => {
     const visit = totpVisit;
     if (!visit?.grant) {
-        status("请先解锁验证码页面", true);
+        status(t("请先解锁验证码页面", "Unlock the TOTP page first"), true);
         return;
     }
     $("#totp-password-form").reset();
-    $("#totp-password-title").textContent = visit.hasPassword ? "修改或移除验证码密码" : "设置验证码密码";
+    $("#totp-password-title").textContent = visit.hasPassword
+        ? t("修改或移除验证码密码", "Change or remove TOTP password")
+        : t("设置验证码密码", "Set TOTP password");
     $("#remove-totp-password").hidden = !visit.hasPassword;
     $("#totp-password-dialog").showModal();
     $("#totp-new-password").focus();
@@ -1720,26 +1917,29 @@ $("#close-totp-password-dialog").addEventListener("click", closeTOTPPasswordDial
 $("#remove-totp-password").addEventListener("click", () => void run(async () => {
     const visit = totpVisit;
     if (!visit?.grant) return;
-    if (!(await ask("移除验证码密码", "移除后，打开验证码列表和 Yubico Authenticator 将不再需要密码。", "移除密码"))) return;
+    if (!(await ask(t("移除验证码密码", "Remove TOTP password"),
+        t("移除后，打开验证码列表和 Yubico Authenticator 将不再需要密码。",
+            "After removal, opening TOTP codes here and in Yubico Authenticator will no longer require a password."),
+        t("移除密码", "Remove password")))) return;
     await manage(35, [[98, visit.grant]]);
     if (activeTOTPVisit(visit)) leaveTOTPPage(false);
     closeTOTPPasswordDialog();
     try {
         await showTOTP(true);
     } catch {
-        status("验证码密码已移除，请重新打开验证码页面。", true);
+        status(t("验证码密码已移除，请重新打开验证码页面。", "TOTP password removed. Reopen the TOTP page."), true);
         return;
     }
-    status("验证码密码已移除");
+    status(t("验证码密码已移除", "TOTP password removed"));
 }));
 
 submit("#totp-password-form", async (form) => {
     const visit = totpVisit;
-    if (!visit?.grant || !visit.oathId) throw Error("请先解锁验证码页面");
+    if (!visit?.grant || !visit.oathId) throw Error(t("请先解锁验证码页面", "Unlock the TOTP page first"));
     const password = form.elements.password.value;
     const confirm = form.elements.confirm.value;
-    if (!password) throw Error("请输入新验证码密码");
-    if (password !== confirm) throw Error("两次输入的密码不一致");
+    if (!password) throw Error(t("请输入新验证码密码", "Enter a new TOTP password"));
+    if (password !== confirm) throw Error(t("两次输入的密码不一致", "The two passwords do not match"));
     const key = await oathDeriveKey(password, visit.oathId);
     const challenge = crypto.getRandomValues(new Uint8Array(8));
     try {
@@ -1750,13 +1950,13 @@ submit("#totp-password-form", async (form) => {
         try {
             await showTOTP(true, key);
         } catch {
-            status("验证码密码已保存，请重新打开验证码页面。", true);
+            status(t("验证码密码已保存，请重新打开验证码页面。", "TOTP password saved. Reopen the TOTP page."), true);
             return;
         }
     } finally {
         key.fill(0);
     }
-    status("验证码密码已保存");
+    status(t("验证码密码已保存", "TOTP password saved"));
 });
 
 function reportTOTPWrite(message) {
@@ -1771,7 +1971,7 @@ function reportTOTPWrite(message) {
             await showTOTP(true);
         } catch (error) {
             if (session !== token || location.hash !== "#totp-settings") return;
-            status(message + "，但列表刷新失败。", true);
+            status(message + t("，但列表刷新失败。", ", but refreshing the list failed."), true);
             if (error.code === 54 || error.code === 48) locked();
         }
     });
@@ -1790,15 +1990,17 @@ function updateTOTPCountdown() {
         const expires = Number(code.dataset.expires);
         const remaining = Math.max(0, expires - now);
         $("progress", row).value = remaining;
-        $(".totp-timer span", row).textContent = remaining ? "还剩 " + Math.ceil(remaining) + " 秒" : "等待刷新";
+        $(".totp-timer span", row).textContent = remaining
+            ? (isEnglish() ? `${Math.ceil(remaining)}s left` : `还剩 ${Math.ceil(remaining)} 秒`)
+            : t("等待刷新", "Refreshing");
         if (!remaining) {
             delete code.dataset.code;
             delete code.dataset.expires;
             if (row.dataset.touch === "1") {
-                code.textContent = "按键查看";
-                $(".totp-timer span", row).textContent = "需要按键";
+                code.textContent = t("按键查看", "Press to view");
+                $(".totp-timer span", row).textContent = t("需要按键", "Touch required");
             } else {
-                code.textContent = "已过期";
+                code.textContent = t("已过期", "Expired");
                 expired.push(row);
             }
         }
@@ -1830,12 +2032,12 @@ function editTOTP(slot, item) {
     form.elements.period.value = String(item?.get(3) ?? 30);
     form.elements.touch.checked = item?.get(9) === true;
     form.elements.seed.required = slot === null;
-    form.elements.seed.placeholder = slot === null ? "例如 JBSWY3DPEHPK3PXP" : "留空则保留原种子";
-    $("#totp-dialog-title").textContent = slot === null ? "添加验证码" : "编辑验证码";
+    form.elements.seed.placeholder = slot === null ? t("例如 JBSWY3DPEHPK3PXP", "e.g. JBSWY3DPEHPK3PXP") : t("留空则保留原种子", "Leave blank to keep existing secret");
+    $("#totp-dialog-title").textContent = slot === null ? t("添加验证码", "Add TOTP Code") : t("编辑验证码", "Edit TOTP Code");
     $("#totp-dialog-desc").textContent = slot === null
-        ? "输入 Base32 种子，或粘贴 otpauth:// 链接自动识别参数。"
-        : "种子留空会保留原来的密钥。";
-    $("#save-totp").textContent = slot === null ? "添加验证码" : "保存修改";
+        ? t("输入 Base32 种子，或粘贴 otpauth:// 链接自动识别参数。", "Enter a Base32 secret or paste an otpauth:// link.")
+        : t("种子留空会保留原来的密钥。", "Leave the secret blank to keep the existing key.");
+    $("#save-totp").textContent = slot === null ? t("添加验证码", "Add TOTP") : t("保存修改", "Save changes");
     $("#totp-dialog").showModal();
     (slot === null ? form.elements.seed : form.elements.label).focus();
 }
@@ -1862,7 +2064,7 @@ function decodeBase32(input) {
     let value = 0, bits = 0;
     for (const character of clean) {
         const index = alphabet.indexOf(character);
-        if (index < 0) throw Error("TOTP 种子不是有效的 Base32");
+        if (index < 0) throw Error(t("TOTP 种子不是有效的 Base32", "TOTP secret is not valid Base32"));
         value = (value << 5) | index;
         bits += 5;
         if (bits >= 8) {
@@ -1870,7 +2072,7 @@ function decodeBase32(input) {
             bits -= 8;
         }
     }
-    if (result.length < 10 || result.length > 64 || (value & ((1 << bits) - 1))) throw Error("TOTP 种子长度无效");
+    if (result.length < 10 || result.length > 64 || (value & ((1 << bits) - 1))) throw Error(t("TOTP 种子长度无效", "Invalid TOTP secret length"));
     return Uint8Array.from(result);
 }
 
@@ -1879,7 +2081,7 @@ function importTOTPLink(form) {
     const input = fields.seed.value.trim();
     if (!/^otpauth:\/\//i.test(input)) return;
     const url = new URL(input);
-    if (url.hostname.toLowerCase() !== "totp") throw Error("只支持 TOTP 类型的 otpauth 链接");
+    if (url.hostname.toLowerCase() !== "totp") throw Error(t("只支持 TOTP 类型的 otpauth 链接", "Only TOTP otpauth:// links are supported"));
     const name = decodeURIComponent(url.pathname.slice(1));
     const separator = name.indexOf(":");
     const prefix = separator < 0 ? "" : name.slice(0, separator).trim();
@@ -1890,7 +2092,7 @@ function importTOTPLink(form) {
     const digits = Number(url.searchParams.get("digits") ?? 6);
     const period = Number(url.searchParams.get("period") ?? 30);
     if (!seed || !label || algorithm < 0 || ![6, 8].includes(digits) ||
-        !Number.isInteger(period) || period < 15 || period > 120) throw Error("请检查 otpauth 链接的名称、种子和参数");
+        !Number.isInteger(period) || period < 15 || period > 120) throw Error(t("请检查 otpauth 链接的名称、种子和参数", "Check the label, secret, and parameters in the otpauth link"));
     fields.label.value = label;
     fields.issuer.value = issuer;
     fields.seed.value = seed;
@@ -1919,9 +2121,9 @@ submit("#new-totp", async (form) => {
     const period = Number(form.elements.period.value);
     if (!label || bytes.encode(label).length > 80 || bytes.encode(issuer).length > 80 || algorithm < 0 ||
         ![6, 8].includes(digits) || !Number.isInteger(period) || period < 15 || period > 120)
-        throw Error("请检查标题、发行者和验证码参数");
+        throw Error(t("请检查标题、发行者和验证码参数", "Check the label, issuer, and TOTP parameters"));
     const name = (period === 30 ? "" : period + "/") + (issuer ? issuer + ":" : "") + label;
-    if (bytes.encode(name).length > 64) throw Error("标题与发行者合成的验证码名称不能超过 64 字节");
+    if (bytes.encode(name).length > 64) throw Error(t("标题与发行者合成的验证码名称不能超过 64 字节", "Combined issuer and label must not exceed 64 bytes"));
     const seed = input ? decodeBase32(input) : null;
     const touch = Boolean(form.elements.touch.checked);
     const extra = totpVisit?.grant ? [[98, totpVisit.grant]] : [];
@@ -1929,13 +2131,13 @@ submit("#new-totp", async (form) => {
         await manage(5, [[2, label], [4, algorithm], [5, digits], [6, period], [8, issuer], [9, touch],
             ...(seed ? [[3, seed]] : []), ...(slot === null ? [] : [[7, slot]]), ...extra]);
     } catch (error) {
-        if (error.code === BLUEKEY_STATUS_CODE.conflict) throw Error("已有同名验证码。请修改标题或发行者，再保存。");
+        if (error.code === BLUEKEY_STATUS_CODE.conflict) throw Error(t("已有同名验证码。请修改标题或发行者，再保存。", "A TOTP entry with this name already exists. Change the label or issuer."));
         throw error;
     } finally {
         seed?.fill(0);
     }
     closeTOTPDialog();
-    reportTOTPWrite(slot === null ? "验证码已添加" : "验证码已更新");
+    reportTOTPWrite(slot === null ? t("验证码已添加", "TOTP added") : t("验证码已更新", "TOTP updated"));
 });
 
 /* ---------- shortcuts ---------- */
@@ -1945,8 +2147,10 @@ let shortcutsLoading = true;
 let selectedShortcutSlot = null;
 
 function validateShortcutText(value) {
-    if (!value) throw Error("请先输入要发送的文本");
-    if (value.length > 64 || !/^[ -~]+$/.test(value)) throw Error("快捷文本仅支持 1 至 64 个可打印 ASCII 字符");
+    if (!value) throw Error(t("请先输入要发送的文本", "Enter the text to send first"));
+    if (value.length > 64 || !/^[ -~]+$/.test(value)) {
+        throw Error(t("快捷文本仅支持 1 至 64 个可打印 ASCII 字符", "Shortcut text must be 1 to 64 printable ASCII characters"));
+    }
     return value;
 }
 
@@ -1959,7 +2163,11 @@ function syncShortcutButtons() {
     if (add) {
         const available = availableShortcutSlots();
         add.disabled = busy || shortcutsLoading || available.length === 0;
-        add.title = available.length ? "添加快捷动作" : shortcutSlots.length ? "所有按键组合都已添加" : "没有可用的快捷按键";
+        add.title = available.length
+            ? t("添加快捷动作", "Add shortcut action")
+            : shortcutSlots.length
+                ? t("所有按键组合都已添加", "All gestures are already configured")
+                : t("没有可用的快捷按键", "No shortcut gestures available");
     }
     for (const row of $$("#shortcut-list .shortcut-item")) {
         const input = $(".shortcut-input", row);
@@ -1971,16 +2179,19 @@ function syncShortcutButtons() {
         save.classList.toggle("btn-quiet", !dirty);
     }
     const count = $("#shortcut-count");
-    if (count) count.textContent = shortcutSlots.length ? (shortcutsLoading ? "读取中" : shortcuts.size + " 个") : "—";
+    if (count) count.textContent = shortcutSlots.length
+        ? (shortcutsLoading ? t("读取中", "Loading") : (isEnglish() ? `${shortcuts.size}` : `${shortcuts.size} 个`))
+        : "—";
 }
 
 function shortcutRow(entry) {
     const item = element("li", "shortcut-item");
     item.dataset.index = String(entry.index);
+    const label = slotDisplayLabel(entry);
 
     const key = element("div", "shortcut-key");
     const tags = element("div", "shortcut-tags");
-    tags.append(element("span", "shortcut-click", entry.clickLabel));
+    tags.append(element("span", "shortcut-click", label));
     key.append(tags);
 
     const edit = element("div", "shortcut-edit");
@@ -1991,9 +2202,9 @@ function shortcutRow(entry) {
     input.maxLength = 64;
     input.autocomplete = "off";
     input.spellcheck = false;
-    input.placeholder = "输入要发送的文本";
+    input.placeholder = t("输入要发送的文本", "Enter text to send");
     input.dataset.initial = entry.text;
-    input.setAttribute("aria-label", entry.clickLabel + " 的文本");
+    input.setAttribute("aria-label", isEnglish() ? `Text for ${label}` : label + " 的文本");
     input.addEventListener("input", syncShortcutButtons);
     edit.append(input);
 
@@ -2002,28 +2213,29 @@ function shortcutRow(entry) {
     const save = element("button", "btn btn-quiet btn-sm shortcut-save");
     save.type = "button";
     save.disabled = true;
-    save.append(icon("check"), document.createTextNode("保存"));
+    save.append(icon("check"), document.createTextNode(t("保存", "Save")));
     save.addEventListener("click", () => void run(async () => {
-        if (!shortcutSlots.some(slot => slot.index === entry.index)) throw Error("此快捷按键不可用");
+        if (!shortcutSlots.some(slot => slot.index === entry.index)) throw Error(t("此快捷按键不可用", "This shortcut gesture is unavailable"));
         const value = validateShortcutText(input.value);
         await manage(9, [[2, entry.index], [3, value]]);
         entry.text = value;
         input.dataset.initial = value;
         syncShortcutButtons();
-        status(entry.clickLabel + " 已保存");
+        status(isEnglish() ? `${label} saved` : label + " 已保存");
     }));
 
     const remove = element("button", "btn btn-ghost btn-sm");
     remove.type = "button";
-    remove.append(icon("trash"), document.createTextNode("删除"));
+    remove.append(icon("trash"), document.createTextNode(t("删除", "Delete")));
     remove.addEventListener("click", () => void run(async () => {
-        if (!shortcutSlots.some(slot => slot.index === entry.index)) throw Error("此快捷按键不可用");
-        const label = entry.clickLabel;
-        if (!(await ask("删除快捷动作", "确定删除「" + label + "」吗？删除后这个按键组合可以重新添加。", "删除"))) return;
+        if (!shortcutSlots.some(slot => slot.index === entry.index)) throw Error(t("此快捷按键不可用", "This shortcut gesture is unavailable"));
+        if (!(await ask(t("删除快捷动作", "Delete shortcut"),
+            isEnglish() ? `Delete “${label}”? This gesture can be added again later.` : "确定删除「" + label + "」吗？删除后这个按键组合可以重新添加。",
+            t("删除", "Delete")))) return;
         await manage(9, [[2, entry.index], [3, ""]]);
         shortcuts.delete(entry.index);
         renderShortcutList();
-        status("已删除「" + label + "」");
+        status(isEnglish() ? `Deleted “${label}”` : "已删除「" + label + "」");
     }));
 
     actions.append(save, remove);
@@ -2034,19 +2246,23 @@ function shortcutRow(entry) {
 function renderShortcutList() {
     const list = $("#shortcut-list");
     if (!shortcutSlots.length) {
-        list.replaceChildren(emptyState("keyboard", "没有可用的快捷按键", activeConfirmPin === undefined ?
-            "无法确认此设备支持哪些快捷键。" : "设备没有报告可用的快捷按键。"));
+        list.replaceChildren(emptyState("keyboard", t("没有可用的快捷按键", "No shortcut gestures available"),
+            activeConfirmPin === undefined
+                ? t("无法确认此设备支持哪些快捷键。", "Could not determine which shortcut gestures this device supports.")
+                : t("设备没有报告可用的快捷按键。", "This device did not report any shortcut gestures.")));
         syncShortcutButtons();
         return;
     }
     if (shortcutsLoading) {
-        list.replaceChildren(emptyState("refresh", "正在读取", "正在从设备读取所有已保存的快捷动作。"));
+        list.replaceChildren(emptyState("refresh", t("正在读取", "Loading"),
+            t("正在从设备读取所有已保存的快捷动作。", "Reading saved shortcut actions from the device.")));
         syncShortcutButtons();
         return;
     }
     const entries = shortcutSlots.map(slot => shortcuts.get(slot.index)).filter(Boolean);
     if (!entries.length) {
-        list.replaceChildren(emptyState("keyboard", "还没有快捷动作", "点「添加动作」，选择一个还没使用的按键组合。"));
+        list.replaceChildren(emptyState("keyboard", t("还没有快捷动作", "No shortcut actions yet"),
+            t("点「添加动作」，选择一个还没使用的按键组合。", "Click “Add action” and choose an unused button gesture.")));
     } else {
         list.replaceChildren(...entries.map(shortcutRow));
     }
@@ -2080,8 +2296,11 @@ async function readAllShortcuts() {
         }
         shortcuts.clear();
         for (const [index, entry] of found) shortcuts.set(index, entry);
-        status(faults.length ? "已列出无法读取的快捷文本槽位" :
-            shortcuts.size ? "已读取 " + shortcuts.size + " 个快捷动作" : "还没有添加快捷动作");
+        status(faults.length
+            ? t("已列出无法读取的快捷文本槽位", "Listed unreadable shortcut slots")
+            : shortcuts.size
+                ? (isEnglish() ? `Loaded ${shortcuts.size} shortcut actions` : "已读取 " + shortcuts.size + " 个快捷动作")
+                : t("还没有添加快捷动作", "No shortcut actions added yet"));
     } finally {
         shortcutsLoading = false;
         renderShortcutList();
@@ -2101,7 +2320,7 @@ function buildShortcutPicker() {
     const available = availableShortcutSlots();
     if (!available.length) {
         selectedShortcutSlot = null;
-        picker.replaceChildren(element("p", "muted", "所有按键组合都已添加。"));
+        picker.replaceChildren(element("p", "muted", t("所有按键组合都已添加。", "All button gestures are already added.")));
         syncShortcutDialog();
         return;
     }
@@ -2110,7 +2329,7 @@ function buildShortcutPicker() {
     }
     const row = element("div", "gesture-row");
     for (const slot of available) {
-        const button = element("button", "gesture", slot.clickLabel);
+        const button = element("button", "gesture", slotDisplayLabel(slot));
         button.type = "button";
         button.dataset.index = String(slot.index);
         button.setAttribute("aria-pressed", String(slot.index === selectedShortcutSlot));
@@ -2129,7 +2348,7 @@ function buildShortcutPicker() {
 
 function openShortcutDialog() {
     if (!availableShortcutSlots().length) {
-        status("所有按键组合都已添加");
+        status(t("所有按键组合都已添加", "All button gestures are already added"));
         return;
     }
     selectedShortcutSlot = null;
@@ -2162,21 +2381,25 @@ $("#shortcut-dialog").addEventListener("close", () => {
 });
 
 submit("#new-shortcut", async (form) => {
-    if (selectedShortcutSlot === null) throw Error("请先选择一个按键组合");
+    if (selectedShortcutSlot === null) throw Error(t("请先选择一个按键组合", "Select a button gesture first"));
     const slot = shortcutSlots.find(item => item.index === selectedShortcutSlot);
-    if (!slot || shortcuts.has(slot.index)) throw Error("这个按键组合不可用或已经添加");
+    if (!slot || shortcuts.has(slot.index)) throw Error(t("这个按键组合不可用或已经添加", "This gesture is unavailable or already added"));
     const value = validateShortcutText(form.elements.text.value);
     await manage(9, [[2, slot.index], [3, value]]);
     shortcuts.set(slot.index, { ...slot, text: value });
     closeShortcutDialog();
     renderShortcutList();
-    status("已添加「" + slot.clickLabel + "」");
+    const label = slotDisplayLabel(slot);
+    status(isEnglish() ? `Added “${label}”` : "已添加「" + label + "」");
 });
 
 click("#bind", async () => {
     await manage(7, [[2, true]]);
     await readSettings();
-    status("已绑定本机。退出网页管理后，把光标放到文本编辑器里测试");
+    status(t(
+        "已绑定本机。退出网页管理后，把光标放到文本编辑器里测试",
+        "Bound to this computer. Exit web management and test in a text editor."
+    ));
 });
 
 /* ---------- backup ---------- */
@@ -2191,7 +2414,10 @@ async function backupKey(password, salt) {
     const secret = bytes.encode(password);
     try {
         if (Array.from(password).length < 12 || secret.length > 1024) {
-            throw Error("备份密码需至少 12 个字符，且不超过 1024 个 UTF-8 字节");
+            throw Error(t(
+                "备份密码需至少 12 个字符，且不超过 1024 个 UTF-8 字节",
+                "Backup password must be at least 12 characters and at most 1024 UTF-8 bytes"
+            ));
         }
         const material = await crypto.subtle.importKey("raw", secret, "PBKDF2", false, ["deriveBits"]);
         return new Uint8Array(await crypto.subtle.deriveBits(
@@ -2202,7 +2428,7 @@ async function backupKey(password, salt) {
 }
 
 async function wrapBackupKey(operation, key, header) {
-    if (!board?.backupTransportKey) throw Error("请重新解锁设备后再操作备份");
+    if (!board?.backupTransportKey) throw Error(t("请重新解锁设备后再操作备份", "Re-unlock the device before backing up"));
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const additionalData = join(Uint8Array.of(operation), header);
     const sealed = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData }, board.backupTransportKey, key);
@@ -2227,7 +2453,7 @@ async function backupEntropy(wrapped, salt) {
 function backupFrames(file) {
     if (file.length < backupHeaderLength + 2 * backupTagLength + 2 || file.length > backupFileMaxBytes ||
         text.decode(file.subarray(0, 7)) !== "BLUEKEY" || file[7] !== 10) {
-        throw Error("BlueKey 备份格式无效");
+        throw Error(t("BlueKey 备份格式无效", "Invalid BlueKey backup format"));
     }
     const frames = [];
     let cursor = backupHeaderLength + backupTagLength;
@@ -2244,7 +2470,7 @@ function backupFrames(file) {
         frames.push(file.subarray(cursor, end));
         cursor = end;
     }
-    throw Error("备份记录不完整或超过设备容量");
+    throw Error(t("备份记录不完整或超过设备容量", "Backup archive is incomplete or exceeds device capacity"));
 }
 
 async function verifyBackupFrame(key, header, sequence, frame) {
@@ -2264,7 +2490,7 @@ async function backupOATHGrant(password, required = false) {
     if (!password && !required) return undefined;
     const opened = await manage(31, []);
     if (!opened.get(3)) return opened.get(1);
-    if (!password) throw Error("目标设备设有验证码密码，恢复验证码前请输入该密码");
+    if (!password) throw Error(t("目标设备设有验证码密码，恢复验证码前请输入该密码", "Target device has a TOTP password; enter it before restoring TOTP codes"));
     const challenge = opened.get(4);
     const key = await oathDeriveKey(password, opened.get(2));
     const client = crypto.getRandomValues(new Uint8Array(8));
@@ -2272,9 +2498,9 @@ async function backupOATHGrant(password, required = false) {
         const proof = await oathHmacSha1(key, challenge);
         const admitted = await manage(31, [[2, proof], [3, client]]);
         const expected = await oathHmacSha1(key, client);
-        if (!bytesEqual(admitted.get(5), expected)) throw Error("设备验证码认证回复无效");
+        if (!bytesEqual(admitted.get(5), expected)) throw Error(t("设备验证码认证回复无效", "Invalid TOTP authentication reply from device"));
         const token = admitted.get(1);
-        if (!(token instanceof Uint8Array) || token.length !== 16) throw Error("设备未返回验证码授权");
+        if (!(token instanceof Uint8Array) || token.length !== 16) throw Error(t("设备未返回验证码授权", "Device did not return a TOTP grant"));
         return token;
     } finally {
         key.fill(0);
@@ -2290,8 +2516,8 @@ submit("#backup", async (form) => {
     omissions.hidden = true;
     $("ul", omissions).replaceChildren();
     form.reset();
-    if (password !== confirmation) throw Error("两次输入的备份密码不同");
-    status("正在派生备份密钥");
+    if (password !== confirmation) throw Error(t("两次输入的备份密码不同", "Backup passwords do not match"));
+    status(t("正在派生备份密钥", "Deriving backup key"));
     const salt = crypto.getRandomValues(new Uint8Array(16));
     const key = await backupKey(password, salt);
     let started = false, oathGrant;
@@ -2301,13 +2527,14 @@ submit("#backup", async (form) => {
         oathGrant = await backupOATHGrant(oathPassword);
         const wrapped = await wrapBackupKey(10, key, salt);
         const reply = await confirmManage(10, [[2, wrapped], [3, salt], [5, await backupEntropy(wrapped, salt)],
-            [6, recovery], ...(oathGrant ? [[98, oathGrant]] : [])], recovery ? "恢复导出" : "备份数据");
+            [6, recovery], ...(oathGrant ? [[98, oathGrant]] : [])],
+            recovery ? t("恢复导出", "Recovery export") : t("备份数据", "Export backup"));
         started = true;
         const verifier = await crypto.subtle.importKey("raw", key, "AES-GCM", false, ["decrypt"]);
         key.fill(0);
         const header = reply.get(1), tag = reply.get(2);
         if (header?.length !== backupHeaderLength || tag?.length !== backupTagLength) {
-            throw Error("设备返回的备份头无效");
+            throw Error(t("设备返回的备份头无效", "Invalid backup header returned by device"));
         }
         await verifyBackupFrame(verifier, header, 0, tag);
         const parts = [header, tag];
@@ -2328,32 +2555,33 @@ submit("#backup", async (form) => {
             const frame = reply.get(1);
             if (!frame || frame.length > backupFrameMax ||
                 (frame.length !== backupTagLength && frame.length <= backupTagLength + 3)) {
-                throw Error("设备返回的备份记录无效");
+                throw Error(t("设备返回的备份记录无效", "Invalid backup frame returned by device"));
             }
             await verifyBackupFrame(verifier, header, sequence, frame);
             outputBytes += 2 + frame.length;
-            if (outputBytes > backupFileMaxBytes) throw Error("备份文件超过网页支持的大小");
+            if (outputBytes > backupFileMaxBytes) throw Error(t("备份文件超过网页支持的大小", "Backup file exceeds supported size"));
             parts.push(Uint8Array.of(frame.length >> 8, frame.length & 255), frame);
             if (frame.length === backupTagLength) {
-                if ((reply.get(2) ?? 0) !== skipped) throw Error("恢复导出的遗漏清单不完整");
+                if ((reply.get(2) ?? 0) !== skipped) throw Error(t("恢复导出的遗漏清单不完整", "Recovery export omission list is incomplete"));
                 const url = URL.createObjectURL(new Blob(parts, { type: "application/octet-stream" }));
                 const anchor = document.createElement("a");
                 anchor.href = url;
                 anchor.download = "BlueKey-" + new Date().toISOString().slice(0, 10) + ".bluekey";
                 anchor.click();
                 setTimeout(() => URL.revokeObjectURL(url), 1000);
-                status("已下载密码加密备份，共 " + (sequence - 1) + " 个数据段" +
-                    (skipped ? "，跳过 " + skipped + " 条无法验证的记录" : ""));
+                status(isEnglish()
+                    ? `Downloaded encrypted backup (${sequence - 1} segments${skipped ? `, skipped ${skipped} unreadable records` : ""})`
+                    : "已下载密码加密备份，共 " + (sequence - 1) + " 个数据段" + (skipped ? "，跳过 " + skipped + " 条无法验证的记录" : ""));
                 return;
             }
-            if (sequence % 32 === 0) status("已备份 " + sequence + " 条记录");
+            if (sequence % 32 === 0) status(isEnglish() ? `Backed up ${sequence} records` : "已备份 " + sequence + " 条记录");
             sequence++;
         }
-        throw Error("设备返回的备份超过容量");
+        throw Error(t("设备返回的备份超过容量", "Backup returned by device exceeds capacity"));
     } catch (error) {
         resultUnknown = error.outcomeUnknown === true;
-        if (error.code === 0xe6) throw Error("请填写独立的验证码密码后再备份");
-        const wrapped = Error("备份未完成。 " + error.message, { cause: error });
+        if (error.code === 0xe6) throw Error(t("请填写独立的验证码密码后再备份", "Enter the TOTP password before backing up"));
+        const wrapped = Error(t("备份未完成。 ", "Backup incomplete. ") + error.message, { cause: error });
         wrapped.outcomeUnknown = resultUnknown;
         throw wrapped;
     } finally {
@@ -2368,11 +2596,17 @@ submit("#restore", async (form) => {
     const password = form.elements.password.value;
     const oathPassword = form.elements.oathPassword.value;
     form.elements.password.value = form.elements.oathPassword.value = "";
-    if (!file || file.size > backupFileMaxBytes) throw Error("备份文件大小无效，最多支持 8 MiB");
+    if (!file || file.size > backupFileMaxBytes) throw Error(t("备份文件大小无效，最多支持 8 MiB", "Invalid backup file size (up to 8 MiB)"));
     const ciphertext = new Uint8Array(await file.arrayBuffer());
     const { frames, footer } = backupFrames(ciphertext);
-    if (!(await ask("恢复加密备份", "把备份中的 " + frames.length + " 个数据段导入空库？原 PIN、设置和配对会保留。", "开始恢复"))) return;
-    status("正在派生备份密钥");
+    if (!(await ask(
+        t("恢复加密备份", "Restore encrypted backup"),
+        isEnglish()
+            ? `Import ${frames.length} segments into this empty BlueKey? Current PIN, settings, and pairings are kept.`
+            : "把备份中的 " + frames.length + " 个数据段导入空库？原 PIN、设置和配对会保留。",
+        t("开始恢复", "Start restore")
+    ))) return;
+    status(t("正在派生备份密钥", "Deriving backup key"));
     const key = await backupKey(password, ciphertext.subarray(8, 24));
     let started = false, oathGrant;
     let resultUnknown = false;
@@ -2392,10 +2626,15 @@ submit("#restore", async (form) => {
             await verifyBackupFrame(verifier, header, frames.length + 1, footer);
             oathGrant = await backupOATHGrant(oathPassword, containsOath);
             await confirmManage(12, [[2, await wrapBackupKey(12, key, header)], [3, header],
-                [4, ciphertext.subarray(backupHeaderLength, backupHeaderLength + backupTagLength)], ...(oathGrant ? [[98, oathGrant]] : [])], "恢复数据");
+                [4, ciphertext.subarray(backupHeaderLength, backupHeaderLength + backupTagLength)], ...(oathGrant ? [[98, oathGrant]] : [])],
+                t("恢复数据", "Restore backup"));
         } catch (error) {
-            if (error.code === 0x33 || error.name === "OperationError") throw Error("备份密码错误或备份文件损坏，尚未写入设备");
-            if (error.code === 238) throw Error("这块 BlueKey 还有用户数据，不能恢复。请先使用「清空数据」。");
+            if (error.code === 0x33 || error.name === "OperationError") {
+                throw Error(t("备份密码错误或备份文件损坏，尚未写入设备", "Wrong backup password or corrupted archive. Nothing was written."));
+            }
+            if (error.code === 238) {
+                throw Error(t("这块 BlueKey 还有用户数据，不能恢复。请先使用「清空数据」。", "This BlueKey still contains user data. Clear data first before restoring."));
+            }
             throw error;
         }
         started = true;
@@ -2403,23 +2642,26 @@ submit("#restore", async (form) => {
         for (const [index, frame] of frames.entries()) {
             requireVisibleTransfer(epoch);
             await manage(13, [[2, index + 1], [3, frame]]);
-            if ((index + 1) % 32 === 0) status("已写入 " + (index + 1) + " 个数据段");
+            if ((index + 1) % 32 === 0) status(isEnglish() ? `Restored ${index + 1} segments` : "已写入 " + (index + 1) + " 个数据段");
         }
         requireVisibleTransfer(epoch);
-        if (!board || !token) throw Error("恢复时连接断开，重新连接后请检查已写入的记录。");
+        if (!board || !token) throw Error(t("恢复时连接断开，重新连接后请检查已写入的记录。", "Disconnected during restore. Reconnect to inspect written records."));
         await manage(14, [[2, frames.length + 1], [3, footer]]);
         form.reset();
         resetFileLabel(form.elements.file);
-        status("备份已恢复，原 PIN 和蓝牙配对保留");
+        status(t("备份已恢复，原 PIN 和蓝牙配对保留", "Backup restored. Existing PIN and Bluetooth pairings were kept."));
     } catch (error) {
         resultUnknown = error.outcomeUnknown === true;
-        if (error.code === 0xe6 && !started) throw Error("目标设备设有验证码密码，恢复该类数据前需授权");
+        if (error.code === 0xe6 && !started) throw Error(t("目标设备设有验证码密码，恢复该类数据前需授权", "Target device has a TOTP password required to restore TOTP data"));
         if (started && resultUnknown) {
-            const unknown = Error("设备没有返回确认，无法判断恢复是否完成。请重新连接并检查目标板中的条目。", { cause: error });
+            const unknown = Error(t(
+                "设备没有返回确认，无法判断恢复是否完成。请重新连接并检查目标板中的条目。",
+                "Device did not confirm completion. Reconnect and inspect the items on the device."
+            ), { cause: error });
             unknown.outcomeUnknown = true;
             throw unknown;
         }
-        if (started) throw Error("恢复未完成。已成功写入的条目会保留，请检查设备数据。 " + error.message, { cause: error });
+        if (started) throw Error(t("恢复未完成。已成功写入的条目会保留，请检查设备数据。 ", "Restore incomplete. Already written items remain; check the device. ") + error.message, { cause: error });
         throw error;
     } finally {
         key.fill(0);
@@ -2446,7 +2688,8 @@ function renderResetOptions() {
         }
         return ul;
     };
-    const cards = DEVICE_RESET_OPTIONS.map((option) => {
+    const cards = DEVICE_RESET_OPTIONS.map((rawOption) => {
+        const option = getLocalizedDeviceResetOption(rawOption);
         const card = document.createElement("article");
         card.className = "card reset-option";
         card.dataset.resetId = option.id;
@@ -2473,13 +2716,13 @@ function renderResetOptions() {
         const clearBlock = document.createElement("div");
         clearBlock.className = "reset-scope-block is-clear";
         const clearTitle = document.createElement("h3");
-        clearTitle.textContent = "将会清除";
+        clearTitle.textContent = t("将会清除", "Will clear");
         clearBlock.append(clearTitle, list(option.clears));
 
         const keepBlock = document.createElement("div");
         keepBlock.className = "reset-scope-block";
         const keepTitle = document.createElement("h3");
-        keepTitle.textContent = "将会保留";
+        keepTitle.textContent = t("将会保留", "Will keep");
         keepBlock.append(keepTitle, list(option.keeps));
 
         grid.append(clearBlock, keepBlock);
@@ -2487,7 +2730,7 @@ function renderResetOptions() {
         const consequence = document.createElement("p");
         consequence.className = "reset-consequence";
         const strong = document.createElement("strong");
-        strong.textContent = "操作后果：";
+        strong.textContent = t("操作后果：", "Consequence: ");
         consequence.append(strong, option.consequence);
 
         const actions = document.createElement("div");
@@ -2511,12 +2754,12 @@ function renderResetDialogScope(option) {
     const scope = $("#reset-dialog-scope");
     const opLine = document.createElement("p");
     const opStrong = document.createElement("strong");
-    opStrong.textContent = "当前操作：";
+    opStrong.textContent = t("当前操作：", "Action: ");
     opLine.append(opStrong, option.title);
 
     const clearWrap = document.createElement("div");
     const clearLabel = document.createElement("strong");
-    clearLabel.textContent = "将会清除：";
+    clearLabel.textContent = t("将会清除：", "Will clear: ");
     const clearList = document.createElement("ul");
     for (const item of option.clears) {
         const li = document.createElement("li");
@@ -2527,12 +2770,12 @@ function renderResetDialogScope(option) {
 
     const keepLine = document.createElement("p");
     const keepStrong = document.createElement("strong");
-    keepStrong.textContent = "将会保留：";
-    keepLine.append(keepStrong, option.keeps.join("；"));
+    keepStrong.textContent = t("将会保留：", "Will keep: ");
+    keepLine.append(keepStrong, option.keeps.join(isEnglish() ? "; " : "；"));
 
     const consequenceLine = document.createElement("p");
     const consequenceStrong = document.createElement("strong");
-    consequenceStrong.textContent = "操作后果：";
+    consequenceStrong.textContent = t("操作后果：", "Consequence: ");
     consequenceLine.append(consequenceStrong, option.consequence);
 
     scope.replaceChildren(opLine, clearWrap, keepLine, consequenceLine);
@@ -2552,12 +2795,15 @@ function askDeviceResetConfirmationText(option, challenge) {
     const expectedText = formatDeviceResetConfirmation(option, challenge.digits);
     const normalizedExpected = normalizeResetInput(expectedText);
 
-    $("#reset-dialog-title").textContent = "确认" + option.title;
+    $("#reset-dialog-title").textContent = isEnglish() ? `Confirm: ${option.title}` : "确认" + option.title;
     $("#reset-dialog-expected").textContent = expectedText;
     renderResetDialogScope(option);
     input.value = "";
     submitBtn.disabled = true;
-    hint.textContent = "不区分大小写，空格可省略；输入一致后即可进入设备按键确认。";
+    hint.textContent = t(
+        "不区分大小写，空格可省略；输入一致后即可进入设备按键确认。",
+        "Case-insensitive; spaces optional. Once matched, proceed to button confirmation on device."
+    );
     hint.classList.remove("is-match");
 
     const deadline = Date.now() + challenge.remainingMs;
@@ -2580,7 +2826,9 @@ function askDeviceResetConfirmationText(option, challenge) {
 
     const updateCountdown = () => {
         const seconds = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
-        countdown.textContent = seconds > 0 ? `请在 ${seconds} 秒内输入确认文字` : "确认窗口已超时";
+        countdown.textContent = seconds > 0
+            ? (isEnglish() ? `Enter within ${seconds} s` : `请在 ${seconds} 秒内输入确认文字`)
+            : t("确认窗口已超时", "Confirmation window expired");
         if (seconds <= 0) settle({ expired: true });
     };
 
@@ -2589,8 +2837,14 @@ function askDeviceResetConfirmationText(option, challenge) {
         submitBtn.disabled = !matches;
         hint.classList.toggle("is-match", matches);
         hint.textContent = matches
-            ? "确认文字已匹配，点击下方按钮后请在设备上短按确认键。"
-            : "不区分大小写，空格可省略；输入一致后即可进入设备按键确认。";
+            ? t(
+                "确认文字已匹配，点击下方按钮后请在设备上短按确认键。",
+                "Text matched. Click the button below, then short-press confirm on BlueKey."
+            )
+            : t(
+                "不区分大小写，空格可省略；输入一致后即可进入设备按键确认。",
+                "Case-insensitive; spaces optional. Once matched, proceed to button confirmation on device."
+            );
     };
 
     form.onsubmit = (event) => {
@@ -2622,10 +2876,12 @@ async function refreshResetStatus() {
     const snapshot = parseDeviceResetStatus(await manage(54));
     if (snapshot.phase === 1 && snapshot.id && snapshot.operation) {
         pendingResumeReset = { operation: snapshot.operation, id: snapshot.id };
-        const option = getDeviceResetOption(snapshot.operation);
-        const label = option ? option.title : `清除操作 #${snapshot.operation}`;
-        $("#reset-resume-text").textContent =
-            `检测到设备上有一项未完成的「${label}」（进度 ${snapshot.progress}%），可点击右侧按钮继续完成。`;
+        const rawOption = getDeviceResetOption(snapshot.operation);
+        const option = rawOption && getLocalizedDeviceResetOption(rawOption);
+        const label = option ? option.title : (isEnglish() ? `Reset #${snapshot.operation}` : `清除操作 #${snapshot.operation}`);
+        $("#reset-resume-text").textContent = isEnglish()
+            ? `An unfinished “${label}” was found on the device (${snapshot.progress}%). Click the button to resume.`
+            : `检测到设备上有一项未完成的「${label}」（进度 ${snapshot.progress}%），可点击右侧按钮继续完成。`;
         banner.hidden = false;
     } else {
         pendingResumeReset = null;
@@ -2634,9 +2890,10 @@ async function refreshResetStatus() {
 }
 
 async function startDeviceReset(operation, resumeId = undefined) {
-    if (!board || !token) throw Error("请先连接并解锁设备");
-    const option = getDeviceResetOption(operation);
-    if (!option) throw Error("不支持的清除类型");
+    if (!board || !token) throw Error(t("请先连接并解锁设备", "Connect and unlock the device first"));
+    const rawOption = getDeviceResetOption(operation);
+    if (!rawOption) throw Error(t("不支持的清除类型", "Unsupported reset operation"));
+    const option = getLocalizedDeviceResetOption(rawOption);
     const current = board;
 
     const rawChallenge = await manage(51, [[2, operation], ...(resumeId ? [[5, resumeId]] : [])]);
@@ -2645,12 +2902,14 @@ async function startDeviceReset(operation, resumeId = undefined) {
     const decision = await askDeviceResetConfirmationText(option, challenge);
     if (decision?.cancelled) {
         await manage(53, [[3, challenge.token]]).catch(() => {});
-        status("已取消" + option.title);
+        status(isEnglish() ? `Cancelled: ${option.title}` : "已取消" + option.title);
         return;
     }
     if (decision?.expired) {
         await manage(53, [[3, challenge.token]]).catch(() => {});
-        throw Error(option.title + "确认文字输入超时，请重新发起");
+        throw Error(isEnglish()
+            ? `${option.title} confirmation timed out. Please try again.`
+            : option.title + "确认文字输入超时，请重新发起");
     }
 
     const waitReply = await current.submitDeviceReset(
@@ -2667,7 +2926,9 @@ async function startDeviceReset(operation, resumeId = undefined) {
         cancelReset: (id) => manage(53, [[3, id]]),
         onProgress: (snapshot) => {
             const stageText = deviceResetStageLabel(snapshot.stage, option.operation);
-            status(`${option.title}：${stageText}（${snapshot.progress}%）`);
+            status(isEnglish()
+                ? `${option.title}: ${stageText} (${snapshot.progress}%)`
+                : `${option.title}：${stageText}（${snapshot.progress}%）`);
         },
         onExpectDisconnect: (message) => {
             resetExpectingDisconnect = message;
@@ -2677,7 +2938,7 @@ async function startDeviceReset(operation, resumeId = undefined) {
     });
 
     if (result.outcome === "cancelled") {
-        status("已取消" + option.title);
+        status(isEnglish() ? `Cancelled: ${option.title}` : "已取消" + option.title);
         return;
     }
     if (result.outcome === "disconnected") {
@@ -2705,7 +2966,95 @@ click("#lock", async () => {
     await manage(16);
     board.pinEntryUntil = undefined;
     locked();
-    status("凭据存储已锁定。请五击 BOOT，再输入 PIN 并短按确认。");
+    status(t(
+        "凭据存储已锁定。请五击 BOOT，再输入 PIN 并短按确认。",
+        "Vault locked. Press BOOT 5 times, enter your PIN, and short-press to confirm."
+    ));
+});
+
+/* ---------- language ---------- */
+
+$("#lang-toggle").addEventListener("click", () => toggleLocale());
+
+onLocaleChange(() => {
+    applyDomTranslations(document);
+    syncMaintenanceNavLabel();
+    // Keep selected filenames intact; only reset placeholders were refreshed by applyDomTranslations.
+    for (const input of $$('input[type="file"]')) {
+        const label = input.closest(".file-field")?.querySelector(".file-name");
+        if (label && input.files?.[0]) label.textContent = input.files[0].name;
+    }
+    const savedConfirm = settings.elements.confirm.value;
+    const savedName = settings.elements.name.value;
+    const savedClick = settings.elements.click.value;
+    const savedKey = settings.elements.key.value;
+    const savedPinCacheMode = pinCacheForm.elements.mode.value;
+    const savedPinCacheSeconds = pinCacheForm.elements.seconds.value;
+    const savedLightStates = lightState.map(({ repeats, steps }) => ({ repeats, steps: steps.map(s => ({ ...s })) }));
+
+    buildLightEvents();
+    lightState.forEach((state, index) => {
+        state.repeats = savedLightStates[index].repeats;
+        state.steps = savedLightStates[index].steps;
+        renderLightSteps(index);
+        renderLightDefaultPreview(state, index);
+    });
+    syncLightTestButtons();
+
+    const confirmSelect = settings.elements.confirm;
+    const choices = [unavailablePin, ...(boardCapabilities?.confirmPins ?? [])];
+    confirmSelect.replaceChildren(...(activeConfirmPin === undefined
+        ? [new Option(t("不可用", "Unavailable"), "")]
+        : choices.map((pin) => new Option(pin === unavailablePin ? t("不设置", "None") : `GPIO${pin}`, String(pin)))));
+    confirmSelect.disabled = activeConfirmPin === undefined || choices.length === 1;
+    if (activeConfirmPin !== undefined) confirmSelect.value = savedConfirm || String(activeConfirmPin);
+    $("#confirm-hint").textContent = activeConfirmPin === undefined
+        ? t("未取得此设备的确认键能力，保留现有设置。", "Could not load button capabilities; keeping existing setting.")
+        : choices.length === 1
+            ? t("此设备没有可配置的主按键。", "This device has no configurable main button.")
+            : t(
+                "主按键用于快捷输入和 USB OTP 槽位。关闭主按键后，USB 槽由 BOOT 触发，蓝牙快捷输入停用。等待确认时，两键均可用。",
+                "The main button triggers shortcuts and USB OTP slots. When disabled, BOOT triggers USB slots and BLE shortcuts are off. Both keys confirm prompts."
+            );
+    const lightHint = $("#light-capability");
+    lightHint.textContent = !boardCapabilities
+        ? t("未取得此设备的灯效能力。", "Could not load LED capabilities.")
+        : !boardCapabilities.mask
+            ? t("此设备没有可配置的灯色。", "This device has no configurable LED colors.")
+            : !lastLightSequences
+                ? t("设备当前的灯效无法读取；可恢复板载默认灯效。", "Current LED effects could not be read. You can restore defaults.")
+                : "";
+    lightHint.hidden = !lightHint.textContent;
+    const shortcutHint = $("#shortcut-capability");
+    shortcutHint.textContent = activeConfirmPin === undefined
+        ? t("未取得此设备的快捷键能力。", "Could not load shortcut button capabilities.")
+        : shortcutSlots.length && activeConfirmPin === unavailablePin
+            ? t("设置主按键后，才可在设备上触发快捷输入。", "Configure a main button to trigger shortcuts on the device.")
+            : "";
+    shortcutHint.hidden = !shortcutHint.textContent;
+
+    settings.elements.name.value = savedName;
+    settings.elements.click.value = savedClick;
+    settings.elements.key.value = savedKey;
+    pinCacheForm.elements.mode.value = savedPinCacheMode;
+    pinCacheForm.elements.seconds.value = savedPinCacheSeconds;
+
+    if (lastDeviceInfo) renderDeviceInfo(lastDeviceInfo);
+    renderBonds(lastBonds);
+    renderBindState();
+    renderShortcutList();
+    renderResetOptions();
+    if (!token) {
+        $("#passkey-count").textContent = isEnglish()
+            ? `— · up to ${credentialCapacity} total`
+            : "— · 本设备共可存储 " + credentialCapacity + " 个";
+        const newPinLen = bytes.encode($("#setup-pin-new").value).length;
+        $("#new-pin-count").textContent = isEnglish() ? `${newPinLen} / 63 bytes` : `${newPinLen} / 63 字节`;
+    }
+    updatePinEntryCountdown();
+    updateTOTPCountdown();
+    itemManager.refreshLocale();
+    render();
 });
 
 /* ---------- start ---------- */

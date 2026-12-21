@@ -5,6 +5,11 @@ const lightColorCount = 5;
 export const unavailablePin = 255;
 const looping = new Set([0, 3, 7, 8]); // Display order
 const shortcutLabels = new Map([[0, "单击"], [1, "双击"], [2, "三击"], [12, "长按"]]);
+const shortcutLabelsEn = new Map([[0, "Single click"], [1, "Double click"], [2, "Triple click"], [12, "Long press"]]);
+
+export function shortcutGestureLabel(index, locale = "zh") {
+    return (locale === "en" ? shortcutLabelsEn : shortcutLabels).get(index) ?? "";
+}
 const sequenceBytes = 2 + lightStepLimit * 5;
 const within = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
 const gpio = (value) => within(value, 0, unavailablePin - 1);
