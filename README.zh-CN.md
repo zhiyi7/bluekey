@@ -13,7 +13,10 @@
 
 ## 快速体验
 
-不想配置编译环境？可以直接打开 **[BlueKey 在线网页刷机工具](https://bluekey-flasher.zhiyi-25c.workers.dev)**（建议使用 Chrome / Edge 等 Chromium 浏览器），无需安装工具链即可在浏览器内刷入固件：
+打开 **[BlueKey 在线入口](https://bluekey-flasher.zhiyi-25c.workers.dev)**（建议使用 Chrome / Edge 等 Chromium 浏览器），可直接进入以下两个网页工具：
+
+- **[网页管理（蓝牙）](https://bluekey-flasher.zhiyi-25c.workers.dev/manage/)**：通过 Web Bluetooth 连接 ESP32-S3，管理通行密钥、TOTP 验证码、登录信息、支付卡、安全笔记、快捷输入、灯效、PIN 设置与加密备份（支持中英双语）。
+- **[在线网页刷机工具（USB）](https://bluekey-flasher.zhiyi-25c.workers.dev/flash/)**：无需安装工具链即可在浏览器内刷入固件：
 
 1. 选择开发板与 Flash 容量：**ESP32-S3 SuperMini（4 MiB / 8 MiB）** 或 **RP2350-Zero（2 MiB / 4 MiB）**。
 2. 将开发板进入下载模式：

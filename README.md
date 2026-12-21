@@ -13,7 +13,10 @@ Turn a common development board into a pocket security key: plug it into USB for
 
 ## Quick Try
 
-Don't want to set up a build toolchain? Open the **[BlueKey Web Flasher](https://bluekey-flasher.zhiyi-25c.workers.dev)** (Chrome / Edge or another Chromium-based browser recommended) to flash directly from your browser:
+Open the **[BlueKey Web Portal](https://bluekey-flasher.zhiyi-25c.workers.dev)** (Chrome / Edge or another Chromium-based browser recommended) to jump straight into either tool:
+
+- **[Web Manager (Bluetooth)](https://bluekey-flasher.zhiyi-25c.workers.dev/manage/)**: Connect to an ESP32-S3 over Web Bluetooth to manage passkeys, TOTP codes, logins, cards, secure notes, shortcuts, LED effects, PIN settings, and encrypted backups (bilingual EN / 中文).
+- **[Web Flasher (USB)](https://bluekey-flasher.zhiyi-25c.workers.dev/flash/)**: Flash firmware directly from your browser without installing a build toolchain:
 
 1. Pick your board and flash size: **ESP32-S3 SuperMini (4 MiB / 8 MiB)** or **RP2350-Zero (2 MiB / 4 MiB)**.
 2. Put the board into download mode:

@@ -3068,6 +3068,13 @@ for (const control of $$("form, input, select, textarea")) {
     control.setAttribute("data-form-type", "other");
 }
 
+const flashEntryLink = $("#flash-entry");
+if (flashEntryLink && location.pathname.startsWith("/manage/")) {
+    flashEntryLink.href = "../flash/";
+    flashEntryLink.removeAttribute("target");
+    flashEntryLink.removeAttribute("rel");
+}
+
 applyBoardSettings(null);
 render();
 selectPanel();

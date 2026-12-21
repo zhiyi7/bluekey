@@ -10,7 +10,13 @@
 
 发布后确认首页和修改过的资源均返回 HTTP 200；至少检查 `byte-format.mjs` 返回 JavaScript MIME（`application/javascript`），否则浏览器会拒绝执行模块。页面显示旧版本时先强制刷新，不必清除设备授权。
 
-内置的 `web/flash` 刷机页已移除，首页「Web Flasher」入口直接指向独立托管的 [BlueKey Web Flasher](https://bluekey-flasher.zhiyi-25c.workers.dev)。页面支持中英双语，默认按浏览器语言显示，可通过右上角按钮切换并记忆选择。
+内置的 `web/flash` 刷机页已移除。线上管理页与刷机工具共用同一个 Cloudflare Worker 入口（`https://bluekey-flasher.zhiyi-25c.workers.dev`）：
+
+- 入口页：`/`（含「进入管理」与「Web Flasher」两个入口按钮）
+- 蓝牙管理页：`/manage/`（[BlueKey Web Manager](https://bluekey-flasher.zhiyi-25c.workers.dev/manage/)），由 `bluekey-web-flasher` 的 GitHub Actions 在 `web/**` 更新并推送到 `main` 时通过 `repository_dispatch` 自动拉取并部署，不在刷机仓库提交重复副本
+- 在线刷机页：`/flash/`（[BlueKey Web Flasher](https://bluekey-flasher.zhiyi-25c.workers.dev/flash/)）
+
+管理页支持中英双语，默认按浏览器语言显示，可通过右上角按钮切换并记忆在 `localStorage["bluekey.lang"]`（与入口页及刷机页共用）。
 
 ## 本机网页管理与排查
 

@@ -24,13 +24,13 @@ test("web flash UI and assets are removed and home entry links to external web f
     assert.equal(html.includes('id="flash-progress"'), false);
     assert.equal(html.includes('href="#usb-flash"'), false);
     assert.equal(app.includes("usb-flash"), false);
-    assert.equal(app.includes("./flash/"), false);
+    assert.equal(app.includes("flash/app.mjs"), false);
     assert.equal(css.includes("#usb-flash"), false);
     assert.equal(css.includes("#flash-progress"), false);
 
     assert.match(
         html,
-        /<a id="flash-entry"[^>]*href="https:\/\/bluekey-flasher\.zhiyi-25c\.workers\.dev"[^>]*target="_blank"[^>]*rel="noopener noreferrer"/
+        /<a id="flash-entry"[^>]*href="https:\/\/bluekey-flasher\.zhiyi-25c\.workers\.dev\/flash\/"[^>]*target="_blank"[^>]*rel="noopener noreferrer"/
     );
     assert.match(html, /<div class="topbar-right">[\s\S]*?<button id="lang-toggle"[^>]*>[\s\S]*?<\/div>/);
 });
