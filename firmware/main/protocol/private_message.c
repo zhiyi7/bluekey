@@ -147,11 +147,13 @@ static const uint8_t *fixed_bytes(cbor_item args, const char *field, size_t leng
     return item.type == 2 && item.length == length ? item.data : NULL;
 }
 
-bool bluekey_private_decode_handshake_begin(cbor_item args, const uint8_t **random, const uint8_t **public_key)
+bool bluekey_private_decode_handshake_begin(cbor_item args, const uint8_t **random,
+    const uint8_t **public_key, const uint8_t **kem_public_key)
 {
     *random = fixed_bytes(args, "clientRandom", 32);
     *public_key = fixed_bytes(args, "clientPublicKey", 65);
-    return *random && *public_key;
+    *kem_public_key = fixed_bytes(args, "clientKemPublicKey", BLUEKEY_MLKEM768_PK_BYTES);
+    return *random && *public_key && *kem_public_key;
 }
 
 bool bluekey_private_decode_handshake_finish(cbor_item args, const uint8_t **id, const uint8_t **proof)
@@ -162,11 +164,12 @@ bool bluekey_private_decode_handshake_finish(cbor_item args, const uint8_t **id,
 }
 
 void bluekey_private_write_handshake_begin(cbor_writer *writer, const uint8_t random[32],
-    const uint8_t public_key[65], const uint8_t id[16])
+    const uint8_t public_key[65], const uint8_t kem_ciphertext[BLUEKEY_MLKEM768_CT_BYTES], const uint8_t id[16])
 {
-    cbor_head(writer, 5, 3);
+    cbor_head(writer, 5, 4);
     cbor_text(writer, "deviceRandom"); cbor_bytes(writer, random, 32);
     cbor_text(writer, "devicePublicKey"); cbor_bytes(writer, public_key, 65);
+    cbor_text(writer, "kemCiphertext"); cbor_bytes(writer, kem_ciphertext, BLUEKEY_MLKEM768_CT_BYTES);
     cbor_text(writer, "sessionId"); cbor_bytes(writer, id, 16);
 }
 

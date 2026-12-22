@@ -90,10 +90,11 @@
     "record": {
       "magic": "BKPR",
       "version": 2,
-      "suite": 1,
-      "aead": "AES-128-GCM",
+      "suite": 2,
+      "aead": "AES-256-GCM",
       "kdf": "HKDF-SHA-256",
       "ecdh": "P-256",
+      "kem": "ML-KEM-768",
       "publicKeyEncoding": "uncompressed SEC1, 04 || X[32] || Y[32], big-endian",
       "tagBytes": 16,
       "nonceBytes": 12,
@@ -163,23 +164,23 @@
       "sequenceAdvance": "one after each successfully authenticated new record",
       "maxCiphertextBytes": 1983,
       "keySchedule": {
-        "prefix": "BlueKey-Private-v1",
+        "prefix": "BlueKey-Private-v2",
         "carrierBle": 1,
-        "transcript": "prefix || 0x00 || U8(version) || U8(suite) || U8(carrier) || clientRandom[32] || deviceRandom[32] || clientPublicKey[65] || devicePublicKey[65]",
+        "transcript": "prefix || 0x00 || U8(version) || U8(suite) || U8(carrier) || clientRandom[32] || deviceRandom[32] || clientPublicKey[65] || devicePublicKey[65] || SHA-256(clientKemPublicKey)[32] || SHA-256(kemCiphertext)[32]",
         "transcriptHash": "SHA-256(transcript)",
         "salt": "SHA-256(prefix || 0x00 || ASCII(salt) || 0x00 || clientRandom || deviceRandom)",
-        "extract": "HKDF-Extract-SHA-256(salt, sharedSecretX[32])",
+        "extract": "HKDF-Extract-SHA-256(salt, sharedP256X[32] || sharedMlKem768[32])",
         "expand": "HKDF-Expand-SHA-256(PRK, prefix || 0x00 || ASCII(label) || 0x00 || transcriptHash, length)",
         "sessionIdLabel": "sid",
         "sessionIdLength": 16,
         "labels": {
           "clientToDeviceKey": {
             "label": "key c2d",
-            "length": 16
+            "length": 32
           },
           "deviceToClientKey": {
             "label": "key d2c",
-            "length": 16
+            "length": 32
           },
           "clientToDeviceIv": {
             "label": "iv c2d",
@@ -217,7 +218,7 @@
       "recordHeadroomBytes": 32,
       "maxRequestBytes": 16896,
       "maxResponseBytes": 16896,
-      "maxPublicBytes": 512,
+      "maxPublicBytes": 1536,
       "maxFragments": 64,
       "maxAssemblies": 1,
       "assemblyBudgetBytes": 16896,
@@ -293,7 +294,7 @@
       },
       "handshake.begin": {
         "type": "map",
-        "maxEntries": 2,
+        "maxEntries": 3,
         "fields": [
           {
             "key": "clientRandom",
@@ -307,6 +308,13 @@
             "required": true,
             "exactBytes": 65,
             "encoding": "uncompressed SEC1 P-256 point"
+          },
+          {
+            "key": "clientKemPublicKey",
+            "type": "bytes",
+            "required": true,
+            "exactBytes": 1184,
+            "encoding": "FIPS 203 ML-KEM-768 encapsulation key"
           }
         ],
         "additionalFields": "must not be sent unless stated by the operation"
@@ -2536,6 +2544,11 @@
             "type": "bytes",
             "exactBytes": 65,
             "encoding": "uncompressed SEC1 P-256 point"
+          },
+          "kemCiphertext": {
+            "type": "bytes",
+            "exactBytes": 1088,
+            "encoding": "FIPS 203 ML-KEM-768 ciphertext"
           },
           "sessionId": {
             "type": "bytes",

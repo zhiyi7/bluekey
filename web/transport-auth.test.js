@@ -54,6 +54,7 @@ test("PIN login and completion carry the current identity token without changing
     const devicePublic = new Uint8Array(await crypto.subtle.exportKey("raw", deviceKey.publicKey));
     const calls = [];
     const board = new Board();
+    board.privateSession = { sessionId: new Uint8Array(16).fill(0x5a) };
     board.setManagementIdentityToken(identityToken);
     board.pinEntry = confirmationId.slice();
     board.pinEntryUntil = Date.now() + 60000;
@@ -73,16 +74,21 @@ test("PIN login and completion carry the current identity token without changing
                 { name: "ECDH", public: imported }, deviceKey.privateKey, 256));
             const rawKey = new Uint8Array(await crypto.subtle.digest("SHA-256", shared));
             shared.fill(0);
-            const aes = await crypto.subtle.importKey("raw", rawKey, "AES-CBC", false, ["encrypt"]);
+            const hmac = await crypto.subtle.importKey("raw", rawKey, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
             rawKey.fill(0);
-            board.mockAes = aes;
+            board.mockHmac = hmac;
             return new Map([[90, confirmationId.slice()], [91, 60000], [92, false]]);
         }
         if (operation === BlueKeyOp.pin_confirm_login) {
             assert.deepEqual(args, new Map([[2, 14], [3, confirmationId], [97, identityToken]]));
+            const label = new TextEncoder().encode("BlueKey management token wrap v1");
+            const rawWrapKey = new Uint8Array(await crypto.subtle.sign("HMAC", board.mockHmac, label));
+            const wrapKey = await crypto.subtle.importKey("raw", rawWrapKey, "AES-GCM", false, ["encrypt"]);
+            const nonce = new Uint8Array(12).fill(0x42);
+            const additionalData = join(label, board.privateSession.sessionId, identityToken);
             const ciphertext = new Uint8Array(await crypto.subtle.encrypt(
-                { name: "AES-CBC", iv: new Uint8Array(16) }, board.mockAes, managementToken)).slice(0, 32);
-            return new Map([[2, ciphertext]]);
+                { name: "AES-GCM", iv: nonce, additionalData, tagLength: 128 }, wrapKey, managementToken));
+            return new Map([[2, join(nonce, ciphertext)]]);
         }
         throw Error("unexpected operation " + operation);
     };

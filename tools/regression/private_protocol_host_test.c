@@ -140,12 +140,19 @@ static bool start_host_handshake(uint16_t connection, uint32_t generation, uint8
                                  uint8_t client_marker, uint8_t session_id[16])
 {
     uint8_t client_random[32], client_public[65], device_random[32], device_public[65];
+    uint8_t client_kem_public[BLUEKEY_MLKEM768_PK_BYTES], client_kem_secret[BLUEKEY_MLKEM768_SK_BYTES];
+    uint8_t kem_ciphertext[BLUEKEY_MLKEM768_CT_BYTES], kem_d[32], kem_z[32], kem_ss[32];
     bluekey_private_link link = test_link(connection, generation, peer_marker);
     memset(client_random, client_marker, sizeof(client_random));
     memset(client_public, 0x04, sizeof(client_public));
     client_public[0] = 4;
-    return bluekey_private_handshake_begin(&link, client_random, client_public,
-                                           device_random, device_public, session_id);
+    memset(kem_d, client_marker, sizeof(kem_d));
+    memset(kem_z, (uint8_t)(client_marker ^ 0x33), sizeof(kem_z));
+    assert(bluekey_mlkem768_keypair_derand(client_kem_public, client_kem_secret, kem_d, kem_z) == BLUEKEY_OK);
+    bool ok = bluekey_private_handshake_begin(&link, client_random, client_public, client_kem_public,
+                                              device_random, device_public, kem_ciphertext, session_id);
+    if (ok) assert(bluekey_mlkem768_decaps(kem_ss, kem_ciphertext, client_kem_secret) == BLUEKEY_OK);
+    return ok;
 }
 
 static void test_private_handshake_timeout_and_disconnect_recovery(void)
@@ -210,7 +217,9 @@ static void test_pending_session_survives_relay_tick(void)
     assert(!bluekey_private_session_current(current));
 }
 
-static const uint8_t test_key[16] = {
+static const uint8_t test_key[32] = {
+    0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+    0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
     0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
     0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
 };
@@ -880,7 +889,7 @@ size_t bluekey_private_confirmation_control(bluekey_confirmation_action action,
                 action == BLUEKEY_CONFIRM_OPEN ? snapshot.identity : NULL);
         break;
     case BLUEKEY_CONFIRM_RUN_LOGIN: {
-        uint8_t encrypted[BLUEKEY_MANAGEMENT_TOKEN_BYTES];
+        uint8_t encrypted[BLUEKEY_MANAGEMENT_TOKEN_WIRE_BYTES];
         const bluekey_confirmation_result issued = bluekey_management_finish_login(ui, encrypted);
         assert(issued == BLUEKEY_OK);
         admitted_logins++;
@@ -927,8 +936,25 @@ static void expect_confirmation_control(const bluekey_private_link *link, const 
     if (fields == 1) {
         const cbor_item encrypted = cbor_key(result, 2);
         assert(result.type == 5 && result.value == 1);
-        assert(encrypted.type == 2 && encrypted.length == BLUEKEY_MANAGEMENT_TOKEN_BYTES);
-        for (size_t i = 0; i < encrypted.length; ++i) assert(encrypted.data[i] == (0x5a ^ 0xa5));
+        assert(encrypted.type == 2 && encrypted.length == BLUEKEY_MANAGEMENT_TOKEN_WIRE_BYTES);
+        static const uint8_t wrap_label[] = "BlueKey management token wrap v1";
+        uint8_t bound_session[16], wrap_key[32], aad[sizeof(wrap_label) - 1 + 16 + BLUEKEY_MANAGEMENT_ID_BYTES], plain[BLUEKEY_MANAGEMENT_TOKEN_BYTES];
+        assert(bluekey_private_session_binding(link, bound_session));
+        assert(bluekey_hmac(BK_HASH_SHA256, NULL, 0, wrap_label, sizeof(wrap_label) - 1, wrap_key) == BLUEKEY_OK);
+        memcpy(aad, wrap_label, sizeof(wrap_label) - 1);
+        memcpy(aad + sizeof(wrap_label) - 1, bound_session, 16);
+        memcpy(aad + sizeof(wrap_label) - 1 + 16, identity, BLUEKEY_MANAGEMENT_ID_BYTES);
+        assert(bluekey_gcm_key(false, wrap_key, sizeof(wrap_key), encrypted.data, aad, sizeof(aad),
+                               encrypted.data + BLUEKEY_MANAGEMENT_TOKEN_NONCE_BYTES,
+                               BLUEKEY_MANAGEMENT_TOKEN_BYTES + BLUEKEY_MANAGEMENT_TOKEN_TAG_BYTES,
+                               plain, sizeof(plain)) == BLUEKEY_OK);
+        for (size_t i = 0; i < sizeof(plain); ++i) assert(plain[i] == 0x5a);
+        /* AAD binds the wrapped token to session and identity. */
+        aad[sizeof(aad) - 1] ^= 1;
+        assert(bluekey_gcm_key(false, wrap_key, sizeof(wrap_key), encrypted.data, aad, sizeof(aad),
+                               encrypted.data + BLUEKEY_MANAGEMENT_TOKEN_NONCE_BYTES,
+                               BLUEKEY_MANAGEMENT_TOKEN_BYTES + BLUEKEY_MANAGEMENT_TOKEN_TAG_BYTES,
+                               plain, sizeof(plain)) != BLUEKEY_OK);
     } else if (fields) {
         assert(result.type == 5 && result.value == fields);
         assert(cbor_key(result, 90).type == 2 && cbor_key(result, 90).length == 16);
@@ -976,7 +1002,7 @@ static void test_private_confirmation_control(void)
     expect_confirmation_control(&link, &ui, "pin.confirm.login", id, identity, false, 0, 1);
     const ctap_ui bound_ui = {.mac_peer_id = link.peer, .pin_cache = &cache, .private_session_ready = true,
         .private_session_id = session_id, .cancelled = resume_link_cancelled};
-    uint8_t clear_token[BLUEKEY_MANAGEMENT_TOKEN_BYTES], encrypted[BLUEKEY_MANAGEMENT_TOKEN_BYTES];
+    uint8_t clear_token[BLUEKEY_MANAGEMENT_TOKEN_BYTES], encrypted[BLUEKEY_MANAGEMENT_TOKEN_WIRE_BYTES];
     memset(clear_token, 0x5a, sizeof(clear_token));
     assert(bluekey_management_authorized(&bound_ui, true, clear_token, identity));
     assert(bluekey_management_confirmation_kind() == BLUEKEY_CONFIRMATION_NONE);
@@ -1204,7 +1230,11 @@ static void test_public_handshake_dispatch(void)
 {
     const bluekey_private_link link = test_link(42, 314, 0x23);
     private_protocol_host_time_us += 100000000;
-    uint8_t request[256], response[256], random[32] = {0x51}, point[65], proof[32], id[16];
+    uint8_t request[BLUEKEY_PRIVATE_FRAGMENT_MAX_PUBLIC_BYTES], response[BLUEKEY_PRIVATE_FRAGMENT_MAX_PUBLIC_BYTES];
+    uint8_t random[32] = {0x51}, point[65], proof[32], id[16];
+    uint8_t kem_ek[BLUEKEY_MLKEM768_PK_BYTES], kem_dk[BLUEKEY_MLKEM768_SK_BYTES], kem_ss[32];
+    uint8_t kem_d[32] = {0x12}, kem_z[32] = {0x34};
+    assert(bluekey_mlkem768_keypair_derand(kem_ek, kem_dk, kem_d, kem_z) == BLUEKEY_OK);
     memset(point, 4, sizeof(point));
     memset(proof, 0x55, sizeof(proof));
     const char *operation = BLUEKEY_PRIVATE_OP_HANDSHAKE_BEGIN;
@@ -1212,9 +1242,10 @@ static void test_public_handshake_dispatch(void)
     cbor_head(&writer, 5, 3);
     cbor_text(&writer, "version"); cbor_int(&writer, BLUEKEY_PRIVATE_VERSION);
     cbor_text(&writer, "operation"); cbor_text(&writer, operation);
-    cbor_text(&writer, "args"); cbor_head(&writer, 5, 2);
+    cbor_text(&writer, "args"); cbor_head(&writer, 5, 3);
     cbor_text(&writer, "clientRandom"); cbor_bytes(&writer, random, sizeof(random));
     cbor_text(&writer, "clientPublicKey"); cbor_bytes(&writer, point, sizeof(point));
+    cbor_text(&writer, "clientKemPublicKey"); cbor_bytes(&writer, kem_ek, sizeof(kem_ek));
     assert(!writer.bad);
     assert(!bluekey_private_dispatch_message(&link, false, BLUEKEY_PRIVATE_OP_HANDSHAKE_FINISH,
         request, writer.length, response, sizeof(response), NULL));
@@ -1225,7 +1256,10 @@ static void test_public_handshake_dispatch(void)
     assert(cbor_text_is(cbor_field(envelope, "status"), "ok"));
     body = cbor_field(envelope, "result");
     const cbor_item session_id = cbor_field(body, "sessionId");
+    const cbor_item kem_ct = cbor_field(body, "kemCiphertext");
     assert(session_id.length == sizeof(id) && cbor_field(body, "devicePublicKey").length == sizeof(point));
+    assert(kem_ct.type == 2 && kem_ct.length == BLUEKEY_MLKEM768_CT_BYTES);
+    assert(bluekey_mlkem768_decaps(kem_ss, kem_ct.data, kem_dk) == BLUEKEY_OK);
     memcpy(id, session_id.data, sizeof(id));
 
     operation = BLUEKEY_PRIVATE_OP_HANDSHAKE_FINISH;

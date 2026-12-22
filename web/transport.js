@@ -7,6 +7,7 @@ import {
 } from "./bluekey_protocol.generated.js";
 import { BlueKeyError, classifyTransportFailure, throwPrivateStatus } from "./errors.js";
 import { t } from "./i18n.js";
+import { mlkem768KeyGen, mlkem768Decaps, MLKEM768_CT_BYTES } from "./mlkem768.js";
 
 export const bytes = new TextEncoder();
 export const text = new TextDecoder("utf-8", { fatal: true });
@@ -425,31 +426,40 @@ export class Board {
         if (endingManagement) this.onManagementSessionEnded?.();
         const epoch = this.privateChannelEpoch;
         let clientRandom, clientPublic, deviceRandom, devicePublic, sessionId;
-        let shared, transcript, transcriptHash, salt, sid, c2dKey, d2cKey, c2dIv, d2cIv;
+        let kem, kemCiphertext, clientKemHash, kemCtHash;
+        let sharedP256, sharedKem, shared, transcript, transcriptHash, salt, sid, c2dKey, d2cKey, c2dIv, d2cIv;
         let clientFinished, deviceFinished, clientProof, receivedProof;
         let installed = false;
         try {
             const local = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
             clientPublic = new Uint8Array(await crypto.subtle.exportKey("raw", local.publicKey));
+            kem = mlkem768KeyGen();
             clientRandom = crypto.getRandomValues(new Uint8Array(32));
             const begun = await this.sendPlain(BlueKeyOp.handshake_begin, new Map([
                 ["clientRandom", clientRandom], ["clientPublicKey", clientPublic],
+                ["clientKemPublicKey", kem.publicKey],
             ]));
             deviceRandom = begun.get("deviceRandom");
             devicePublic = begun.get("devicePublicKey");
+            kemCiphertext = begun.get("kemCiphertext");
             sessionId = begun.get("sessionId");
             if (!(deviceRandom instanceof Uint8Array) || deviceRandom.length !== 32 ||
                 !(devicePublic instanceof Uint8Array) || devicePublic.length !== 65 || devicePublic[0] !== 4 ||
+                !(kemCiphertext instanceof Uint8Array) || kemCiphertext.length !== MLKEM768_CT_BYTES ||
                 !(sessionId instanceof Uint8Array) || sessionId.length !== 16) {
                 throw Error("BlueKey 返回了无效的私有通信握手");
             }
             const deviceKey = await crypto.subtle.importKey("raw", devicePublic,
                 { name: "ECDH", namedCurve: "P-256" }, false, []);
-            shared = new Uint8Array(await crypto.subtle.deriveBits(
+            sharedP256 = new Uint8Array(await crypto.subtle.deriveBits(
                 { name: "ECDH", public: deviceKey }, local.privateKey, 256));
-            const prefix = bytes.encode("BlueKey-Private-v1");
-            transcript = join(prefix, Uint8Array.of(0, BLUEKEY_PRIVATE_VERSION, 1, 1), clientRandom, deviceRandom,
-                clientPublic, devicePublic);
+            sharedKem = mlkem768Decaps(kemCiphertext, kem.secretKey);
+            shared = join(sharedP256, sharedKem);
+            clientKemHash = await digest(kem.publicKey);
+            kemCtHash = await digest(kemCiphertext);
+            const prefix = bytes.encode("BlueKey-Private-v2");
+            transcript = join(prefix, Uint8Array.of(0, BLUEKEY_PRIVATE_VERSION, 2, 1), clientRandom, deviceRandom,
+                clientPublic, devicePublic, clientKemHash, kemCtHash);
             transcriptHash = await digest(transcript);
             salt = await digest(join(prefix, Uint8Array.of(0), bytes.encode("salt"), Uint8Array.of(0),
                 clientRandom, deviceRandom));
@@ -462,8 +472,8 @@ export class Board {
             // Derive sequentially so a rejected derivation never leaves sibling Promise
             // results unobserved and unwiped.
             sid = await derive("sid", 16);
-            c2dKey = await derive("key c2d", 16);
-            d2cKey = await derive("key d2c", 16);
+            c2dKey = await derive("key c2d", 32);
+            d2cKey = await derive("key d2c", 32);
             c2dIv = await derive("iv c2d", 12);
             d2cIv = await derive("iv d2c", 12);
             clientFinished = await derive("finished c", 32);
@@ -510,7 +520,8 @@ export class Board {
             d2cIv = undefined;
         } finally {
             for (const material of [clientRandom, clientPublic, deviceRandom, devicePublic, sessionId,
-                shared, transcript, transcriptHash, salt, sid, c2dKey, d2cKey, c2dIv, d2cIv,
+                kem?.publicKey, kem?.secretKey, kemCiphertext, clientKemHash, kemCtHash,
+                sharedP256, sharedKem, shared, transcript, transcriptHash, salt, sid, c2dKey, d2cKey, c2dIv, d2cIv,
                 clientFinished, deviceFinished, clientProof, receivedProof]) {
                 if (material instanceof Uint8Array) material.fill(0);
             }
@@ -846,12 +857,23 @@ async function encrypt(key, data, iv = zero) {
     return new Uint8Array(await crypto.subtle.encrypt({ name: "AES-CBC", iv }, key, data)).slice(0, data.length);
 }
 
-async function decryptToken(key, data) {
-    // Web Crypto uses PKCS#7. Append an encrypted padding block to the
-    // unpadded CTAP PIN protocol 1 token before asking it to decrypt.
-    if (!(data instanceof Uint8Array) || data.length !== 32) throw Error(t("BlueKey返回了无效的管理令牌", "BlueKey returned an invalid management token"));
-    const padding = await encrypt(key, new Uint8Array(16).fill(16), data.slice(-16));
-    return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-CBC", iv: zero }, key, join(data, padding)));
+async function decryptToken(hmac, data, sessionId, identityToken) {
+    if (!(data instanceof Uint8Array) || data.length !== 60 ||
+        !(sessionId instanceof Uint8Array) || sessionId.length !== 16 ||
+        !(identityToken instanceof Uint8Array) || identityToken.length !== 16) {
+        throw Error(t("BlueKey返回了无效的管理令牌", "BlueKey returned an invalid management token"));
+    }
+    const label = bytes.encode("BlueKey management token wrap v1");
+    const rawWrapKey = new Uint8Array(await crypto.subtle.sign("HMAC", hmac, label));
+    try {
+        const wrapKey = await crypto.subtle.importKey("raw", rawWrapKey, "AES-GCM", false, ["decrypt"]);
+        const additionalData = join(label, sessionId, identityToken);
+        return new Uint8Array(await crypto.subtle.decrypt(
+            { name: "AES-GCM", iv: data.subarray(0, 12), additionalData, tagLength: 128 },
+            wrapKey, data.subarray(12)));
+    } finally {
+        rawWrapKey.fill(0);
+    }
 }
 
 export function pinBytes(pin) {
@@ -888,7 +910,7 @@ export async function unlock(board, pin, waiter) {
         const result = await waiter(challenge, t("登录管理", "Sign in to management"), { identityToken },
             id => board.send(BlueKeyOp.pin_confirm_login, pinConfirmationArguments(14, id, identityToken)));
         checkIdentity();
-        token = await decryptToken(aes, result.get(2));
+        token = await decryptToken(hmac, result.get(2), board.privateSession?.sessionId, identityToken);
         const transport = new Uint8Array(await crypto.subtle.sign("HMAC", hmac, bytes.encode("BlueKey backup transport v1")));
         try {
             const backupKey = await crypto.subtle.importKey("raw", transport, "AES-GCM", false, ["encrypt"]);

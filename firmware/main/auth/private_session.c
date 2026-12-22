@@ -1,4 +1,5 @@
 #include "private_session_internal.h"
+#include "hal/mlkem768.h"
 #include "protocol/private_record.h"
 #include "auth/private_protocol_owner.h"
 #include "hal/crypto.h"
@@ -9,7 +10,8 @@
 
 #include <string.h>
 
-static const uint8_t prefix[] = "BlueKey-Private-v1";
+static const uint8_t prefix[] = "BlueKey-Private-v2";
+enum { PRIVATE_SUITE_P256_MLKEM768_AES256 = 2 };
 static bluekey_private_owner_state owner_state;
 static int64_t disconnected_at;
 
@@ -59,6 +61,8 @@ static struct {
     int64_t expires_at;
     uint8_t client_random[32], device_random[32];
     uint8_t client_public[65], device_public[65];
+    uint8_t client_kem_hash[32], kem_ct_hash[32];
+    uint8_t kem_ciphertext[BLUEKEY_MLKEM768_CT_BYTES];
     uint8_t transcript_hash[32];
     uint8_t client_finished_key[32], device_finished_key[32];
     uint8_t device_proof[32];
@@ -70,7 +74,7 @@ static struct {
         uint8_t last_response[BLUEKEY_PRIVATE_MAX_RECORD_BYTES];
         size_t last_response_length;
     } record;
-    uint8_t rx_key[16], tx_key[16], rx_iv[12], tx_iv[12];
+    uint8_t rx_key[32], tx_key[32], rx_iv[12], tx_iv[12];
 } session;
 
 static uint8_t ended_session[16];
@@ -163,7 +167,7 @@ bool bluekey_private_session_is_current(const uint8_t session_id[16])
            owner_is_connected(session.connection, session.generation);
 }
 
-static bool derive_label(const uint8_t salt[32], const uint8_t secret[32], const uint8_t transcript_hash[32],
+static bool derive_label(const uint8_t salt[32], const uint8_t secret[64], const uint8_t transcript_hash[32],
                          const char *label, uint8_t *output, size_t output_length)
 {
     uint8_t info[sizeof(prefix) + 1 + 32 + 1 + 32];
@@ -174,25 +178,27 @@ static bool derive_label(const uint8_t salt[32], const uint8_t secret[32], const
     memcpy(info + length, label, label_length); length += label_length;
     info[length++] = 0;
     memcpy(info + length, transcript_hash, 32); length += 32;
-    bluekey_result status = bluekey_hkdf_sha256(salt, 32, secret, 32, info, length,
+    bluekey_result status = bluekey_hkdf_sha256(salt, 32, secret, 64, info, length,
                                                        output, output_length);
     mbedtls_platform_zeroize(info, sizeof(info));
     return status == BLUEKEY_OK;
 }
 
-static bool derive_keys(const uint8_t shared_secret[32])
+static bool derive_keys(const uint8_t shared_secret[64])
 {
-    uint8_t transcript[sizeof(prefix) + 1 + 3 + 32 + 32 + 65 + 65];
+    uint8_t transcript[sizeof(prefix) + 1 + 3 + 32 + 32 + 65 + 65 + 32 + 32];
     size_t length = 0;
     memcpy(transcript + length, prefix, sizeof(prefix) - 1); length += sizeof(prefix) - 1;
     transcript[length++] = 0;
     transcript[length++] = BLUEKEY_PRIVATE_VERSION;
-    transcript[length++] = 1; // P-256 / HKDF-SHA-256 / AES-128-GCM suite 1.
+    transcript[length++] = PRIVATE_SUITE_P256_MLKEM768_AES256; // P-256 + ML-KEM-768 / HKDF-SHA-256 / AES-256-GCM.
     transcript[length++] = (uint8_t)(session.connection >> 16);
     memcpy(transcript + length, session.client_random, 32); length += 32;
     memcpy(transcript + length, session.device_random, 32); length += 32;
     memcpy(transcript + length, session.client_public, 65); length += 65;
     memcpy(transcript + length, session.device_public, 65); length += 65;
+    memcpy(transcript + length, session.client_kem_hash, 32); length += 32;
+    memcpy(transcript + length, session.kem_ct_hash, 32); length += 32;
     uint8_t transcript_hash[32], salt_input[sizeof(prefix) + 1 + 4 + 1 + 64], salt[32];
     size_t salt_length = 0;
     memcpy(salt_input + salt_length, prefix, sizeof(prefix) - 1); salt_length += sizeof(prefix) - 1;
@@ -206,8 +212,8 @@ static bool derive_keys(const uint8_t shared_secret[32])
     if (okay) {
         memcpy(session.transcript_hash, transcript_hash, sizeof(transcript_hash));
         okay = derive_label(salt, shared_secret, transcript_hash, "sid", session.record.session_id, 16) &&
-               derive_label(salt, shared_secret, transcript_hash, "key c2d", session.rx_key, 16) &&
-               derive_label(salt, shared_secret, transcript_hash, "key d2c", session.tx_key, 16) &&
+               derive_label(salt, shared_secret, transcript_hash, "key c2d", session.rx_key, sizeof(session.rx_key)) &&
+               derive_label(salt, shared_secret, transcript_hash, "key d2c", session.tx_key, sizeof(session.tx_key)) &&
                derive_label(salt, shared_secret, transcript_hash, "iv c2d", session.rx_iv, 12) &&
                derive_label(salt, shared_secret, transcript_hash, "iv d2c", session.tx_iv, 12) &&
                derive_label(salt, shared_secret, transcript_hash, "finished c", session.client_finished_key, 32) &&
@@ -222,18 +228,25 @@ static bool derive_keys(const uint8_t shared_secret[32])
 
 bool bluekey_private_handshake_begin(const bluekey_private_link *link,
                                      const uint8_t client_random[32], const uint8_t client_public[65],
-                                     uint8_t device_random[32], uint8_t device_public[65], uint8_t session_id[16])
+                                     const uint8_t client_kem_public[BLUEKEY_MLKEM768_PK_BYTES],
+                                     uint8_t device_random[32], uint8_t device_public[65],
+                                     uint8_t kem_ciphertext[BLUEKEY_MLKEM768_CT_BYTES], uint8_t session_id[16])
 {
     consume_disconnect();
-    if (!link->carrier || !client_random || !client_public || client_public[0] != 4) return false;
+    if (!link->carrier || !client_random || !client_public || !client_kem_public ||
+        !device_random || !device_public || !kem_ciphertext || !session_id || client_public[0] != 4) return false;
+    uint8_t kem_hash[32];
+    if (bluekey_sha256(client_kem_public, BLUEKEY_MLKEM768_PK_BYTES, kem_hash) != BLUEKEY_OK) return false;
     uint32_t connection = link_connection(link->carrier, link->connection);
     uint32_t generation = link->generation;
     if (session.active && platform_time_us() < session.expires_at) {
         bool same_owner = owner_matches(link);
         if (same_owner && !memcmp(session.client_random, client_random, 32) &&
-            !memcmp(session.client_public, client_public, 65)) {
+            !memcmp(session.client_public, client_public, 65) &&
+            !memcmp(session.client_kem_hash, kem_hash, 32)) {
             memcpy(device_random, session.device_random, 32);
             memcpy(device_public, session.device_public, 65);
+            memcpy(kem_ciphertext, session.kem_ciphertext, BLUEKEY_MLKEM768_CT_BYTES);
             memcpy(session_id, session.record.session_id, 16);
             return true;
         }
@@ -248,11 +261,13 @@ bool bluekey_private_handshake_begin(const bluekey_private_link *link,
     session.expires_at = platform_time_us() +
                          (int64_t)BLUEKEY_PRIVATE_PENDING_HANDSHAKE_MAX_SECONDS * 1000000;
     bluekey_p256_key key = {0};
-    uint8_t shared_secret[32];
+    uint8_t shared_secret[64];
     bluekey_result status = bluekey_p256_key_generate(&key, BK_P256_DERIVE);
     if (!status) status = bluekey_p256_key_public(&key, session.device_public);
     if (!status) status = bluekey_p256_key_agree(&key, client_public, shared_secret);
     bluekey_p256_key_clear(&key);
+    if (!status) status = bluekey_mlkem768_encaps(session.kem_ciphertext, shared_secret + 32, client_kem_public);
+    if (!status) status = bluekey_sha256(session.kem_ciphertext, BLUEKEY_MLKEM768_CT_BYTES, session.kem_ct_hash);
     if (status != BLUEKEY_OK ||
         random_bytes(session.device_random, sizeof(session.device_random)) != BLUEKEY_OK) {
         mbedtls_platform_zeroize(shared_secret, sizeof(shared_secret));
@@ -261,6 +276,7 @@ bool bluekey_private_handshake_begin(const bluekey_private_link *link,
     }
     memcpy(session.client_random, client_random, 32);
     memcpy(session.client_public, client_public, 65);
+    memcpy(session.client_kem_hash, kem_hash, 32);
     bool okay = derive_keys(shared_secret);
     mbedtls_platform_zeroize(shared_secret, sizeof(shared_secret));
     if (!okay || !owner_is_connected(connection, generation)) {
@@ -269,6 +285,7 @@ bool bluekey_private_handshake_begin(const bluekey_private_link *link,
     }
     memcpy(device_random, session.device_random, 32);
     memcpy(device_public, session.device_public, 65);
+    memcpy(kem_ciphertext, session.kem_ciphertext, BLUEKEY_MLKEM768_CT_BYTES);
     memcpy(session_id, session.record.session_id, 16);
     return true;
 }

@@ -27,7 +27,7 @@ bool bluekey_private_confirmation_take_login(void)
 
 static uint8_t finish_management_login(cbor_writer *writer, const ctap_ui *ui)
 {
-    uint8_t encrypted_token[BLUEKEY_MANAGEMENT_TOKEN_BYTES];
+    uint8_t encrypted_token[BLUEKEY_MANAGEMENT_TOKEN_WIRE_BYTES];
     const bluekey_confirmation_result result = bluekey_management_finish_login(ui, encrypted_token);
     if (result == BLUEKEY_OK) {
         bluekey_reset_management_dependents();

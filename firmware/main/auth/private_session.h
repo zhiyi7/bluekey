@@ -1,4 +1,5 @@
 #pragma once
+#include "hal/mlkem768.h"
 #include "protocol/private_link.h"
 #include <stdbool.h>
 
@@ -13,7 +14,9 @@ bool bluekey_private_session_is_current(const uint8_t session_id[16]);
 
 bool bluekey_private_handshake_begin(const bluekey_private_link *link,
                                      const uint8_t client_random[32], const uint8_t client_public[65],
-                                     uint8_t device_random[32], uint8_t device_public[65], uint8_t session_id[16]);
+                                     const uint8_t client_kem_public[BLUEKEY_MLKEM768_PK_BYTES],
+                                     uint8_t device_random[32], uint8_t device_public[65],
+                                     uint8_t kem_ciphertext[BLUEKEY_MLKEM768_CT_BYTES], uint8_t session_id[16]);
 bool bluekey_private_handshake_finish(const bluekey_private_link *link,
                                       const uint8_t session_id[16], const uint8_t proof[32],
                                       uint8_t device_proof[32]);

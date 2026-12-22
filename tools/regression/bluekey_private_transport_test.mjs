@@ -163,14 +163,18 @@ async function exerciseHandshake(failure) {
     let serverSessionId;
     board.sendPlain = async (operation, args) => {
         if (operation === BlueKeyOp.handshake_begin) {
-            observed.push(args.get("clientRandom"), args.get("clientPublicKey"));
+            const clientKem = args.get("clientKemPublicKey");
+            assert.equal(clientKem?.length, 1184);
+            observed.push(args.get("clientRandom"), args.get("clientPublicKey"), clientKem);
             const deviceRandom = new Uint8Array(32).fill(0x21);
             const devicePublic = new Uint8Array(65).fill(0x04);
             devicePublic[0] = 4;
+            const kemCiphertext = new Uint8Array(1088).fill(0x33);
             serverSessionId = new Uint8Array(16).fill(0x11);
-            observed.push(deviceRandom, devicePublic, serverSessionId);
+            observed.push(deviceRandom, devicePublic, kemCiphertext, serverSessionId);
             return new Map([
-                ["deviceRandom", deviceRandom], ["devicePublicKey", devicePublic], ["sessionId", serverSessionId],
+                ["deviceRandom", deviceRandom], ["devicePublicKey", devicePublic],
+                ["kemCiphertext", kemCiphertext], ["sessionId", serverSessionId],
             ]);
         }
         assert.equal(operation, BlueKeyOp.handshake_finish);
@@ -190,6 +194,8 @@ async function exerciseHandshake(failure) {
         } else {
             await board.openPrivateChannel();
             const retainedIvs = new Set([fake.derived.get("iv c2d"), fake.derived.get("iv d2c")]);
+            assert.equal(fake.derived.get("key c2d").length, 32, "AES-256 c2d session key length");
+            assert.equal(fake.derived.get("key d2c").length, 32, "AES-256 d2c session key length");
             assert.ok(fake.material.filter(array => !retainedIvs.has(array)).every(array => array.every(byte => byte === 0)),
                 "successful handshake clears transient derivation and proof bytes");
             assert.equal(board.privateSession.sessionId, serverSessionId);

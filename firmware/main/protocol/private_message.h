@@ -2,6 +2,7 @@
 #include "bluekey_errors.h"
 #include "protocol/bluekey_private_protocol.generated.h"
 
+#include "hal/mlkem768.h"
 #include "protocol/cbor.h"
 #include "protocol/private_fields.h"
 
@@ -29,10 +30,11 @@ size_t bluekey_private_write_result_in_place(uint8_t *response, size_t capacity,
 
 bool bluekey_private_decode_public_request(const uint8_t *message, size_t length,
     const char *operation, cbor_item *args);
-bool bluekey_private_decode_handshake_begin(cbor_item args, const uint8_t **random, const uint8_t **public_key);
+bool bluekey_private_decode_handshake_begin(cbor_item args, const uint8_t **random,
+    const uint8_t **public_key, const uint8_t **kem_public_key);
 bool bluekey_private_decode_handshake_finish(cbor_item args, const uint8_t **id, const uint8_t **proof);
 void bluekey_private_write_handshake_begin(cbor_writer *writer, const uint8_t random[32],
-    const uint8_t public_key[65], const uint8_t id[16]);
+    const uint8_t public_key[65], const uint8_t kem_ciphertext[BLUEKEY_MLKEM768_CT_BYTES], const uint8_t id[16]);
 void bluekey_private_write_handshake_finish(cbor_writer *writer, const uint8_t id[16], const uint8_t proof[32]);
 
 /* Private protocol limits, used by the carrier before allocating a message. */

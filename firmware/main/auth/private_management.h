@@ -72,8 +72,9 @@ bluekey_confirmation_result bluekey_management_pin_change_begin(const ctap_ui *u
 
 /* Business PIN verification completes before handing its negotiated key here. */
 bluekey_confirmation_result bluekey_management_pin_verified(int64_t now, const uint8_t session_key[32]);
-/* Serialized with the other management actions. Only ciphertext leaves auth. */
-bluekey_confirmation_result bluekey_management_finish_login(const ctap_ui *ui, uint8_t encrypted_token[BLUEKEY_MANAGEMENT_TOKEN_BYTES]);
+/* Serialized with the other management actions. Only AEAD ciphertext leaves auth. */
+bluekey_confirmation_result bluekey_management_finish_login(const ctap_ui *ui,
+    uint8_t encrypted_token[BLUEKEY_MANAGEMENT_TOKEN_WIRE_BYTES]);
 
 /* Pending management state belongs to the serialized authorization worker. */
 bluekey_confirmation_kind bluekey_management_confirmation_kind(void);

@@ -424,22 +424,39 @@ class Board:
         return response.get("result")
 
     async def open_private_channel(self):
+        import subprocess, tempfile
         private = ec.generate_private_key(ec.SECP256R1())
         client_public = private.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
         client_random = os.urandom(32)
-        begun = await self.private_plain("handshake.begin", {
-            "clientRandom": client_random, "clientPublicKey": client_public,
-        })
-        device_random, device_public, session_id = (begun.get("deviceRandom"), begun.get("devicePublicKey"),
-                                                    begun.get("sessionId"))
-        verify(isinstance(device_random, bytes) and len(device_random) == 32 and
-               isinstance(device_public, bytes) and len(device_public) == 65 and device_public[0] == 4 and
-               isinstance(session_id, bytes) and len(session_id) == 16, "P-256 handshake response fields")
+        with tempfile.TemporaryDirectory() as td:
+            priv_der, pub_der, ct_file, ss_file = (
+                Path(td) / name for name in ("priv.der", "pub.der", "ct.bin", "ss.bin"))
+            subprocess.check_call(["openssl", "genpkey", "-algorithm", "ML-KEM-768",
+                                   "-outform", "DER", "-out", str(priv_der)], stderr=subprocess.DEVNULL)
+            subprocess.check_call(["openssl", "pkey", "-in", str(priv_der), "-inform", "DER",
+                                   "-pubout", "-outform", "DER", "-out", str(pub_der)], stderr=subprocess.DEVNULL)
+            client_kem_public = pub_der.read_bytes()[-1184:]
+            begun = await self.private_plain("handshake.begin", {
+                "clientRandom": client_random, "clientPublicKey": client_public,
+                "clientKemPublicKey": client_kem_public,
+            })
+            device_random, device_public, kem_ciphertext, session_id = (
+                begun.get("deviceRandom"), begun.get("devicePublicKey"),
+                begun.get("kemCiphertext"), begun.get("sessionId"))
+            verify(isinstance(device_random, bytes) and len(device_random) == 32 and
+                   isinstance(device_public, bytes) and len(device_public) == 65 and device_public[0] == 4 and
+                   isinstance(kem_ciphertext, bytes) and len(kem_ciphertext) == 1088 and
+                   isinstance(session_id, bytes) and len(session_id) == 16, "Hybrid ML-KEM-768 handshake response fields")
+            ct_file.write_bytes(kem_ciphertext)
+            subprocess.check_call(["openssl", "pkeyutl", "-decap", "-inkey", str(priv_der), "-keyform", "DER",
+                                   "-in", str(ct_file), "-out", str(ss_file)], stderr=subprocess.DEVNULL)
+            shared_kem = ss_file.read_bytes()
         peer = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), device_public)
-        shared = private.exchange(ec.ECDH(), peer)
-        prefix = b"BlueKey-Private-v1"
-        transcript = (prefix + b"\0" + bytes((MAIN_PROTOCOL_VERSION, 1, 1)) + client_random + device_random +
-                      client_public + device_public)
+        shared = private.exchange(ec.ECDH(), peer) + shared_kem
+        prefix = b"BlueKey-Private-v2"
+        transcript = (prefix + b"\0" + bytes((MAIN_PROTOCOL_VERSION, 2, 1)) + client_random + device_random +
+                      client_public + device_public + hashlib.sha256(client_kem_public).digest() +
+                      hashlib.sha256(kem_ciphertext).digest())
         transcript_hash = hashlib.sha256(transcript).digest()
         salt = hashlib.sha256(prefix + b"\0salt\0" + client_random + device_random).digest()
 
@@ -448,7 +465,7 @@ class Board:
             return HKDF(algorithm=hashes.SHA256(), length=length, salt=salt, info=info).derive(shared)
 
         sid, c2d_key, d2c_key, c2d_iv, d2c_iv = (
-            derive("sid", 16), derive("key c2d", 16), derive("key d2c", 16),
+            derive("sid", 16), derive("key c2d", 32), derive("key d2c", 32),
             derive("iv c2d", 12), derive("iv d2c", 12))
         client_finished, device_finished = derive("finished c", 32), derive("finished d", 32)
         verify(sid == session_id, "Derived session id matches the board")
@@ -456,7 +473,7 @@ class Board:
         finished = await self.private_plain("handshake.finish", {"sessionId": session_id, "proof": client_proof})
         verify(finished.get("sessionId") == session_id and
                hmac.compare_digest(finished.get("proof", b""), hmac.digest(device_finished, transcript_hash, "sha256")),
-               "Mutual P-256 handshake confirmation")
+               "Mutual hybrid P-256 + ML-KEM-768 handshake confirmation")
         self.private_session = {
             "sessionId": session_id, "tx": AESGCM(c2d_key), "rx": AESGCM(d2c_key),
             "txIv": c2d_iv, "rxIv": d2c_iv, "txSequence": 0, "rxSequence": 0,
@@ -682,11 +699,18 @@ class Board:
             self.pin_entry = None
             await self.wait_for_touch(result, None)
             result = await self.command("relay", 0x43, {2: 14, 3: result[90], 97: self.identity_token})
-        token = aes_cbc(key, result[2], decrypt=True)
         if mode == 0x43:
+            wrap_label = b"BlueKey management token wrap v1"
+            wrap_key = hmac.digest(key, wrap_label, "sha256")
+            blob = result[2]
+            verify(isinstance(blob, bytes) and len(blob) == 60, "AEAD management token wire length")
+            aad = wrap_label + self.private_session["sessionId"] + self.identity_token
+            token = AESGCM(wrap_key).decrypt(blob[:12], blob[12:], aad)
             self.management = token
             self.totp_view = None
             self.wrap_key = hmac.digest(key, b"BlueKey backup transport v1", "sha256")
+        else:
+            token = aes_cbc(key, result[2], decrypt=True)
         return token
 
     async def set_or_change_pin(self, new_pin=PIN, *, old_pin=None, management=False):

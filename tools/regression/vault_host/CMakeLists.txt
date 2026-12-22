@@ -96,11 +96,13 @@ include(ctap_ppuat_host.cmake)
 add_executable(bluekey_private_protocol_host
     ../private_protocol_host_test.c
     ../private_protocol_host_stubs/private_protocol_host_stubs.c
+    ../../../firmware/main/hal/mlkem768.c
     ../../../firmware/main/protocol/private_record.c ../../../firmware/main/protocol/private_fragments.c ../../../firmware/main/auth/private_session.c
     ../../../firmware/main/protocol/private_message.c ../../../firmware/main/protocol/private_dispatch.c
     ../../../firmware/main/auth/private_management.c ../../../firmware/main/auth/ctap_grants.c
     ../../../firmware/main/auth/ble_access.c ../../../firmware/main/auth/ctap_pin_protocol.c
     ../../../firmware/main/protocol/ctap_wire.c ../../../firmware/main/protocol/cbor.c)
+target_compile_definitions(bluekey_private_protocol_host PRIVATE BLUEKEY_MLKEM768_INCLUDE_DECAPS=1)
 target_include_directories(bluekey_private_protocol_host BEFORE PRIVATE
     ../private_protocol_host_stubs ../../../firmware/main)
 

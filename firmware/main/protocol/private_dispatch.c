@@ -245,22 +245,25 @@ static size_t dispatch_message(const bluekey_private_link *link, bool encrypted,
                                     status == 0 ? hello.length : 0) ? writer.length : 0;
     }
     if (!strcmp(operation, BLUEKEY_PRIVATE_OP_HANDSHAKE_BEGIN)) {
-        const uint8_t *client_random, *client_public;
-        if (!bluekey_private_decode_handshake_begin(args, &client_random, &client_public)) return 0;
+        const uint8_t *client_random, *client_public, *client_kem_public;
+        if (!bluekey_private_decode_handshake_begin(args, &client_random, &client_public, &client_kem_public)) return 0;
         if (ui->cancelled && ui->cancelled(ui->context)) return 0;
         uint8_t device_random[32], device_public[65], session_id[16];
-        bool okay = bluekey_private_handshake_begin(link, client_random, client_public,
-                                                    device_random, device_public, session_id);
+        /* Reuse the already-allocated static inner buffer for the 1088 B ciphertext. */
+        uint8_t *kem_ciphertext = private_inner_request;
+        bool okay = bluekey_private_handshake_begin(link, client_random, client_public, client_kem_public,
+                                                    device_random, device_public, kem_ciphertext, session_id);
         if (!okay || (ui->cancelled && ui->cancelled(ui->context))) {
             bluekey_private_disconnect(link->carrier, link->connection, link->generation);
             return 0;
         }
         cbor_writer result_body = {.data = private_handshake_result, .capacity = sizeof(private_handshake_result)};
-        bluekey_private_write_handshake_begin(&result_body, device_random, device_public, session_id);
+        bluekey_private_write_handshake_begin(&result_body, device_random, device_public, kem_ciphertext, session_id);
         cbor_writer envelope = {.data = response, .capacity = capacity};
         if (result_body.bad || !write_plain_handshake_response(&envelope, private_handshake_result, result_body.length)) return 0;
         mbedtls_platform_zeroize(device_random, sizeof(device_random));
         mbedtls_platform_zeroize(device_public, sizeof(device_public));
+        mbedtls_platform_zeroize(kem_ciphertext, BLUEKEY_MLKEM768_CT_BYTES);
         mbedtls_platform_zeroize(session_id, sizeof(session_id));
         mbedtls_platform_zeroize(private_handshake_result, result_body.length);
         return envelope.length;

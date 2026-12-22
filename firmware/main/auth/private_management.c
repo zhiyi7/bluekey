@@ -267,20 +267,29 @@ bluekey_confirmation_result bluekey_management_pin_verified(int64_t now, const u
     return BLUEKEY_OK;
 }
 
-bluekey_confirmation_result bluekey_management_finish_login(const ctap_ui *ui, uint8_t encrypted_token[BLUEKEY_MANAGEMENT_TOKEN_BYTES])
+bluekey_confirmation_result bluekey_management_finish_login(const ctap_ui *ui,
+    uint8_t encrypted_token[BLUEKEY_MANAGEMENT_TOKEN_WIRE_BYTES])
 {
     if (pending.type != BLUEKEY_CONFIRMATION_LOGIN || !pending.touched) return BLUEKEY_ERR_CONFIRMATION_NOT_ALLOWED;
 
     static const uint8_t label[] = "BlueKey backup transport v1";
-    /* Management PIN uses the existing protocol-1 AES-CBC wire format. */
-    static const uint8_t iv[16] = {0};
-    uint8_t next_token[BLUEKEY_MANAGEMENT_TOKEN_BYTES], next_transport[32];
+    static const uint8_t wrap_label[] = "BlueKey management token wrap v1";
+    uint8_t next_token[BLUEKEY_MANAGEMENT_TOKEN_BYTES], next_transport[32], wrap_key[32];
+    uint8_t aad[sizeof(wrap_label) - 1 + sizeof(pending.session) + sizeof(pending.identity)];
+    memcpy(aad, wrap_label, sizeof(wrap_label) - 1);
+    memcpy(aad + sizeof(wrap_label) - 1, pending.session, sizeof(pending.session));
+    memcpy(aad + sizeof(wrap_label) - 1 + sizeof(pending.session), pending.identity, sizeof(pending.identity));
     bluekey_confirmation_result result;
     if (bluekey_hmac(BK_HASH_SHA256, pending.secret, sizeof(pending.secret),
-                    label, sizeof(label) - 1, next_transport) ||
+                     label, sizeof(label) - 1, next_transport) ||
+        bluekey_hmac(BK_HASH_SHA256, pending.secret, sizeof(pending.secret),
+                     wrap_label, sizeof(wrap_label) - 1, wrap_key) ||
         random_bytes(next_token, sizeof(next_token)) != BLUEKEY_OK ||
-        bluekey_aes_cbc(true, pending.secret, sizeof(pending.secret), iv, next_token,
-                        encrypted_token, sizeof(next_token))) {
+        random_bytes(encrypted_token, BLUEKEY_MANAGEMENT_TOKEN_NONCE_BYTES) != BLUEKEY_OK ||
+        bluekey_gcm_key(true, wrap_key, sizeof(wrap_key), encrypted_token, aad, sizeof(aad),
+                        next_token, sizeof(next_token),
+                        encrypted_token + BLUEKEY_MANAGEMENT_TOKEN_NONCE_BYTES,
+                        BLUEKEY_MANAGEMENT_TOKEN_BYTES + BLUEKEY_MANAGEMENT_TOKEN_TAG_BYTES)) {
         result = BLUEKEY_ERR_CONFIRMATION_OPERATION_FAILED;
     } else if (!pending.session_bound || !ui->private_session_ready ||
                !bluekey_private_session_is_current(ui->private_session_id) ||
@@ -294,9 +303,11 @@ bluekey_confirmation_result bluekey_management_finish_login(const ctap_ui *ui, u
             pending.session, next_token, next_transport);
         result = BLUEKEY_OK;
     }
-    if (result != BLUEKEY_OK) mbedtls_platform_zeroize(encrypted_token, BLUEKEY_MANAGEMENT_TOKEN_BYTES);
+    if (result != BLUEKEY_OK) mbedtls_platform_zeroize(encrypted_token, BLUEKEY_MANAGEMENT_TOKEN_WIRE_BYTES);
     mbedtls_platform_zeroize(next_token, sizeof(next_token));
     mbedtls_platform_zeroize(next_transport, sizeof(next_transport));
+    mbedtls_platform_zeroize(wrap_key, sizeof(wrap_key));
+    mbedtls_platform_zeroize(aad, sizeof(aad));
     bluekey_management_confirmation_clear();
     return result;
 }
