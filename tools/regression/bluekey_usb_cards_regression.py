@@ -78,7 +78,8 @@ def find_reader(serial):
 
 def check_ccid(connection, serial):
     proto = SmartCardProtocol(connection)
-    expect_status(lambda: proto.select(b"\xaa"), 0x6A82)
+    # select() maps several different status words to ApplicationNotAvailableError.
+    expect_status(lambda: proto.send_apdu(0, 0xA4, 4, 0, b"\xaa"), 0x6A82)
     require(usb_info(connection).serial == serial, "Management SELECT failed after unknown AID")
     print("PASS CCID: PC/SC APDU exchange, unknown AID status and subsequent management SELECT")
 
@@ -118,8 +119,8 @@ def openpgp(connection):
 
 def signature_count(proto):
     data = proto.send_apdu(0, 0xCA, 0, 0x7A)
-    require(len(data) == 5 and data[:2] == b"\x93\x03", "Invalid OpenPGP signature counter object")
-    return int.from_bytes(data[2:], "big")
+    require(len(data) == 7 and data[:4] == b"\x7a\x05\x93\x03", "Invalid OpenPGP signature counter object")
+    return int.from_bytes(data[4:], "big")
 
 
 def check_openpgp(connection, _serial):

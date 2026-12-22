@@ -9,6 +9,27 @@ import bluekey_usb_cards_regression as cards
 
 
 class CardDriverTest(unittest.TestCase):
+    def test_unknown_aid_requires_exact_status_before_reselect(self):
+        with (patch.object(cards, "SmartCardProtocol") as protocol,
+              patch.object(cards, "usb_info", return_value=SimpleNamespace(serial=44)) as info):
+            send = protocol.return_value.send_apdu
+            send.side_effect = cards.ApduError(b"", 0x6A82)
+            cards.check_ccid(None, 44)
+            send.assert_called_once_with(0, 0xA4, 4, 0, b"\xaa")
+            send.side_effect = cards.ApduError(b"", 0x6A86)
+            with self.assertRaisesRegex(AssertionError, "6a86"):
+                cards.check_ccid(None, 44)
+            info.assert_called_once_with(None)
+
+    def test_signature_counter_requires_complete_template(self):
+        proto = Mock()
+        proto.send_apdu.return_value = bytes.fromhex("7a 05 93 03 01 02 03")
+        self.assertEqual(cards.signature_count(proto), 0x010203)
+        for invalid in ("93 03 01 02 03", "7a 04 93 03 01 02 03", "7a 05 93 03 01 02"):
+            proto.send_apdu.return_value = bytes.fromhex(invalid)
+            with self.assertRaises(AssertionError):
+                cards.signature_count(proto)
+
     def test_requires_target_and_explicit_write_case(self):
         for argv in ([], ["--serial", "0"], ["--serial", "44", "--apply"],
                      ["--serial", "44", "--only", "piv", "--apply"], ["--self-test", "--serial", "44"]):

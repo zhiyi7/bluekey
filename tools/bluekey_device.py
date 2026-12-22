@@ -101,11 +101,11 @@ S3_MANUAL_RESET = "ESP32-S3: release BOOT and briefly press RESET once. USB rebo
 
 def startup_probe(serial):
     return ["uv", "run", "--offline", "--with", "fido2>=2,<3", "python", "-B",
-            str(ROOT / "tools/bluekey_shared/usb_startup.py"), serial]
+            "-m", "bluekey_shared.usb_startup", serial]
 
 
 def check_startup(args):
-    subprocess.run(startup_probe(args.application_serial), check=True, timeout=22)
+    subprocess.run(startup_probe(args.application_serial), cwd=ROOT / "tools", check=True, timeout=22)
 
 
 def reboot_device(args):
@@ -113,7 +113,7 @@ def reboot_device(args):
         raise ValueError(S3_MANUAL_RESET)
     if args.application_serial:
         try:
-            subprocess.run([*startup_probe(args.application_serial), "--absent"], check=True, timeout=30)
+            subprocess.run([*startup_probe(args.application_serial), "--absent"], cwd=ROOT / "tools", check=True, timeout=30)
         except (OSError, subprocess.SubprocessError) as exc:
             raise ValueError(f"USB startup precheck failed; no reboot requested: {exc}") from exc
     try:

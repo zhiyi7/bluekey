@@ -120,12 +120,13 @@ def docker_args(work_directory, docker_root="/project"):
     args = ["docker", "run", "--rm", "--pull=never",
             "--mount", f"type=bind,source={work_directory},target={docker_root}"]
     if work_directory == ROOT / "firmware":
+        from bluekey_shared.usb_identity import config_path
         # On Linux, bind-mounted output directories otherwise belong to root,
         # so the host cannot move nested artifacts or clean the staging tree.
         if sys.platform == "linux":
             args += ["--user", f"{os.getuid()}:{os.getgid()}", "--env", "HOME=/tmp"]
         args += ["--mount", f"type=bind,source={ROOT / 'tools'},target=/tools,readonly",
-                 "--mount", f"type=bind,source={ROOT / 'protocol/usb-identity.json'},target=/protocol/usb-identity.json,readonly"]
+                 "--mount", f"type=bind,source={config_path()},target=/protocol/usb-identity.json,readonly"]
     return [*args, "--workdir", docker_root, IMAGE]
 
 

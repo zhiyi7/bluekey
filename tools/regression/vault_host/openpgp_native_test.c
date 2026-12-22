@@ -107,8 +107,12 @@ bluekey_result bluekey_p256_key_agree(const bluekey_p256_key *key,
     return BLUEKEY_OK;
 }
 
+static unsigned random_calls, fail_random_call;
+
 bluekey_result random_bytes(void *output, size_t length)
 {
+    if (!output || !length || length > RANDOM_BYTES_MAX || ++random_calls == fail_random_call)
+        return BLUEKEY_ERR_INVALID_ARGUMENT;
     memset(output, 0xaa, length);
     return BLUEKEY_OK;
 }
@@ -149,11 +153,18 @@ int main(void)
     extended[6] = 1;
     assert(bluekey_ccid_dispatch_apdu(extended, sizeof(extended), reply, sizeof(reply)) == 2);
     assert(reply[0] == 0x67 && !reply[1]);
-    for (unsigned n = 8; n <= 256; n *= 2) {
+    for (unsigned n = 1; n <= 256; ++n) {
         uint8_t challenge[] = {0, 0x84, 0, 0, (uint8_t)n};
+        memset(reply, 0, sizeof(reply));
         assert(bluekey_ccid_dispatch_apdu(challenge, sizeof(challenge), reply, sizeof(reply)) == n + 2);
-        assert(reply[n - 1] == 0xaa && reply[n] == 0x90 && !reply[n + 1]);
+        for (unsigned i = 0; i < n; ++i) assert(reply[i] == 0xaa);
+        assert(reply[n] == 0x90 && !reply[n + 1]);
     }
+    fail_random_call = random_calls + 2;
+    uint8_t fail_challenge[] = {0, 0x84, 0, 0, 129};
+    assert(bluekey_ccid_dispatch_apdu(fail_challenge, sizeof(fail_challenge), reply, sizeof(reply)) == 2);
+    assert(reply[0] == 0x6f && !reply[1] && random_calls == fail_random_call);
+    fail_random_call = 0;
     uint8_t get_aid[] = {0, 0xca, 0, 0x4f, 5}, more[] = {0, 0xc0, 0, 0, 0};
     assert(bluekey_ccid_dispatch_apdu(get_aid, 5, reply, sizeof(reply)) == 7 && reply[5] == 0x61 && reply[6] == 11);
     assert(bluekey_ccid_dispatch_apdu(more, 5, reply, sizeof(reply)) == 13 && reply[11] == 0x90);

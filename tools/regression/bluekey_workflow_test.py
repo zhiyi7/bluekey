@@ -1,6 +1,7 @@
 """Offline tests of the three public workflow entry points."""
 import contextlib
 import io
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -16,6 +17,18 @@ from bluekey_shared import bluekey_rp2350_zero as rp, usb_startup, bluekey_workf
 
 
 class OutputTests(unittest.TestCase):
+    def test_firmware_mounts_selected_identity_read_only(self):
+        default = workflow.ROOT / "protocol/usb-identity.json"
+        with tempfile.TemporaryDirectory() as tmp:
+            custom = Path(tmp).resolve() / "test identity.json"
+            custom.write_bytes(default.read_bytes())
+            for override, expected in (("", default), (str(custom), custom)):
+                with patch.dict(os.environ, BLUEKEY_USB_IDENTITY_CONFIG=override):
+                    args = workflow.docker_args(workflow.ROOT / "firmware")
+                    mounts = [arg for arg in args if "target=/protocol/" in arg]
+                    self.assertEqual(mounts, [f"type=bind,source={expected},target=/protocol/usb-identity.json,readonly"])
+                    self.assertNotIn(str(custom), " ".join(workflow.docker_args(workflow.ROOT)))
+
     def test_success_never_creates_or_changes_failure_log(self):
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "test-failure.log"
@@ -306,6 +319,11 @@ class DailyTests(unittest.TestCase):
         call.assert_called_once()
         self.assertEqual(call.call_args.args[0], daily.startup_probe("01234567"))
         self.assertNotIn("--absent", call.call_args.args[0])
+        # Exercise the child interpreter without uv or USB enumeration.
+        command = call.call_args.args[0]
+        subprocess.run([sys.executable, *command[command.index("python") + 1:-1], "--help"],
+                       cwd=call.call_args.kwargs["cwd"], env={**os.environ, "PYTHONPATH": ""},
+                       check=True, capture_output=True)
 
     def test_reboot_precheck_failure_never_requests_reset(self):
         args = SimpleNamespace(board="rp2350", application_serial="01234567")
@@ -322,6 +340,8 @@ class DailyTests(unittest.TestCase):
             daily.reboot_device(args)
         picotool.assert_called_once_with("picotool", "reboot", "-a", "fixture")
         self.assertEqual(usb.call_args_list[-1].args[0][-1], "01234567")
+        for probe in usb.call_args_list:
+            self.assertEqual(probe.kwargs["cwd"], workflow.ROOT / "tools")
 
     def test_usb_probe_ignores_unrelated_devices(self):
         from bluekey_shared.usb_identity import load_usb_identity

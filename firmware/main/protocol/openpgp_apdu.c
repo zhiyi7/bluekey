@@ -219,8 +219,19 @@ size_t usb_ccid_openpgp_apdu(const smartcard_apdu *apdu, uint8_t *output, size_t
             output[1] = (uint8_t)BLUEKEY_APDU_SW_WRONG_LENGTH;
             return 2;
         }
-        uint16_t st = random_bytes(output, req) == BLUEKEY_OK ? BLUEKEY_APDU_SW_OK : BLUEKEY_APDU_SW_UNKNOWN_FAILURE;
-        size_t w = st == BLUEKEY_APDU_SW_OK ? req : 0;
+        uint16_t st = BLUEKEY_APDU_SW_OK;
+        size_t w = 0;
+        while (w < req) {
+            size_t count = req - w;
+            if (count > RANDOM_BYTES_MAX) count = RANDOM_BYTES_MAX;
+            if (random_bytes(output + w, count) != BLUEKEY_OK) {
+                mbedtls_platform_zeroize(output, req);
+                st = BLUEKEY_APDU_SW_UNKNOWN_FAILURE;
+                w = 0;
+                break;
+            }
+            w += count;
+        }
         output[w++] = (uint8_t)(st >> 8);
         output[w++] = (uint8_t)st;
         return w;

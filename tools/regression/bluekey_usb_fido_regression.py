@@ -37,7 +37,7 @@ def check_transport(device, ctap):
             "Unexpected CTAP versions/transport")
     require(info.options.get("credMgmt") is True, "Missing credential management")
     require(info.options.get("perCredMgmtRO") is True, "Missing persistent read-only credential management")
-    require(info.options.get("alwaysUv") is True, "Missing required user verification")
+    require(isinstance(info.options.get("alwaysUv"), bool), "Missing or invalid USB alwaysUv setting")
     require(info.pin_uv_protocols == [2, 1], "Missing PIN/UV protocol negotiation")
     print("PASS native HID, maximum-size fragmented CTAPHID ping, canonical GetInfo", flush=True)
 
@@ -206,6 +206,8 @@ def check_registered_assertion(ctap, pin, registered, credential_id):
 
 
 def check_pin_cache(ctap, pin):
+    require(ctap.get_info().options.get("alwaysUv") is False,
+            "PIN cache test requires alwaysUv disabled and a nonzero PIN cache duration")
     print("PIN cache 1/4: registering a test credential", flush=True)
     registered = make_credential(ctap, pin, touch_prompt)
     auth = registered.auth_data
@@ -215,7 +217,6 @@ def check_pin_cache(ctap, pin):
     protocol = PinProtocolV2()
     client = ClientPin(ctap, protocol)
     try:
-        require(ctap.get_info().options.get("alwaysUv") is False, "Current USB session did not cache the verified PIN")
         for index, require_uv in enumerate((False, True, False), 2):
             print(f"PIN cache {index}/4: {'PIN and touch' if require_uv else 'touch without PIN'}", flush=True)
             challenge = token_bytes(32)
