@@ -21,6 +21,7 @@
 #endif
 #ifdef BLUEKEY_USB_U2F
 #include "auth/u2f_presence.h"
+#include <string.h>
 #endif
 #ifdef BLUEKEY_USB_OTP
 #include "protocol/usb_keyboard.h"
@@ -186,6 +187,12 @@ void bluekey_usb_worker_poll(void)
         if (usb_platform_defer_feature_reports()) bluekey_usb_otp_feature_discard_before(target_epoch);
 #endif
         opened_channels = 0;
+#ifdef BLUEKEY_USB_U2F
+        /* Drop only the old epoch's events, before shared cleanup can be deferred. */
+        memset(cancelled_cids, 0, sizeof(cancelled_cids));
+        cancelled_count = 0;
+        cancel_all = false;
+#endif
         usb_hid_link_reset(target_epoch);
         if (usb_platform_shares_application()) {
             shared_reset_pending = true;

@@ -184,7 +184,7 @@ bluekey_result fido_register(const passkey_item_data *attributes, const uint8_t 
             bool replace;
             rc = resident_target(&access.storage, &row, rp_hash, &target, &replace);
             if (rc == BLUEKEY_OK) {
-                rc = replace ? passkey_update(&access.storage, &target, &row, project ? public_key : NULL, &saved) :
+                rc = replace ? passkey_replace(&access.storage, &target, &row, public_key, project, &saved) :
                     passkey_create(&access.storage, NULL, &row, rp_hash, project ? public_key : NULL, &saved);
             }
         }
@@ -192,8 +192,8 @@ bluekey_result fido_register(const passkey_item_data *attributes, const uint8_t 
         if (rc == BLUEKEY_OK) {
             memcpy(id, saved.bytes, sizeof(saved.bytes));
             *id_length = sizeof(saved.bytes);
-            catalog_changed();
         }
+        if (rc == BLUEKEY_OK || rc == BLUEKEY_ERR_COMMIT_UNCONFIRMED) catalog_changed();
     } else if (rc == BLUEKEY_OK) rc = seal_credential(&row, id, id_length);
     mbedtls_platform_zeroize(&row, sizeof(row));
     return rc;

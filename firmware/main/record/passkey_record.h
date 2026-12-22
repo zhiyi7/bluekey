@@ -57,6 +57,10 @@ bluekey_result passkey_find_unique(const passkey_record_context *storage,
 bluekey_result passkey_create(const passkey_record_context *storage, const passkey_credential_id *id,
     const passkey_item_data *data, const uint8_t registration_rp_hash[32],
     const passkey_public_key *summary_public_key, passkey_credential_id *saved_id);
+/* Re-registration alone rotates the handle within the existing storage slot. */
+bluekey_result passkey_replace(const passkey_record_context *storage, const passkey_credential_id *id,
+    const passkey_item_data *data, const passkey_public_key *public_key, bool publish_summary,
+    passkey_credential_id *saved_id);
 bluekey_result passkey_update(const passkey_record_context *storage, const passkey_credential_id *id,
     const passkey_item_data *data, const passkey_public_key *summary_public_key,
     passkey_credential_id *saved_id);

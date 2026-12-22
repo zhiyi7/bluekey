@@ -701,6 +701,12 @@ static void test_fido_config(const ctap_ui *ui, const uint8_t id[RESIDENT_ID_BYT
     info = read_info(ui, reply);
     assert(cbor_key(info, 13).value == 6 && cbor_key(info, 12).value == 20);
     assert(assert_with_id(ui, "123456", "github.com", id, RESIDENT_ID_BYTES, false, false, NULL, NULL) == 0);
+    /* CTAP setMinPINLength only replaces the RP list when it contains a string. */
+    const uint8_t empty_rps[] = {0xa1, 2, 0x80};
+    assert(pin_v2_get_token(ui, "123456", 0x20, NULL, token) == 0);
+    assert(configure(ui, token, 3, empty_rps, sizeof(empty_rps)) == 0);
+    assert(fido_config_find_unique(&persisted) == BLUEKEY_OK && persisted.min_pin_rp_count == 1);
+    assert(!memcmp(persisted.min_pin_rp_hashes[0], expected_rp, 32));
     uint8_t test_id[RESIDENT_ID_BYTES];
     register_resident(ui, "123456", "rp1", (const uint8_t *)"u", 1, "user", 0, test_id, NULL);
     register_resident(ui, "123456", "rp2", (const uint8_t *)"u", 1, "user", 0, test_id, NULL);
@@ -876,6 +882,61 @@ static void test_resident_lookup_matrix(const ctap_ui *ui)
     puts("PASS 30 resident CTAP registrations: 10 RP listings and 30 ID reads");
 }
 
+static void test_projected_replacement(const ctap_ui *ui)
+{
+    const char *rp = "rotate.test";
+    const uint8_t uid[] = "u1";
+    passkey_credential_id old, next;
+    uint8_t old_key[64], new_key[64];
+    register_resident(ui, "1111", rp, uid, 2, "old", 0, old.bytes, old_key);
+    passkey_readonly_summary summary;
+    assert(fido_find_summary(&old, true, &summary) == BLUEKEY_OK);
+    passkey_item_data row;
+    assert(fido_find(old.bytes, RESIDENT_ID_BYTES, NULL, true, &row) == BLUEKEY_OK);
+    vault_item_area area;
+    assert(pin_check_find_active_area(&area) == BLUEKEY_OK);
+    /* Host NVS encodes the namespace (a/passkey or b/passkey) in hex. */
+    char file[96];
+    snprintf(file, sizeof(file), "vault-nvs-%s2f706173736b6579/%.*s",
+        area == VAULT_AREA_PRIMARY ? "61" : "62", VAULT_ITEM_NAME_BYTES, (const char *)old.bytes);
+    assert(!setenv("BLUEKEY_TEST_FAIL_WRITE", file, 1));
+    uint8_t id[FIDO_SEALED_ID_MAX];
+    size_t length = 0;
+    passkey_public_key key;
+    assert(fido_register(&row, summary.account.rp_hash.bytes, true, id, &length, &key, NULL) ==
+        BLUEKEY_ERR_VAULT_BACKEND_OPERATION_FAILED);
+    assert(!unsetenv("BLUEKEY_TEST_FAIL_WRITE"));
+    ctap_new_session();
+    assert(fido_find_summary(&old, true, &summary) == BLUEKEY_OK);
+    assert(!memcmp(summary.public_key.bytes + 1, old_key, 64));
+    assert(assert_with_id(ui, "1111", rp, old.bytes, RESIDENT_ID_BYTES, false, false, old_key, NULL) == 0);
+
+    register_resident(ui, "1111", rp, uid, 2, "new", 0, next.bytes, new_key);
+    assert(fido_find_summary(&old, true, &summary) == BLUEKEY_ERR_RECORD_NOT_FOUND);
+    assert(fido_find_summary(&next, true, &summary) == BLUEKEY_OK);
+    assert(!memcmp(summary.public_key.bytes + 1, new_key, 64));
+    assert(fido_delete_credential(&old) == BLUEKEY_ERR_RECORD_NOT_FOUND);
+    assert(assert_with_id(ui, "1111", rp, next.bytes, RESIDENT_ID_BYTES, false, false, new_key, NULL) == 0);
+    /* Host NVS commits the bytes but corrupts the verification read only. */
+    const uint32_t revision = fido_catalog_revision();
+    assert(!setenv("BLUEKEY_TEST_MISMATCH_READBACK", file, 1));
+    assert(fido_register(&row, summary.account.rp_hash.bytes, true, id, &length, &key, NULL) ==
+        BLUEKEY_ERR_COMMIT_UNCONFIRMED);
+    assert(!unsetenv("BLUEKEY_TEST_MISMATCH_READBACK"));
+    assert(fido_catalog_revision() != revision);
+    ctap_new_session();
+    vault_item_cursor cursor = {0};
+    passkey_credential_id current, extra;
+    assert(fido_find_next(&summary.account.rp_hash, &cursor, &current) == BLUEKEY_OK);
+    assert(fido_find_next(&summary.account.rp_hash, &cursor, &extra) == BLUEKEY_CURSOR_END);
+    assert(memcmp(current.bytes, next.bytes, RESIDENT_ID_BYTES));
+    assert(fido_find_summary(&current, true, &summary) == BLUEKEY_OK);
+    assert(!memcmp(summary.public_key.bytes, key.bytes, sizeof(key.bytes)));
+    assert(assert_with_id(ui, "1111", rp, current.bytes, RESIDENT_ID_BYTES, false, false, key.bytes + 1, NULL) == 0);
+    assert(fido_delete_credential(&current) == BLUEKEY_OK);
+    ctap_new_session();
+}
+
 static void run_ctap_ppuat_test(void)
 {
     ctap_new_session();
@@ -919,13 +980,18 @@ static void run_ctap_ppuat_test(void)
     assert(pin_v2_set_or_change(&usb, NULL, "1111") == 0x00);
     test_resident_lookup_matrix(&usb);
     uint8_t cred_alice[RESIDENT_ID_BYTES], cred_carol[RESIDENT_ID_BYTES], cred_bob[RESIDENT_ID_BYTES];
-    register_resident(&usb, "1111", "github.com", (const uint8_t *)"u1", 2, "alice", 0, cred_alice, NULL);
-    uint8_t replacement[RESIDENT_ID_BYTES];
-    register_resident(&usb, "1111", "github.com", (const uint8_t *)"u1", 2, "alice", 0, replacement, NULL);
-    assert(!memcmp(cred_alice, replacement, sizeof(replacement)));
+    uint8_t original[RESIDENT_ID_BYTES], old_key[64], new_key[64], carol_key[64];
+    register_resident(&usb, "1111", "github.com", (const uint8_t *)"u1", 2, "alice", 0, original, old_key);
     uint8_t resident_public_key[64];
     register_resident(&usb, "1111", "google.com", (const uint8_t *)"u2", 2, "bob", 3, cred_bob, resident_public_key);
-    register_resident(&usb, "1111", "github.com", (const uint8_t *)"u3", 2, "carol", 2, cred_carol, NULL);
+    register_resident(&usb, "1111", "github.com", (const uint8_t *)"u3", 2, "carol", 2, cred_carol, carol_key);
+    register_resident(&usb, "1111", "github.com", (const uint8_t *)"u1", 2, "alice", 0, cred_alice, new_key);
+    assert(!memcmp(original, cred_alice, VAULT_ITEM_NAME_BYTES));
+    assert(memcmp(original, cred_alice, RESIDENT_ID_BYTES) && memcmp(old_key, new_key, 64));
+    assert(assert_with_id(&usb, NULL, "github.com", original, sizeof(original), true, false, NULL, NULL) == 0x2e);
+    assert(assert_with_id(&usb, "1111", "github.com", original, sizeof(original), false, false, NULL, NULL) == 0x2e);
+    assert(assert_with_id(&ble, "1111", "github.com", cred_alice, sizeof(cred_alice), false, false, new_key, NULL) == 0);
+    assert(assert_with_id(&usb, "1111", "github.com", cred_carol, sizeof(cred_carol), false, false, carol_key, NULL) == 0);
     assert(!memcmp(cred_alice, "3aeb00", 6) && !memcmp(cred_carol, "3aeb00", 6));
     assert(!memcmp(cred_bob, "d4c9d9", 6));
     malformed_extension(&usb, cred_bob);
@@ -970,6 +1036,10 @@ static void run_ctap_ppuat_test(void)
     uint8_t ppuat[32];
     assert(pin_v2_get_token(&usb, "1111", 0x40, NULL, ppuat) == 0x00);
     assert(!pin_vault_is_unlocked());
+    test_projected_replacement(&usb);
+    /* rotate.test used the same user handle as Alice on github.com. */
+    assert(assert_with_id(&usb, "1111", "github.com", cred_alice, sizeof(cred_alice), false, false, new_key, NULL) == 0);
+    ctap_new_session();
 
     uint8_t enc_id1[32], enc_state1[32], enc_id2[32], enc_state2[32];
     n = bluekey_fido_cbor_request(req, 1, rsp, &usb);

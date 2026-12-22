@@ -22,14 +22,19 @@
 #include "protocol/openpgp_apdu.h"
 #endif
 
+#if defined(BLUEKEY_PIV_FIXTURE) || defined(BLUEKEY_USB_PIV) || defined(BLUEKEY_OPENPGP_FIXTURE) || defined(BLUEKEY_USB_OPENPGP)
+#define BLUEKEY_CCID_BUFFERED_RESPONSE 1
+enum { CCID_RESP_MAX = 3200 };
+static uint8_t ccid_resp_buf[CCID_RESP_MAX];
+static size_t ccid_resp_len, ccid_resp_offset;
+#endif
+
 #ifdef BLUEKEY_CARD_APPS
-enum { CCID_CHAIN_MAX = 3200, CCID_RESP_MAX = 3200 };
+enum { CCID_CHAIN_MAX = 3200 };
 static uint8_t ccid_chain_buf[CCID_CHAIN_MAX];
 static size_t ccid_chain_len;
 static uint8_t ccid_chain_ins, ccid_chain_p1, ccid_chain_p2;
 static bool ccid_chain_active;
-static uint8_t ccid_resp_buf[CCID_RESP_MAX];
-static size_t ccid_resp_len, ccid_resp_offset;
 
 static void clear_apdu_buffers(void)
 {
@@ -38,11 +43,13 @@ static void clear_apdu_buffers(void)
         ccid_chain_len = 0;
         ccid_chain_active = false;
     }
+#ifdef BLUEKEY_CCID_BUFFERED_RESPONSE
     if (ccid_resp_len || ccid_resp_offset) {
         mbedtls_platform_zeroize(ccid_resp_buf, sizeof(ccid_resp_buf));
         ccid_resp_len = 0;
         ccid_resp_offset = 0;
     }
+#endif
 }
 #endif
 
@@ -115,6 +122,7 @@ size_t bluekey_ccid_dispatch_apdu(const uint8_t *input, size_t length, uint8_t *
             return bluekey_ccid_write_status(data, 0, request.command == 0xa4 ? BLUEKEY_APDU_SW_FILE_OR_APP_NOT_FOUND : BLUEKEY_APDU_SW_INSTRUCTION_NOT_SUPPORTED);
         return bluekey_ccid_write_status(data, 0, BLUEKEY_APDU_SW_FILE_OR_APP_NOT_FOUND);
     }
+#ifdef BLUEKEY_CCID_BUFFERED_RESPONSE
     /* ISO 7816-4 GET RESPONSE (INS=0xC0) for pending chunked response. */
     if ((app == BLUEKEY_CCID_PIV || app == BLUEKEY_CCID_OPENPGP) &&
         !request.cla && request.command == 0xc0 && !request.p1 && !request.p2 && !request.length &&
@@ -139,6 +147,7 @@ size_t bluekey_ccid_dispatch_apdu(const uint8_t *input, size_t length, uint8_t *
         mbedtls_platform_zeroize(ccid_resp_buf, sizeof(ccid_resp_buf));
         ccid_resp_len = ccid_resp_offset = 0;
     }
+#endif
     /* OATH retains its own response pagination but accepts chained input. */
     if (app != BLUEKEY_CCID_MANAGEMENT && request.cla == 0x10) {
         if (!request.length || request.le || request.command == 0xc0) {
@@ -193,7 +202,7 @@ size_t bluekey_ccid_dispatch_apdu(const uint8_t *input, size_t length, uint8_t *
         default:
             return bluekey_ccid_write_status(data, 0, BLUEKEY_APDU_SW_INSTRUCTION_NOT_SUPPORTED);
         }
-#if defined(BLUEKEY_PIV_FIXTURE) || defined(BLUEKEY_USB_PIV) || defined(BLUEKEY_OPENPGP_FIXTURE) || defined(BLUEKEY_USB_OPENPGP)
+#ifdef BLUEKEY_CCID_BUFFERED_RESPONSE
     case BLUEKEY_CCID_PIV:
     case BLUEKEY_CCID_OPENPGP: {
         const size_t caller_limit = (request.le && request.le < capacity - 2) ? request.le : (capacity - 2);

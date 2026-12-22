@@ -28,7 +28,9 @@ static uint16_t decode(const smartcard_apdu *apdu, size_t capacity, openpgp_requ
     bool admin;
     switch (apdu->command) {
     case 0xa4:
-        if ((apdu->p1 && apdu->p1 != 4) || (apdu->p2 && apdu->p2 != 0x0c)) return BLUEKEY_APDU_SW_INCORRECT_P1_P2;
+        /* Keep the empty legacy reselect, but require selection by name for an AID. */
+        if ((apdu->p1 != 4 && (apdu->p1 || apdu->p2 || apdu->length)) ||
+            (apdu->p2 && apdu->p2 != 0x0c)) return BLUEKEY_APDU_SW_INCORRECT_P1_P2;
         request->operation = OPENPGP_SELECT; break;
     case 0xf1:
         if (apdu->p1 || apdu->p2) return BLUEKEY_APDU_SW_INCORRECT_P1_P2;
@@ -211,9 +213,8 @@ size_t usb_ccid_openpgp_apdu(const smartcard_apdu *apdu, uint8_t *output, size_t
             output[1] = (uint8_t)BLUEKEY_APDU_SW_INCORRECT_P1_P2;
             return 2;
         }
-        size_t req = apdu->le ? apdu->le : 32;
-        if (req > 256) req = 256;
-        if (req > capacity) {
+        const size_t req = apdu->le ? apdu->le : 32;
+        if (req > 256 || req > capacity) {
             output[0] = (uint8_t)(BLUEKEY_APDU_SW_WRONG_LENGTH >> 8);
             output[1] = (uint8_t)BLUEKEY_APDU_SW_WRONG_LENGTH;
             return 2;

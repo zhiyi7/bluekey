@@ -54,7 +54,7 @@ bluekey_usb_otp_report_result bluekey_usb_otp_reports_receive(const uint8_t *dat
     memcpy(rx_frame + seq * PIECE_BYTES, data, PIECE_BYTES);
     if (seq != PIECES - 1) return BLUEKEY_USB_OTP_IGNORED;
 
-    /* The carrier permits sparse reports: all-zero fragments may be omitted. */
+    /* Only all-zero interior fragments may be omitted. Reports 0 and 9 delimit the frame. */
     rx_active = false;
     rx_last_seq = 0;
     tx_pending = false;

@@ -140,6 +140,15 @@ int main(void)
     assert(usb_ccid_openpgp_matches(aid, sizeof(aid)));
     uint8_t select[] = {0, 0xa4, 4, 0, 6, 0xd2, 0x76, 0, 1, 0x24, 1};
     assert(bluekey_ccid_dispatch_apdu(select, sizeof(select), reply, sizeof(reply)) >= 2);
+    select[2] = 0;
+    assert(bluekey_ccid_dispatch_apdu(select, sizeof(select), reply, sizeof(reply)) == 2);
+    assert(reply[0] == 0x6a && reply[1] == 0x86);
+    uint8_t extended[] = {0, 0x84, 0, 0, 0, 1, 0};
+    assert(bluekey_ccid_dispatch_apdu(extended, sizeof(extended), reply, sizeof(reply)) == 258);
+    assert(reply[256] == 0x90 && !reply[257]);
+    extended[6] = 1;
+    assert(bluekey_ccid_dispatch_apdu(extended, sizeof(extended), reply, sizeof(reply)) == 2);
+    assert(reply[0] == 0x67 && !reply[1]);
     for (unsigned n = 8; n <= 256; n *= 2) {
         uint8_t challenge[] = {0, 0x84, 0, 0, (uint8_t)n};
         assert(bluekey_ccid_dispatch_apdu(challenge, sizeof(challenge), reply, sizeof(reply)) == n + 2);
