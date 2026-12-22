@@ -251,10 +251,63 @@ jobs:
     needs: [meta, build-s3, build-rp2350]
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout tag and history for release notes
+        uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ needs.meta.outputs.tag }}
+          fetch-depth: 0
+          path: repo
+          persist-credentials: false
+
       - uses: actions/download-artifact@v4
         with:
           path: release-assets
           merge-multiple: true
+
+      - name: Prepare release notes from annotated tag
+        env:
+          TAG: ${{ needs.meta.outputs.tag }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import subprocess
+          from pathlib import Path
+
+          tag = os.environ["TAG"]
+          repo = os.environ["GH_REPO"]
+          out_path = Path(os.environ["RUNNER_TEMP"]) / "release-notes.md"
+
+          def git(*args: str) -> subprocess.CompletedProcess[str]:
+              return subprocess.run(
+                  ["git", "-C", "repo", *args],
+                  capture_output=True,
+                  text=True,
+              )
+
+          prev_res = git("describe", "--tags", "--abbrev=0", "--match", "v*", "HEAD^")
+          prev_tag = prev_res.stdout.strip() if prev_res.returncode == 0 else ""
+
+          obj_type = git("cat-file", "-t", f"refs/tags/{tag}").stdout.strip()
+          body = ""
+          if obj_type == "tag":
+              res = git("for-each-ref", "--format=%(contents)", f"refs/tags/{tag}")
+              if res.returncode == 0:
+                  body = res.stdout.strip()
+
+          if not body:
+              rev_range = f"{prev_tag}..HEAD" if prev_tag else "HEAD"
+              log_res = git("log", "--no-merges", "--format=- %s (%h)", rev_range)
+              commits = log_res.stdout.strip() if log_res.returncode == 0 else ""
+              body = "## Changes\n\n" + commits if commits else f"Release {tag}."
+
+          if prev_tag:
+              compare_url = f"https://github.com/{repo}/compare/{prev_tag}...{tag}"
+              if compare_url not in body:
+                  body = f"{body}\n\n**Full Changelog**: {compare_url}"
+
+          out_path.write_text(body + "\n", encoding="utf-8")
+          PY
 
       - name: Generate release-manifest.json
         run: |
@@ -295,15 +348,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.meta.outputs.tag }}
         run: |
           set -euo pipefail
-          TAG="${{ needs.meta.outputs.tag }}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release-assets/* --clobber
           else
             gh release create "$TAG" release-assets/* --verify-tag \
               --title "BlueKey $TAG" \
-              --generate-notes
+              --notes-file "$RUNNER_TEMP/release-notes.md"
           fi
 
       - name: Trigger bluekey-web-flasher sync & deploy
