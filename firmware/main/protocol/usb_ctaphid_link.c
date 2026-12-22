@@ -3,7 +3,7 @@
 #include "protocol/bluekey_status.h"
 #include <string.h>
 
-enum { REPORT_QUEUE = 16, KEEP_PROCESSING = 1, KEEP_TOUCH = 2 };
+enum { REPORT_QUEUE = 48, KEEP_PROCESSING = 1, KEEP_TOUCH = 2 };
 #define BROADCAST UINT32_MAX
 
 static struct { uint32_t id; int64_t used; } slots[USB_HID_CHANNEL_COUNT];
@@ -17,6 +17,8 @@ static struct {
     int64_t keepalive_at;
 } operation;
 static int64_t pending_keepalive_at;
+static uint32_t lock_cid;
+static int64_t lock_until;
 
 void usb_hid_link_send(uint32_t cid, uint8_t command, const uint8_t *data, size_t size)
 {
@@ -56,16 +58,11 @@ int usb_hid_link_slot(uint32_t cid)
     return -1;
 }
 
-bool usb_hid_link_slot_live(unsigned slot)
-{
-    return slot < USB_HID_CHANNEL_COUNT && slots[slot].id != 0;
-}
-
 static int choose_slot(void)
 {
     int selected = -1;
     for (unsigned i = 0; i < USB_HID_CHANNEL_COUNT; ++i) {
-        if (slots[i].id && (slots[i].id == input.cid || slots[i].id == operation.cid)) continue;
+        if (slots[i].id && (slots[i].id == input.cid || slots[i].id == operation.cid || slots[i].id == lock_cid)) continue;
         if (!slots[i].id) return (int)i;
         if (selected < 0 || slots[selected].used > slots[i].used) selected = (int)i;
     }
@@ -131,6 +128,9 @@ static void receive_report(const uint8_t report[USB_CTAPHID_REPORT_BYTES], int64
         event->cid = cid;
         return;
     }
+    if (lock_cid && now >= lock_until) lock_cid = 0;
+    if (lock_cid && lock_cid != cid)
+        return usb_hid_link_send_error(cid, BLUEKEY_FIDO_TRANSPORT_ERR_CHANNEL_BUSY);
     if (operation.cid || (input.cid && input.cid != cid))
         return usb_hid_link_send_error(cid, BLUEKEY_FIDO_TRANSPORT_ERR_CHANNEL_BUSY);
     if (frame.initial) {
@@ -155,15 +155,36 @@ void usb_hid_link_enqueue(const uint8_t report[USB_CTAPHID_REPORT_BYTES], unsign
 bool usb_hid_link_next(int64_t now, uint8_t bounded_command, size_t command_limit, usb_hid_link_event *event)
 {
     if (tail == head) return false;
+    unsigned pick = tail;
     if (input_ready()) {
-        /* A request waiting for the application gate can still be cancelled or resynced. */
-        const usb_ctaphid_frame next = usb_ctaphid_decode(reports[tail]);
-        if (next.cid != input.cid || (next.command != USB_HID_CANCEL && next.command != USB_HID_INIT))
-            return false;
+        /* A request waiting for the application gate can still be cancelled or resynced
+         * even if another channel enqueued a report ahead of it. */
+        bool found = false;
+        for (unsigned idx = tail; idx != head; idx = (idx + 1) % REPORT_QUEUE) {
+            const usb_ctaphid_frame next = usb_ctaphid_decode(reports[idx]);
+            if (next.cid == input.cid && (next.command == USB_HID_CANCEL || next.command == USB_HID_INIT)) {
+                pick = idx;
+                found = true;
+                break;
+            }
+        }
+        if (!found) return false;
     }
     uint8_t report[USB_CTAPHID_REPORT_BYTES];
-    memcpy(report, reports[tail], sizeof(report));
-    tail = (tail + 1) % REPORT_QUEUE;
+    memcpy(report, reports[pick], sizeof(report));
+    if (pick == tail) {
+        tail = (tail + 1) % REPORT_QUEUE;
+    } else {
+        /* Shift earlier queued entries forward by one slot to preserve order. */
+        unsigned cur = pick;
+        while (cur != tail) {
+            const unsigned prev = (cur + REPORT_QUEUE - 1) % REPORT_QUEUE;
+            memcpy(reports[cur], reports[prev], USB_CTAPHID_REPORT_BYTES);
+            report_epochs[cur] = report_epochs[prev];
+            cur = prev;
+        }
+        tail = (tail + 1) % REPORT_QUEUE;
+    }
     *event = (usb_hid_link_event){0};
     usb_hid_link_expire_input(now);
     receive_report(report, now, bounded_command, command_limit, event);
@@ -175,6 +196,8 @@ void usb_hid_link_reset(unsigned epoch)
     memset(slots, 0, sizeof(slots));
     memset(&input, 0, sizeof(input));
     pending_keepalive_at = 0;
+    lock_cid = 0;
+    lock_until = 0;
     while (tail != head && report_epochs[tail] != epoch) tail = (tail + 1) % REPORT_QUEUE;
 }
 
@@ -208,8 +231,8 @@ void usb_hid_link_end(void) { memset(&operation, 0, sizeof(operation)); }
 
 void usb_hid_link_touch_wait(bool waiting)
 {
+    if (operation.waiting != waiting) operation.keepalive_at = 0;
     operation.waiting = waiting;
-    if (waiting) operation.keepalive_at = 0;
 }
 
 bool usb_hid_link_cancelled(void) { return operation.cancelled || operation.resynchronized; }
@@ -236,11 +259,26 @@ void usb_hid_link_active_keepalive(int64_t now)
     operation.keepalive_at = now + 80000;
 }
 
-void usb_hid_link_pending_keepalive(int64_t now)
+void usb_hid_link_pending_keepalive(int64_t now, uint8_t keepalive_command)
 {
-    if (input_ready() && now >= pending_keepalive_at) {
+    if (input_ready() && input.command == keepalive_command && now >= pending_keepalive_at) {
         const uint8_t processing = KEEP_PROCESSING;
         usb_hid_link_send(input.cid, USB_HID_KEEPALIVE, &processing, 1);
         pending_keepalive_at = now + 80000;
     }
+}
+
+bool usb_hid_link_lock(uint32_t cid, uint8_t seconds, int64_t now)
+{
+    if (seconds > 10) return false;
+    if (lock_cid && now >= lock_until) lock_cid = 0;
+    if (lock_cid && lock_cid != cid) return false;
+    if (!seconds) {
+        lock_cid = 0;
+        lock_until = 0;
+    } else {
+        lock_cid = cid;
+        lock_until = now + (int64_t)seconds * 1000000;
+    }
+    return true;
 }

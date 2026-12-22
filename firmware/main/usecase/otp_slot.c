@@ -23,7 +23,6 @@ enum {
     CFGFLAG_SHORT_TICKET = 0x02,
     CFGFLAG_CHAL_HMAC = 0x22,
     CFGFLAG_HMAC_LT64 = 0x04,
-    CFGFLAG_STATIC_TICKET = 0x20,
     CFGFLAG_CHAL_BTN_TRIG = 0x08,
     CFGFLAG_KEYBOARD_UPDATE_MASK = 0x0c,
 };
@@ -81,7 +80,9 @@ bool bluekey_otp_slot_status(bool can_load, uint8_t *sequence, uint16_t *flags)
     *flags = 0;
     for (size_t i = 0; i < 2; ++i) {
         if (state.slots[i].mode != SLOT_MODE_EMPTY) *flags |= 1u << i;
-        if (state.slots[i].mode == SLOT_MODE_STATIC) *flags |= 4u << i;
+        if (state.slots[i].mode == SLOT_MODE_STATIC ||
+            (state.slots[i].mode == SLOT_MODE_HMAC && (state.slots[i].config_flags & CFGFLAG_CHAL_BTN_TRIG)))
+            *flags |= 4u << i;
     }
     return true;
 }
@@ -112,10 +113,11 @@ bool bluekey_otp_slot_program(unsigned index, const bluekey_otp_slot_programming
     slot->config_flags = in->config_flags;
     slot->extended_flags = in->extended_flags;
     if ((in->ticket_flags & TKTFLAG_CHAL_RESP) &&
-        (in->config_flags & CFGFLAG_CHAL_HMAC) == CFGFLAG_CHAL_HMAC) {
+        (in->config_flags & ~(CFGFLAG_HMAC_LT64 | CFGFLAG_CHAL_BTN_TRIG)) == CFGFLAG_CHAL_HMAC) {
         slot->mode = SLOT_MODE_HMAC;
         memcpy(slot->hmac_key, in->hmac_key, sizeof(slot->hmac_key));
-    } else if (in->config_flags & (CFGFLAG_SHORT_TICKET | CFGFLAG_STATIC_TICKET)) {
+    } else if (!(in->ticket_flags & TKTFLAG_CHAL_RESP) &&
+               (in->config_flags & ~CFGFLAG_KEYBOARD_UPDATE_MASK) == CFGFLAG_SHORT_TICKET) {
         slot->mode = SLOT_MODE_STATIC;
         size_t n = 0;
         while (n < sizeof(slot->scan_codes) && in->scan_codes[n]) ++n;
@@ -166,7 +168,8 @@ static bool static_slot_ready(unsigned slot_index)
 {
     if (bluekey_device_data_erase_pending() || !state_loaded || slot_index > 1 || bluekey_otp_slot_output_busy()) return false;
     const usb_otp_slot_config *s = &state.slots[slot_index];
-    return s->mode == SLOT_MODE_STATIC &&
+    return s->mode == SLOT_MODE_STATIC && !(s->ticket_flags & TKTFLAG_CHAL_RESP) &&
+           (s->config_flags & ~CFGFLAG_KEYBOARD_UPDATE_MASK) == CFGFLAG_SHORT_TICKET &&
            (s->scan_length || (s->ticket_flags & (TKTFLAG_TAB_FIRST | TKTFLAG_APPEND_TAB1 | TKTFLAG_APPEND_CR)));
 }
 
@@ -185,7 +188,8 @@ bool bluekey_otp_slot_queue_output(unsigned slot_index)
     type_len = p;
     output_state = (bluekey_keyboard_output){0};
     type_vault_grant = 0;
-    type_step_us = 6000;
+    const uint8_t pacing = s->config_flags & CFGFLAG_KEYBOARD_UPDATE_MASK;
+    type_step_us = pacing == 0x0c ? 40000 : pacing == 0x08 ? 20000 : pacing == 0x04 ? 10000 : 6000;
     output_state.next_at = platform_time_us();
     return true;
 }
@@ -254,6 +258,16 @@ bluekey_otp_output_event bluekey_otp_slot_next_output(int64_t now, bool connecte
         return BLUEKEY_OTP_OUTPUT_KEY;
     }
     if (now < output_state.next_at) return BLUEKEY_OTP_OUTPUT_IDLE;
+    if (now - output_state.next_at > INT64_C(2000000)) {
+        const bool release = output_state.key_down;
+        bluekey_otp_slot_reset_output();
+        if (release) {
+            output_state.key_down = true;
+            *scancode = 0;
+            return BLUEKEY_OTP_OUTPUT_KEY;
+        }
+        return BLUEKEY_OTP_OUTPUT_RESET;
+    }
     *scancode = output_state.key_down ? 0 : type_queue[output_state.index];
     return BLUEKEY_OTP_OUTPUT_KEY;
 }

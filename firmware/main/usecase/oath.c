@@ -184,13 +184,14 @@ bluekey_result oath_set_access(bool authorized, const uint8_t *key)
     if (rc == BLUEKEY_OK && RANDOM_ARRAY(previous.operation) != BLUEKEY_OK) rc = BLUEKEY_ERR_CRYPTO_OPERATION_FAILED;
     if (rc != BLUEKEY_OK) goto done;
     memcpy(next.operation, previous.operation, sizeof(next.operation));
-    /* A failed publish can still have written the file. Never discard OLD
-       based only on a failed write to NEW; boot inspects both records. */
-    changing = true;
-    revoke();
     rc = oath_change_create(false, &previous);
     if (rc == BLUEKEY_OK) rc = oath_change_create(true, &next);
-    if (rc == BLUEKEY_OK) rc = resume_change();
+    /* A failed write may have published either record. Resolve it exactly
+       as on boot before allowing any further access to either bank. */
+    changing = true;
+    revoke();
+    const bluekey_result recovered = resume_change();
+    if (recovered != BLUEKEY_OK || rc == BLUEKEY_OK) rc = recovered;
 done:
     mbedtls_platform_zeroize(&active, sizeof(active));
     mbedtls_platform_zeroize(&previous, sizeof(previous));
@@ -256,7 +257,7 @@ static bluekey_result save(bool authorized, const vault_entry_id *target, const 
     bool replace_by_name, vault_entry_id *saved)
 {
     if (!data || !data->seed_length || data->seed_length > TOTP_SEED_MAX || data->algorithm > TOTP_SHA512 ||
-        (data->digits != 6 && data->digits != 8) || data->period_seconds < 15 || data->period_seconds > 120)
+        data->digits < 6 || data->digits > 8 || data->period_seconds < 15 || data->period_seconds > 120)
         return BLUEKEY_ERR_INVALID_ARGUMENT;
     vault_item_key key = {0};
     vault_record_context ctx;
@@ -375,7 +376,7 @@ static void oath_counter_from_step(uint64_t step, uint8_t counter[OATH_CHALLENGE
 
 static bool oath_format_truncated(const uint8_t truncated[4], uint8_t digits, char *out, size_t capacity)
 {
-    if (!truncated || !out || (digits != 6 && digits != 8) || capacity < (size_t)digits + 1) return false;
+    if (!truncated || !out || digits < 6 || digits > 8 || capacity < (size_t)digits + 1) return false;
     uint32_t value = (uint32_t)truncated[0] << 24 | (uint32_t)truncated[1] << 16 |
                      (uint32_t)truncated[2] << 8 | truncated[3];
     out[digits] = '\0';

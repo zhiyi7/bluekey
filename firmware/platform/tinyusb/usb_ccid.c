@@ -9,19 +9,20 @@
 static uint8_t receive_packet[CCID_PACKET_BYTES], input[CCID_MESSAGE_BYTES], output[CCID_MESSAGE_BYTES];
 static uint8_t notification[] = {0x50, 0x03};
 static uint8_t port;
-static bool configured, powered, send_zlp;
+static bool configured, powered, send_zlp, retry_out;
+static int abort_sequence = -1;
 static bluekey_ccid_ingress rx;
 static bool frame_pending, pending_malformed, link_loss_pending;
 static unsigned link_epoch;
 
 bool usb_ccid_card_active(void)
 {
-    return configured && powered;
+    return configured && powered && abort_sequence < 0;
 }
 
 bool usb_ccid_pending(void)
 {
-    return frame_pending || link_loss_pending;
+    return frame_pending || link_loss_pending || retry_out;
 }
 
 static void power_off(void)
@@ -32,13 +33,15 @@ static void power_off(void)
 
 static bool arm_out(void)
 {
-    return usb_endpoint_transfer(port, CCID_OUT, receive_packet, sizeof(receive_packet));
+    retry_out = !usb_endpoint_transfer(port, CCID_OUT, receive_packet, sizeof(receive_packet));
+    return true; /* A failed submission will be retried by the worker. */
 }
 
 static void reset(uint8_t rhport)
 {
     (void)rhport;
-    configured = send_zlp = false;
+    configured = send_zlp = retry_out = false;
+    abort_sequence = -1;
     frame_pending = false;
     ++link_epoch;
     power_off();
@@ -56,7 +59,7 @@ static void notify_slot(void)
         usb_endpoint_transfer(port, CCID_INTERRUPT, notification, sizeof(notification));
 }
 
-void usb_ccid_suspend(void) { power_off(); }
+void usb_ccid_suspend(void) { abort_sequence = -1; power_off(); }
 void usb_ccid_resume(void) { notify_slot(); }
 
 static uint16_t open_interface(uint8_t rhport, const tusb_desc_interface_t *interface, uint16_t available)
@@ -79,7 +82,20 @@ static uint16_t open_interface(uint8_t rhport, const tusb_desc_interface_t *inte
 
 static bool control(uint8_t rhport, uint8_t stage, const tusb_control_request_t *request)
 {
-    (void)rhport; (void)stage; (void)request;
+    /* USB CCID 1.1 §5.3.1: ABORT (bRequest = 0x01) */
+    if (request->bmRequestType_bit.type == TUSB_REQ_TYPE_CLASS &&
+        request->bmRequestType_bit.recipient == TUSB_REQ_RCPT_INTERFACE &&
+        request->bRequest == 0x01) {
+        if (stage == CONTROL_STAGE_SETUP) {
+            if (request->bmRequestType != 0x21 || request->wIndex != CCID_INTERFACE ||
+                request->wLength || (request->wValue & 0xffu)) return false;
+            if (!tud_control_status(rhport, request)) return false;
+            abort_sequence = request->wValue >> 8;
+            link_loss_pending = true; /* Revoke grants and discard APDU continuations under the gate. */
+            return true;
+        }
+        return true;
+    }
     return false;
 }
 
@@ -100,17 +116,21 @@ bool usb_ccid_take_link_loss(void)
 
 bool usb_ccid_take(usb_ccid_frame *frame)
 {
+    if (configured && retry_out && usb_endpoint_ready(port, CCID_OUT)) arm_out();
     if (!frame_pending) return false;
     frame_pending = false;
     rx.discard = false;
     *frame = (usb_ccid_frame){.input = input, .output = output, .powered = &powered,
-        .malformed = pending_malformed, .epoch = link_epoch};
+        .malformed = pending_malformed, .abort_sequence = &abort_sequence, .epoch = link_epoch};
     return true;
 }
 
 void usb_ccid_complete(const usb_ccid_frame *frame, size_t length)
 {
-    if (!configured || frame->epoch != link_epoch) return;
+    if (!configured || frame->epoch != link_epoch) {
+        if (!configured || !frame_pending) mbedtls_platform_zeroize(output, sizeof(output));
+        return;
+    }
     mbedtls_platform_zeroize(input, rx.used);
     rx = (bluekey_ccid_ingress){0};
     if (length && length <= sizeof(output)) {

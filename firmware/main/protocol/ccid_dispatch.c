@@ -3,6 +3,8 @@
 #include "protocol/ccid_dispatch.h"
 #include "protocol/ccid_apdu.h"
 #include "auth/ccid_access.h"
+#include "mbedtls/platform_util.h"
+#include <string.h>
 
 #if defined(BLUEKEY_USB_OATH) || defined(BLUEKEY_OATH_FIXTURE) || defined(BLUEKEY_PIV_FIXTURE) || defined(BLUEKEY_OPENPGP_FIXTURE) || defined(BLUEKEY_USB_PIV) || defined(BLUEKEY_USB_OPENPGP)
 #include "protocol/usb_device.h"
@@ -20,8 +22,35 @@
 #include "protocol/openpgp_apdu.h"
 #endif
 
+#ifdef BLUEKEY_CARD_APPS
+enum { CCID_CHAIN_MAX = 3200, CCID_RESP_MAX = 3200 };
+static uint8_t ccid_chain_buf[CCID_CHAIN_MAX];
+static size_t ccid_chain_len;
+static uint8_t ccid_chain_ins, ccid_chain_p1, ccid_chain_p2;
+static bool ccid_chain_active;
+static uint8_t ccid_resp_buf[CCID_RESP_MAX];
+static size_t ccid_resp_len, ccid_resp_offset;
+
+static void clear_apdu_buffers(void)
+{
+    if (ccid_chain_active || ccid_chain_len) {
+        mbedtls_platform_zeroize(ccid_chain_buf, sizeof(ccid_chain_buf));
+        ccid_chain_len = 0;
+        ccid_chain_active = false;
+    }
+    if (ccid_resp_len || ccid_resp_offset) {
+        mbedtls_platform_zeroize(ccid_resp_buf, sizeof(ccid_resp_buf));
+        ccid_resp_len = 0;
+        ccid_resp_offset = 0;
+    }
+}
+#endif
+
 static void reset_card_sessions(void)
 {
+#ifdef BLUEKEY_CARD_APPS
+    clear_apdu_buffers();
+#endif
     bluekey_ccid_reset_selection();
 #if defined(BLUEKEY_OATH_FIXTURE) || defined(BLUEKEY_USB_OATH)
     usb_ccid_oath_reset();
@@ -48,10 +77,14 @@ size_t bluekey_ccid_dispatch_apdu(const uint8_t *input, size_t length, uint8_t *
     if (capacity < 2) return 0;
 #ifdef BLUEKEY_CARD_APPS
     smartcard_apdu request;
-    if (!smartcard_apdu_parse(input, length, &request)) return bluekey_ccid_write_status(data, 0, BLUEKEY_APDU_SW_WRONG_LENGTH);
+    if (!smartcard_apdu_parse(input, length, &request)) {
+        clear_apdu_buffers();
+        return bluekey_ccid_write_status(data, 0, BLUEKEY_APDU_SW_WRONG_LENGTH);
+    }
     const uint16_t enabled = bluekey_settings_usb_enabled_apps();
     const bluekey_ccid_select select = bluekey_ccid_decode_select(&request);
     if (select != BLUEKEY_CCID_NO_SELECT) {
+        clear_apdu_buffers();
 #if defined(BLUEKEY_OATH_FIXTURE) || defined(BLUEKEY_USB_OATH)
         /* A direct re-selection on the powered card belongs to OATH. It
          * refreshes its own selection without resetting the card session. */
@@ -78,11 +111,73 @@ size_t bluekey_ccid_dispatch_apdu(const uint8_t *input, size_t length, uint8_t *
     const bluekey_ccid_app app = bluekey_ccid_current_app();
     if (!bluekey_ccid_app_enabled(app, enabled)) {
         if (app != BLUEKEY_CCID_DEFAULT) reset_card_sessions();
-#if !defined(BLUEKEY_OATH_FIXTURE) && !defined(BLUEKEY_USB_OATH)
         if (app == BLUEKEY_CCID_DEFAULT)
             return bluekey_ccid_write_status(data, 0, request.command == 0xa4 ? BLUEKEY_APDU_SW_FILE_OR_APP_NOT_FOUND : BLUEKEY_APDU_SW_INSTRUCTION_NOT_SUPPORTED);
-#endif
         return bluekey_ccid_write_status(data, 0, BLUEKEY_APDU_SW_FILE_OR_APP_NOT_FOUND);
+    }
+    /* ISO 7816-4 GET RESPONSE (INS=0xC0) for pending chunked response. */
+    if ((app == BLUEKEY_CCID_PIV || app == BLUEKEY_CCID_OPENPGP) &&
+        !request.cla && request.command == 0xc0 && !request.p1 && !request.p2 && !request.length &&
+        ccid_resp_offset < ccid_resp_len) {
+        size_t chunk = ccid_resp_len - ccid_resp_offset;
+        size_t limit = capacity - 2;
+        if (request.le && request.le < limit) limit = request.le;
+        if (limit > 256) limit = 256;
+        if (chunk > limit) chunk = limit;
+        memcpy(data, ccid_resp_buf + ccid_resp_offset, chunk);
+        ccid_resp_offset += chunk;
+        const size_t remaining = ccid_resp_len - ccid_resp_offset;
+        if (!remaining) {
+            mbedtls_platform_zeroize(ccid_resp_buf, sizeof(ccid_resp_buf));
+            ccid_resp_len = ccid_resp_offset = 0;
+            return bluekey_ccid_write_status(data, chunk, BLUEKEY_APDU_SW_OK);
+        }
+        const uint8_t sw2 = remaining > 0xff ? 0x00 : (uint8_t)remaining;
+        return bluekey_ccid_write_status(data, chunk, (uint16_t)(BLUEKEY_APDU_SW_RESPONSE_MORE | sw2));
+    }
+    if (ccid_resp_len || ccid_resp_offset) {
+        mbedtls_platform_zeroize(ccid_resp_buf, sizeof(ccid_resp_buf));
+        ccid_resp_len = ccid_resp_offset = 0;
+    }
+    /* OATH retains its own response pagination but accepts chained input. */
+    if (app != BLUEKEY_CCID_MANAGEMENT && request.cla == 0x10) {
+        if (!request.length || request.le || request.command == 0xc0) {
+            clear_apdu_buffers();
+            return bluekey_ccid_write_status(data, 0, BLUEKEY_APDU_SW_WRONG_LENGTH);
+        }
+        if (!ccid_chain_active) {
+            ccid_chain_active = true;
+            ccid_chain_len = 0;
+            ccid_chain_ins = request.command;
+            ccid_chain_p1 = request.p1;
+            ccid_chain_p2 = request.p2;
+        } else if (request.command != ccid_chain_ins || request.p1 != ccid_chain_p1 || request.p2 != ccid_chain_p2) {
+            clear_apdu_buffers();
+            return bluekey_ccid_write_status(data, 0, BLUEKEY_APDU_SW_CONDITIONS_NOT_SATISFIED);
+        }
+        if (request.length > sizeof(ccid_chain_buf) - ccid_chain_len) {
+            clear_apdu_buffers();
+            return bluekey_ccid_write_status(data, 0, BLUEKEY_APDU_SW_WRONG_LENGTH);
+        }
+        if (request.length) {
+            memcpy(ccid_chain_buf + ccid_chain_len, request.data, request.length);
+            ccid_chain_len += request.length;
+        }
+        return bluekey_ccid_write_status(data, 0, BLUEKEY_APDU_SW_OK);
+    }
+    if (ccid_chain_active) {
+        if (request.cla || request.command != ccid_chain_ins || request.p1 != ccid_chain_p1 || request.p2 != ccid_chain_p2 ||
+            request.length > sizeof(ccid_chain_buf) - ccid_chain_len) {
+            clear_apdu_buffers();
+            return bluekey_ccid_write_status(data, 0, BLUEKEY_APDU_SW_WRONG_LENGTH);
+        }
+        if (request.length) {
+            memcpy(ccid_chain_buf + ccid_chain_len, request.data, request.length);
+            ccid_chain_len += request.length;
+        }
+        request.data = ccid_chain_buf;
+        request.length = ccid_chain_len;
+        ccid_chain_active = false;
     }
     switch (app) {
     case BLUEKEY_CCID_MANAGEMENT:
@@ -98,17 +193,53 @@ size_t bluekey_ccid_dispatch_apdu(const uint8_t *input, size_t length, uint8_t *
         default:
             return bluekey_ccid_write_status(data, 0, BLUEKEY_APDU_SW_INSTRUCTION_NOT_SUPPORTED);
         }
-#if defined(BLUEKEY_PIV_FIXTURE) || defined(BLUEKEY_USB_PIV)
+#if defined(BLUEKEY_PIV_FIXTURE) || defined(BLUEKEY_USB_PIV) || defined(BLUEKEY_OPENPGP_FIXTURE) || defined(BLUEKEY_USB_OPENPGP)
     case BLUEKEY_CCID_PIV:
-        return usb_ccid_piv_apdu(&request, data, capacity);
+    case BLUEKEY_CCID_OPENPGP: {
+        const size_t caller_limit = (request.le && request.le < capacity - 2) ? request.le : (capacity - 2);
+        smartcard_apdu full_req = request;
+        /* GET CHALLENGE consumes Le as an input, not just a response limit. */
+        if (app != BLUEKEY_CCID_OPENPGP || request.command != 0x84) full_req.le = 0;
+        size_t total = 0;
+#if defined(BLUEKEY_PIV_FIXTURE) || defined(BLUEKEY_USB_PIV)
+        if (app == BLUEKEY_CCID_PIV) total = usb_ccid_piv_apdu(&full_req, ccid_resp_buf, sizeof(ccid_resp_buf));
 #endif
 #if defined(BLUEKEY_OPENPGP_FIXTURE) || defined(BLUEKEY_USB_OPENPGP)
-    case BLUEKEY_CCID_OPENPGP:
-        return usb_ccid_openpgp_apdu(&request, data, capacity);
+        if (app == BLUEKEY_CCID_OPENPGP) total = usb_ccid_openpgp_apdu(&full_req, ccid_resp_buf, sizeof(ccid_resp_buf));
+#endif
+        if (ccid_chain_len) {
+            mbedtls_platform_zeroize(ccid_chain_buf, sizeof(ccid_chain_buf));
+            ccid_chain_len = 0;
+        }
+        if (total < 2) {
+            mbedtls_platform_zeroize(ccid_resp_buf, sizeof(ccid_resp_buf));
+            return 0;
+        }
+        const uint16_t sw = (uint16_t)(((uint16_t)ccid_resp_buf[total - 2] << 8) | ccid_resp_buf[total - 1]);
+        const size_t payload_len = total - 2;
+        if (sw == BLUEKEY_APDU_SW_OK && payload_len > caller_limit) {
+            memcpy(data, ccid_resp_buf, caller_limit);
+            ccid_resp_len = payload_len;
+            ccid_resp_offset = caller_limit;
+            const size_t remaining = payload_len - caller_limit;
+            const uint8_t sw2 = remaining > 0xff ? 0x00 : (uint8_t)remaining;
+            return bluekey_ccid_write_status(data, caller_limit, (uint16_t)(BLUEKEY_APDU_SW_RESPONSE_MORE | sw2));
+        }
+        if (total > capacity) {
+            mbedtls_platform_zeroize(ccid_resp_buf, sizeof(ccid_resp_buf));
+            return bluekey_ccid_write_status(data, 0, BLUEKEY_APDU_SW_WRONG_LENGTH);
+        }
+        memcpy(data, ccid_resp_buf, total);
+        mbedtls_platform_zeroize(ccid_resp_buf, sizeof(ccid_resp_buf));
+        return total;
+    }
 #endif
 #if defined(BLUEKEY_OATH_FIXTURE) || defined(BLUEKEY_USB_OATH)
-    case BLUEKEY_CCID_DEFAULT:
-        return usb_ccid_oath_run(&request, data, capacity);
+    case BLUEKEY_CCID_DEFAULT: {
+        const size_t size = usb_ccid_oath_run(&request, data, capacity);
+        clear_apdu_buffers();
+        return size;
+    }
 #endif
     default:
         break;

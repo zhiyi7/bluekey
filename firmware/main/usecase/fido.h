@@ -57,6 +57,8 @@ uint32_t fido_catalog_revision(void);
 bluekey_result fido_read_config(fido_config_data *out);
 bluekey_result fido_toggle_always_uv(void);
 bluekey_result fido_update_pin_policy(uint8_t minimum_or_zero, bool force_change);
+bluekey_result fido_update_pin_policy_ex(uint8_t minimum_or_zero, bool force_change,
+    const uint8_t (*rp_hashes)[32], uint8_t rp_count, bool update_rps);
 bluekey_result fido_read_large_blob(uint8_t *out, size_t capacity, size_t *length);
 
 enum { FIDO_U2F_HANDLE_BYTES = 60, FIDO_U2F_CERT_MAX = 320, FIDO_U2F_SIGNATURE_MAX = 72 };
@@ -72,6 +74,7 @@ typedef struct {
 } fido_u2f_assertion;
 bluekey_result fido_u2f_register(const uint8_t app[32], const uint8_t challenge[32],
     fido_u2f_registration *out);
+bluekey_result fido_u2f_next_counter(uint8_t out[4]);
 bluekey_result fido_u2f_check(const uint8_t app[32], const uint8_t handle[FIDO_U2F_HANDLE_BYTES]);
 bluekey_result fido_u2f_authenticate(const uint8_t app[32], const uint8_t challenge[32],
     const uint8_t handle[FIDO_U2F_HANDLE_BYTES], bool touched, fido_u2f_assertion *out);

@@ -27,6 +27,7 @@ typedef struct {
 bool bluekey_usb_otp_decode_config(const uint8_t payload[52], bool allow_erase,
                                   bluekey_usb_otp_config *out);
 size_t bluekey_usb_otp_challenge_length(const uint8_t payload[64], bool short_padded);
+uint16_t bluekey_usb_otp_request_checksum(const uint8_t *data, size_t length);
 uint16_t bluekey_usb_otp_response_checksum(const uint8_t *data, size_t length);
 
 enum { BLUEKEY_USB_OTP_PAYLOAD_BYTES = 64 };

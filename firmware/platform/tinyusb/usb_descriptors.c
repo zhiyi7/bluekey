@@ -10,7 +10,8 @@
 enum { OUT = 0x01, IN = 0x81, OTP_IN = 0x84 };
 
 // Card-enabled builds switch to the CCID USB profile from the active identity config.
-#if defined(BLUEKEY_USB_OATH) || defined(BLUEKEY_OATH_FIXTURE) || defined(BLUEKEY_PIV_FIXTURE) || defined(BLUEKEY_OPENPGP_FIXTURE)
+#if defined(BLUEKEY_USB_OATH) || defined(BLUEKEY_USB_PIV) || defined(BLUEKEY_USB_OPENPGP) || \
+    defined(BLUEKEY_OATH_FIXTURE) || defined(BLUEKEY_PIV_FIXTURE) || defined(BLUEKEY_OPENPGP_FIXTURE)
 #define BLUEKEY_USB_CCID_PROFILE 1
 #endif
 
@@ -50,7 +51,7 @@ static const uint8_t otp_reports[] = {
     0x95, 0x05, 0x75, 0x01, 0x05, 0x08, 0x19, 0x01, 0x29, 0x05, 0x91, 0x02,             // LEDs
     0x95, 0x01, 0x75, 0x03, 0x91, 0x01,                                                 // LED pad
     0x95, 0x06, 0x75, 0x08, 0x15, 0x00, 0x25, 0x65, 0x05, 0x07, 0x19, 0x00, 0x29, 0x65, 0x81, 0x00, // Keys
-    0x09, 0x03, 0x75, 0x08, 0x95, 0x08, 0xb1, 0x02,                                     // 8-byte Feature Report
+    0x15, 0x00, 0x26, 0xff, 0x00, 0x09, 0x03, 0x75, 0x08, 0x95, 0x08, 0xb1, 0x02,       // 8-byte Feature Report
     0xc0
 };
 #endif
@@ -64,6 +65,10 @@ static const uint8_t configuration[] = {
     TUD_CONFIG_DESCRIPTOR(1, 2, 0, TUD_CONFIG_DESC_LEN + TUD_HID_INOUT_DESC_LEN + CCID_DESCRIPTOR_BYTES, 0, 100),
     TUD_HID_INOUT_DESCRIPTOR(0, 0, HID_ITF_PROTOCOL_NONE, sizeof(reports), OUT, IN, 64, 1),
     BLUEKEY_CCID_DESCRIPTOR
+#elif defined(BLUEKEY_USB_OTP)
+    TUD_CONFIG_DESCRIPTOR(1, 2, 0, TUD_CONFIG_DESC_LEN + TUD_HID_INOUT_DESC_LEN + TUD_HID_DESC_LEN, 0, 100),
+    TUD_HID_INOUT_DESCRIPTOR(0, 0, HID_ITF_PROTOCOL_NONE, sizeof(reports), OUT, IN, 64, 1),
+    TUD_HID_DESCRIPTOR(1, 0, HID_ITF_PROTOCOL_KEYBOARD, sizeof(otp_reports), OTP_IN, 8, 10)
 #else
     TUD_CONFIG_DESCRIPTOR(1, 1, 0, TUD_CONFIG_DESC_LEN + TUD_HID_INOUT_DESC_LEN, 0, 100),
     TUD_HID_INOUT_DESCRIPTOR(0, 0, HID_ITF_PROTOCOL_NONE, sizeof(reports), OUT, IN, 64, 1)
@@ -122,6 +127,8 @@ const uint16_t *tud_descriptor_string_cb(uint8_t index, uint16_t langid)
         default: return NULL;
     }
     size_t count = strlen(value);
+    const size_t max_chars = (sizeof(descriptor) / sizeof(descriptor[0])) - 1;
+    if (count > max_chars) count = max_chars;
     descriptor[0] = (TUSB_DESC_STRING << 8) | (2 + 2 * count);
     for (size_t i = 0; i < count; i++) descriptor[i + 1] = (uint8_t)value[i];
     return descriptor;

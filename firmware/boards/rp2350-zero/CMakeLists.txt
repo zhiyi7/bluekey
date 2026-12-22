@@ -73,7 +73,8 @@ if(BLUEKEY_OPENPGP_FIXTURE)
     target_sources(bluekey_rp2350_zero PRIVATE "../../fixtures/rp2350-zero/usb_openpgp_fixture.c")
     target_compile_definitions(bluekey_rp2350_zero PRIVATE BLUEKEY_OPENPGP_FIXTURE=1)
 endif()
-if(BLUEKEY_DISABLE_USB_BOOTSEL)
+# Never compile the host-triggered ROM path into a daily image.
+if(BLUEKEY_DISABLE_USB_BOOTSEL OR NOT bluekey_fixture)
     target_compile_definitions(bluekey_rp2350_zero PRIVATE BLUEKEY_DISABLE_USB_BOOTSEL=1)
 endif()
 target_include_directories(bluekey_rp2350_zero PRIVATE

@@ -10,6 +10,7 @@ enum {
 };
 void bluekey_ctap_token_clear(void);
 void bluekey_ctap_token_revoke_grants(void);
+uint32_t bluekey_ctap_token_revision(void);
 uint32_t bluekey_ctap_token_owner(void);
 int64_t bluekey_ctap_token_deadline(void);
 bool bluekey_ctap_token_is_mac(void);

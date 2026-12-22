@@ -55,23 +55,25 @@ static bluekey_result write_state(const char *path, const uint8_t *data, size_t 
 
 bool pin_check_record_valid(const pin_check_record *check)
 {
-    return check && valid_area(check->area) && check->envelope_length == CHECK_SIZE;
+    return check && (!check->code_points || (check->code_points >= 4 && check->code_points <= 63)) && valid_area(check->area) && check->envelope_length == CHECK_SIZE;
 }
 
 static void encode_check(const pin_check_record *check, uint8_t wire[CHECK_WIRE_SIZE])
 {
-    wire[0] = PIN_FORMAT;
+    /* Version 2 stores the code point count in place of the constant size. */
+    wire[0] = check->code_points ? 2 : PIN_FORMAT;
     wire[1] = (uint8_t)check->area;
-    wire[2] = CHECK_SIZE;
+    wire[2] = check->code_points ? check->code_points : CHECK_SIZE;
     memcpy(wire + 3, check->encrypted_check, CHECK_SIZE);
 }
 
 static bluekey_result decode_check(const uint8_t wire[CHECK_WIRE_SIZE], pin_check_record *out)
 {
     const vault_item_area area = (vault_item_area)wire[1];
-    if (wire[0] != PIN_FORMAT || !valid_area(area) || wire[2] != CHECK_SIZE)
+    const bool legacy = wire[0] == PIN_FORMAT && wire[2] == CHECK_SIZE;
+    if (!valid_area(area) || (!legacy && (wire[0] != 2 || wire[2] < 4 || wire[2] > 63)))
         return BLUEKEY_ERR_PIN_CHECK_RECORD_INVALID;
-    *out = (pin_check_record){.area = area, .envelope_length = CHECK_SIZE};
+    *out = (pin_check_record){.area = area, .code_points = legacy ? 0 : wire[2], .envelope_length = CHECK_SIZE};
     memcpy(out->encrypted_check, wire + 3, CHECK_SIZE);
     return BLUEKEY_OK;
 }

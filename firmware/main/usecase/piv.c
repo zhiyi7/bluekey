@@ -79,6 +79,7 @@ static bluekey_piv_credential_result change_credential(bool puk, bool unblock,
         --*retries;
         if (piv_state_upsert(&row) == BLUEKEY_OK)
             result = credential(BLUEKEY_PIV_CREDENTIAL_RETRY, *retries);
+        if (!puk) result.pin_effect = BLUEKEY_PIV_PIN_GRANT_DROP;
         goto done;
     }
     *retries = BLUEKEY_PIV_MAX_RETRIES;
@@ -111,7 +112,7 @@ static uint8_t pin_policy(uint8_t slot, uint8_t policy)
 static uint8_t touch_policy(uint8_t policy)
 { return policy >= BLUEKEY_PIV_TOUCH_NEVER && policy <= BLUEKEY_PIV_TOUCH_CACHED ? policy : BLUEKEY_PIV_TOUCH_NEVER; }
 
-static bluekey_result read_key(uint8_t slot, piv_slot_policy *policy, bluekey_p256_key *key)
+static bluekey_result read_key(uint8_t slot, bool agreement, piv_slot_policy *policy, bluekey_p256_key *key)
 {
     vault_item_key record_key = {0};
     const vault_record_context ctx = {.record_key = &record_key};
@@ -122,7 +123,7 @@ static bluekey_result read_key(uint8_t slot, piv_slot_policy *policy, bluekey_p2
         if (blob.algorithm != BLUEKEY_PIV_P256 || blob.length != sizeof(blob.bytes))
             rc = BLUEKEY_ERR_RECORD_FORMAT_INVALID;
         else rc = bluekey_crypto_result(bluekey_p256_key_import(key,
-            bluekey_piv_key_management_slot(slot) ? BK_P256_DERIVE : BK_P256_SIGN_HASH, blob.bytes, sizeof(blob.bytes)));
+            agreement ? BK_P256_DERIVE : BK_P256_SIGN_HASH, blob.bytes, sizeof(blob.bytes)));
     }
     mbedtls_platform_zeroize(&blob, sizeof(blob));
     mbedtls_platform_zeroize(&record_key, sizeof(record_key));
@@ -150,7 +151,7 @@ bluekey_result bluekey_piv_get_metadata(uint8_t slot, bluekey_piv_metadata *out)
     if (!piv_slot_id_valid(slot)) return BLUEKEY_ERR_PIV_SLOT_NOT_FOUND;
     bluekey_p256_key key = {0};
     piv_slot_policy policy;
-    bluekey_result rc = read_key(slot, &policy, &key);
+    bluekey_result rc = read_key(slot, false, &policy, &key);
     if (rc == BLUEKEY_OK) {
         out->origin = policy.origin;
         out->pin_policy = pin_policy(slot, policy.pin_policy);
@@ -241,14 +242,14 @@ bluekey_result bluekey_piv_import(uint8_t slot, uint8_t pin, uint8_t touch_value
 
 bluekey_result bluekey_piv_prepare_key_use(uint8_t slot, bool agreement, bluekey_piv_key_use *use)
 {
-    if (!use || !piv_slot_id_valid(slot) || agreement != bluekey_piv_key_management_slot(slot))
+    if (!use || !piv_slot_id_valid(slot) || (agreement && !bluekey_piv_key_management_slot(slot)))
         return BLUEKEY_ERR_INVALID_ARGUMENT;
     *use = (bluekey_piv_key_use){.agreement = agreement};
     piv_slot_policy policy;
     piv_storage_state state = {0};
     bluekey_result rc = state_read(&state);
     mbedtls_platform_zeroize(&state, sizeof(state));
-    if (rc == BLUEKEY_OK) rc = read_key(slot, &policy, &use->key);
+    if (rc == BLUEKEY_OK) rc = read_key(slot, agreement, &policy, &use->key);
     if (rc != BLUEKEY_OK) {
         bluekey_p256_key_clear(&use->key);
         return rc;
@@ -272,6 +273,11 @@ bluekey_result bluekey_piv_finish_key_use(bluekey_piv_key_use *use, const uint8_
     return rc;
 }
 
+bluekey_result bluekey_piv_resume_move(bool writable)
+{
+    return piv_move_recover(writable);
+}
+
 static bluekey_result move_slot(const vault_record_context *ctx, uint8_t from, uint8_t to)
 {
     bool occupied;
@@ -282,13 +288,17 @@ static bluekey_result move_slot(const vault_record_context *ctx, uint8_t from, u
     size_t length = 0;
     rc = piv_certificate_find_unique(ctx, from, cert, PIV_CERT_MAX, &length);
     if (rc == BLUEKEY_ERR_PIV_CERTIFICATE_NOT_FOUND) { length = 0; rc = BLUEKEY_OK; }
+    /* A missing source must not publish a journal that cannot recover. */
+    piv_slot_key source;
+    piv_slot_policy policy;
+    if (rc == BLUEKEY_OK) rc = piv_slot_key_find_unique(ctx, from, &source, &policy);
+    mbedtls_platform_zeroize(&source, sizeof(source));
+    if (rc == BLUEKEY_OK) rc = piv_move_mark(ctx, from, to, false);
     if (rc == BLUEKEY_OK) rc = piv_slot_key_copy(ctx, from, to);
-    if (rc == BLUEKEY_OK && length && piv_certificate_upsert(ctx, to, cert, length) != BLUEKEY_OK)
-        rc = BLUEKEY_ERR_PIV_DESTINATION_CERTIFICATE_COMMIT_INCOMPLETE;
-    if (rc == BLUEKEY_OK && length && piv_certificate_delete(ctx, from) != BLUEKEY_OK)
-        rc = BLUEKEY_ERR_PIV_MOVE_SOURCE_CLEANUP_INCOMPLETE;
-    if (rc == BLUEKEY_OK && piv_slot_key_delete(ctx, from) != BLUEKEY_OK)
-        rc = BLUEKEY_ERR_PIV_MOVE_SOURCE_CLEANUP_INCOMPLETE;
+    if (rc == BLUEKEY_OK && length) rc = piv_certificate_upsert(ctx, to, cert, length);
+    if (rc == BLUEKEY_OK) rc = piv_move_mark(ctx, from, to, true);
+    const bluekey_result cleanup = piv_move_recover(true);
+    if (cleanup != BLUEKEY_OK) rc = cleanup;
     mbedtls_platform_zeroize(cert, PIV_CERT_MAX);
     free(cert);
     return rc;

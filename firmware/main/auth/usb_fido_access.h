@@ -7,6 +7,7 @@
 bool usb_fido_u2f_admitted(bool enabled, bool vault_available, bool reset_in_progress);
 bool usb_management_bootloader_admitted(bool reset_in_progress);
 bool usb_fido_device_info_ready(void);
+uint16_t usb_fido_advertised_apps(void);
 bool usb_fido_cbor_admitted(void);
 bool usb_fido_u2f_request_admitted(void);
 bool usb_management_enter_bootloader(void);

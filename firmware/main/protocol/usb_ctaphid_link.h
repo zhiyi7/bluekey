@@ -2,7 +2,7 @@
 #include "protocol/usb_ctaphid.h"
 
 enum {
-    USB_HID_PING = 0x81, USB_HID_MSG = 0x83, USB_HID_INIT = 0x86, USB_HID_WINK = 0x88,
+    USB_HID_PING = 0x81, USB_HID_MSG = 0x83, USB_HID_LOCK = 0x84, USB_HID_INIT = 0x86, USB_HID_WINK = 0x88,
     USB_HID_CBOR = 0x90, USB_HID_CANCEL = 0x91, USB_HID_KEEPALIVE = 0xbb, USB_HID_ERROR = 0xbf,
     USB_HID_CHANNEL_COUNT = 8, USB_HID_INIT_REPLY_BYTES = 17
 };
@@ -31,7 +31,6 @@ void usb_hid_link_enqueue(const uint8_t report[USB_CTAPHID_REPORT_BYTES], unsign
 bool usb_hid_link_next(int64_t now, uint8_t bounded_command, size_t command_limit, usb_hid_link_event *event);
 void usb_hid_link_reset(unsigned epoch);
 int usb_hid_link_slot(uint32_t cid);
-bool usb_hid_link_slot_live(unsigned slot);
 
 bool usb_hid_link_peek(usb_hid_message *message);
 bool usb_hid_link_take(usb_hid_message *message);
@@ -46,7 +45,8 @@ bool usb_hid_link_resynchronized(void);
 void usb_hid_link_expire_input(int64_t now);
 bool usb_hid_link_keepalive_due(int64_t now);
 void usb_hid_link_active_keepalive(int64_t now);
-void usb_hid_link_pending_keepalive(int64_t now);
+void usb_hid_link_pending_keepalive(int64_t now, uint8_t keepalive_command);
+bool usb_hid_link_lock(uint32_t cid, uint8_t seconds, int64_t now);
 
 void usb_hid_link_send(uint32_t cid, uint8_t command, const uint8_t *data, size_t size);
 void usb_hid_link_send_error(uint32_t cid, uint8_t error);

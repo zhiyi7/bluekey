@@ -68,6 +68,7 @@ size_t bluekey_u2f_status(uint8_t *out, size_t length, uint16_t status)
 size_t bluekey_u2f_write_version(const smartcard_apdu *req, uint8_t *out, size_t capacity)
 {
     if (capacity < 2) return 0;
+    if (req->p1 || req->p2) return bluekey_u2f_status(out, 0, BLUEKEY_APDU_SW_INCORRECT_P1_P2);
     if (req->length || capacity < 8) return bluekey_u2f_status(out, 0, BLUEKEY_APDU_SW_WRONG_LENGTH);
     memcpy(out, "U2F_V2", 6);
     return bluekey_u2f_status(out, 6, BLUEKEY_APDU_SW_OK);

@@ -12,27 +12,39 @@ static const char nr_path[] = BLUEKEY_RECORD_NS_STATE "/fido_nr";
 bluekey_result fido_config_find_unique(fido_config_data *out)
 {
     if (!out) return BLUEKEY_ERR_INVALID_ARGUMENT;
-    uint8_t wire[3];
+    uint8_t wire[4 + FIDO_MIN_PIN_RP_MAX * 32];
+    size_t length = 0;
     vault_item_key key = {0};
     bluekey_result rc = record_prepare_root_key(BK_SCOPE_FIDO, NULL, &key);
-    if (rc == BLUEKEY_OK) rc = record_read_exact(config_path, &key, wire, sizeof(wire),
-        BLUEKEY_ERR_FIDO_CONFIG_NOT_FOUND);
+    if (rc == BLUEKEY_OK)
+        rc = vault_read_item_limited(config_path, &key, wire, sizeof(wire), sizeof(wire), &length);
     mbedtls_platform_zeroize(&key, sizeof(key));
+    if (rc == BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND) return BLUEKEY_ERR_FIDO_CONFIG_NOT_FOUND;
     if (rc != BLUEKEY_OK) return rc;
-    if (wire[0] != 1 || (wire[1] & ~3u)) return BLUEKEY_ERR_RECORD_FORMAT_INVALID;
+    const bool legacy = length == 3 && wire[0] == 1;
+    if ((!legacy && (length < 4 || wire[0] != 2 || wire[3] > FIDO_MIN_PIN_RP_MAX ||
+                     length != 4u + 32u * wire[3])) || (wire[1] & ~3u) || wire[2] < 4 || wire[2] > 63)
+        return BLUEKEY_ERR_RECORD_FORMAT_INVALID;
     *out = (fido_config_data){.force_always_uv = (wire[1] & 1u) != 0,
         .force_pin_change = (wire[1] & 2u) != 0, .min_pin_length = wire[2]};
+    if (!legacy) {
+        out->min_pin_rp_count = wire[3];
+        memcpy(out->min_pin_rp_hashes, wire + 4, 32u * wire[3]);
+    }
     return BLUEKEY_OK;
 }
 
 bluekey_result fido_config_upsert(const fido_config_data *data)
 {
-    if (!data) return BLUEKEY_ERR_INVALID_ARGUMENT;
-    const uint8_t wire[] = {1, (uint8_t)(data->force_always_uv | (data->force_pin_change << 1)),
-        data->min_pin_length};
+    if (!data || data->min_pin_rp_count > FIDO_MIN_PIN_RP_MAX ||
+        data->min_pin_length < 4 || data->min_pin_length > 63) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    uint8_t wire[4 + FIDO_MIN_PIN_RP_MAX * 32] = {2,
+        (uint8_t)(data->force_always_uv | (data->force_pin_change << 1)),
+        data->min_pin_length, data->min_pin_rp_count};
+    memcpy(wire + 4, data->min_pin_rp_hashes, 32u * wire[3]);
     vault_item_key key = {0};
     bluekey_result rc = record_prepare_root_key(BK_SCOPE_FIDO, NULL, &key);
-    if (rc == BLUEKEY_OK) rc = vault_write_item(config_path, &key, wire, sizeof(wire));
+    if (rc == BLUEKEY_OK) rc = vault_write_item(config_path, &key, wire, 4u + 32u * wire[3]);
     mbedtls_platform_zeroize(&key, sizeof(key));
     return rc;
 }

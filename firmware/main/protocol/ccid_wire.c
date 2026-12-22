@@ -12,7 +12,8 @@ enum {
     ACTIVE = 0, INACTIVE = 1, MISSING = 2
 };
 
-#if defined(BLUEKEY_USB_OATH) || defined(BLUEKEY_OATH_FIXTURE) || defined(BLUEKEY_PIV_FIXTURE) || defined(BLUEKEY_OPENPGP_FIXTURE)
+#if defined(BLUEKEY_USB_OATH) || defined(BLUEKEY_USB_PIV) || defined(BLUEKEY_USB_OPENPGP) || \
+    defined(BLUEKEY_OATH_FIXTURE) || defined(BLUEKEY_PIV_FIXTURE) || defined(BLUEKEY_OPENPGP_FIXTURE)
 static const uint8_t atr[] = {0x3b, 0xf0, 0x11, 0, 0, 0x01, 0xe0};
 #else
 static const uint8_t atr[] = {0x3b, 0x80, 0x01, 0x81};
@@ -39,7 +40,13 @@ bluekey_ccid_frame_result bluekey_ccid_accept_packet(bluekey_ccid_ingress *rx,
     if (rx->discard)
         return !transferred || bytes < packet_limit ? BLUEKEY_CCID_MALFORMED : BLUEKEY_CCID_MORE;
     if (!transferred || bytes > packet_limit || bytes > capacity - rx->used) {
-        if (rx->used >= CCID_HEADER_BYTES) return BLUEKEY_CCID_MALFORMED;
+        if (rx->used >= CCID_HEADER_BYTES) {
+            if (transferred && bytes == packet_limit) {
+                rx->discard = true;
+                return BLUEKEY_CCID_MORE;
+            }
+            return BLUEKEY_CCID_MALFORMED;
+        }
         mbedtls_platform_zeroize(frame, rx->used);
         rx->used = 0;
         return BLUEKEY_CCID_MORE;
@@ -59,6 +66,25 @@ bluekey_ccid_frame_result bluekey_ccid_accept_packet(bluekey_ccid_ingress *rx,
     }
     if (rx->used == CCID_HEADER_BYTES + length) return BLUEKEY_CCID_FRAME;
     return bytes < packet_limit ? BLUEKEY_CCID_MALFORMED : BLUEKEY_CCID_MORE;
+}
+
+/* The abort pair has its own sequence, independent of the interrupted command. */
+size_t bluekey_ccid_abort_reply(const uint8_t *input, bool malformed, bool powered,
+    int *sequence, uint8_t *output, size_t capacity)
+{
+    if (capacity < CCID_HEADER_BYTES) return 0;
+    const bool match = !malformed && input[0] == 0x72 && !ccid_payload_length(input) &&
+        !input[5] && input[6] == *sequence && !input[7] && !input[8] && !input[9];
+    if (match) *sequence = -1;
+    mbedtls_platform_zeroize(output, capacity);
+    output[0] = response_type(input[0]);
+    output[5] = input[5];
+    output[6] = input[6];
+    output[7] = (input[5] ? MISSING : powered ? ACTIVE : INACTIVE) |
+                (match ? 0 : BLUEKEY_CCID_STATUS_COMMAND_FAILED_FLAG);
+    output[8] = input[5] ? BLUEKEY_CCID_ERR_INVALID_SLOT : match ? 0 : 0xff; /* CMD_ABORTED */
+    if (output[0] == SLOT_RESPONSE && !powered) output[9] = 1;
+    return CCID_HEADER_BYTES;
 }
 
 size_t bluekey_ccid_wire_reply(const uint8_t *input, bool malformed, bool *powered,
@@ -100,11 +126,26 @@ size_t bluekey_ccid_wire_reply(const uint8_t *input, bool malformed, bool *power
             size = sizeof(t1_parameters);
             failed = false;
             break;
+        case SET_PARAMETERS:
+            if (length != sizeof(t1_parameters)) { error = BLUEKEY_CCID_ERR_INVALID_LENGTH; break; }
+            if (input[7] != 1 || input[8] || input[9]) { error = 7; break; }
+            for (size_t i = 0; i < sizeof(t1_parameters); ++i) {
+                if (input[CCID_HEADER_BYTES + i] != t1_parameters[i]) { error = (uint8_t)(10 + i); break; }
+            }
+            if (error) break;
+            payload = t1_parameters;
+            size = sizeof(t1_parameters);
+            failed = false;
+            break;
         case XFR_BLOCK:
             if (!*powered) { error = BLUEKEY_CCID_ERR_ICC_MUTE; break; }
             if (length < 4) { error = BLUEKEY_CCID_ERR_INVALID_LENGTH; break; }
             if (input[8] || input[9]) { error = BLUEKEY_CCID_ERR_INVALID_TRANSFER_LEVEL; break; }
             size = bluekey_ccid_dispatch_apdu(input + CCID_HEADER_BYTES, length, output + CCID_HEADER_BYTES, capacity - CCID_HEADER_BYTES);
+            if (!size) {
+                if (*powered) error = BLUEKEY_CCID_ERR_ICC_MUTE;
+                break;
+            }
             failed = false;
             break;
         default: error = BLUEKEY_CCID_ERR_COMMAND_NOT_SUPPORTED; break;

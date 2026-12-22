@@ -7,6 +7,7 @@ typedef struct { uint8_t bytes[16]; } vault_operation_id;
 enum { PIN_CHECK_ENVELOPE_MAX = 96 };
 typedef struct {
     vault_item_area area;
+    uint8_t code_points; /* Zero for legacy checks. */
     uint8_t envelope_length, encrypted_check[PIN_CHECK_ENVELOPE_MAX];
 } pin_check_record;
 typedef struct { uint8_t failure_count; } pin_retry_state;

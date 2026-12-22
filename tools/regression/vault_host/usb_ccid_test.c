@@ -12,7 +12,13 @@ static uint8_t *receive;
 static uint8_t reply[CCID_MESSAGE_BYTES];
 static uint16_t reply_length;
 static unsigned interrupt_count;
-static bool fail_next_ccid_in;
+static bool fail_next_ccid_in, fail_next_out;
+
+bool tud_control_status(uint8_t rhport, const tusb_control_request_t *request)
+{
+    assert(!rhport && request->bRequest == 1);
+    return true;
+}
 
 void mbedtls_platform_zeroize(void *data, size_t size) { memset(data, 0, size); }
 
@@ -32,6 +38,7 @@ bool usb_endpoint_transfer(uint8_t port, uint8_t endpoint, uint8_t *data, uint16
     switch (endpoint) {
         case CCID_OUT:
             assert(length == CCID_PACKET_BYTES && !receive);
+            if (fail_next_out) { fail_next_out = false; return false; }
             receive = data;
             return true;
         case CCID_IN:
@@ -77,6 +84,7 @@ static void send(const uint8_t *message, size_t length)
 
 static void expect(uint8_t type, uint8_t sequence, uint8_t status, uint8_t error, const uint8_t *payload, size_t size)
 {
+    assert(!usb_ccid_pending() && !receive);
     assert(reply_length == CCID_USB_HEADER_BYTES + size && reply[0] == type && reply[1] == size);
     assert(reply[6] == sequence && reply[7] == status && reply[8] == error);
     assert(size == 0 || !memcmp(reply + CCID_USB_HEADER_BYTES, payload, size));
@@ -101,6 +109,31 @@ int main(void)
     const uint8_t atr[] = {0x3b, 0x80, 0x01, 0x81};
     send(power, sizeof(power));
     expect(0x80, 2, 0, 0, atr, sizeof(atr));
+    uint8_t params[] = {0x61, 7, 0, 0, 0, 0, 9, 1, 0, 0, 0x11, 0x10, 0, 0x4d, 0, 0x20, 0};
+    send(params, sizeof(params));
+    expect(0x82, 9, 0, 0, params + 10, 7);
+    params[7] = 0;
+    send(params, sizeof(params));
+    expect(0x82, 9, 0x40, 7, NULL, 0);
+    params[1] = 0;
+    send(params, 10);
+    expect(0x82, 9, 0x40, 1, NULL, 0);
+    const tusb_control_request_t abort_req = {.bmRequestType = 0x21, .bRequest = 1,
+        .wIndex = CCID_INTERFACE, .wValue = 0x3400};
+    deliver(power, sizeof(power));
+    assert(driver->control_xfer_cb(0, CONTROL_STAGE_SETUP, &abort_req));
+    usb_ccid_poll();
+    expect(0x80, 2, 0x40, 0xff, NULL, 0);
+    uint8_t cancel[10] = {0x72, 0, 0, 0, 0, 0, 0x33};
+    send(cancel, sizeof(cancel));
+    expect(0x81, 0x33, 0x40, 0xff, NULL, 0);
+    cancel[6]++;
+    send(cancel, sizeof(cancel));
+    fail_next_out = true;
+    expect(0x81, 0x34, 0, 0, NULL, 0);
+    assert(usb_ccid_pending() && !receive);
+    usb_ccid_poll();
+    assert(receive && !usb_ccid_pending());
     uint8_t selection[79] = {0x6f, 69, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0xa4, 4, 0, 64};
     const uint8_t unknown[] = {0x6a, 0x82};
     send(selection, sizeof(selection));

@@ -111,7 +111,10 @@ void usb_otp_set_feature(const uint8_t *buffer, uint16_t bufsize)
     if (result == BLUEKEY_USB_OTP_FRAME || result == BLUEKEY_USB_OTP_ABORT)
         bluekey_usb_otp_presence_cancel();
     if (result == BLUEKEY_USB_OTP_FRAME) {
-        dispatch(assembled[BLUEKEY_USB_OTP_PAYLOAD_BYTES], assembled);
+        const uint16_t expected_crc = bluekey_usb_otp_request_checksum(assembled, BLUEKEY_USB_OTP_PAYLOAD_BYTES);
+        const uint16_t actual_crc = (uint16_t)(assembled[65] | ((uint16_t)assembled[66] << 8));
+        if (actual_crc == expected_crc)
+            dispatch(assembled[BLUEKEY_USB_OTP_PAYLOAD_BYTES], assembled);
         bluekey_usb_otp_reports_release_command();
     }
 }

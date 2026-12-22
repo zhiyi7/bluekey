@@ -11,7 +11,11 @@
 #include <stdio.h>
 #include <string.h>
 
+bool bluekey_runtime_read_only(void) { return false; }
+bool bluekey_device_backup_active(int64_t now) { (void)now; return false; }
+
 static struct { char name[22]; uint8_t data[1600]; size_t size; } rows[16];
+static const char *fail_write, *fail_remove;
 static int locate(const char *path) {
     for (int i = 0; i < 16; ++i) if (!strcmp(path, rows[i].name)) return i;
     return -1;
@@ -47,10 +51,12 @@ bluekey_result vault_write_item(const char *p, const vault_item_key *k, const ui
     assert(i >= 0);
     strcpy(rows[i].name, p);
     memcpy(rows[i].data, in, n); rows[i].size = n;
+    if (fail_write && !strcmp(p, fail_write)) return BLUEKEY_ERR_IO_FAILURE;
     return BLUEKEY_OK;
 }
 bluekey_result vault_delete_item(const char *path)
 {
+    if (fail_remove && !strcmp(path, fail_remove)) return BLUEKEY_ERR_IO_FAILURE;
     int i = locate(path);
     if (i < 0) return BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND;
     memset(rows + i, 0, sizeof(rows[i])); return BLUEKEY_OK;
@@ -102,12 +108,15 @@ static unsigned command(uint8_t ins,uint8_t p1,uint8_t p2,const uint8_t *data,si
 int main(void)
 {
     const uint8_t pin[8] = {'1','2','3','4','5','6',0xff,0xff}, bad[16] = {0};
+    const uint8_t printed[] = {0x5c,3,0x5f,0xc1,9};
+    assert(command(0xcb,0x3f,0xff,printed,sizeof(printed))==0x6982);
     assert(command(0x20,0,0x80,NULL,0)==0x63c3);
     assert(command(0x20,0,0x80,bad,8)==0x63c2);
     usb_ccid_piv_reset();
     assert(command(0x20,0,0x80,NULL,0)==0x63c2);
     assert(command(0x20,0,0x80,pin,8)==0x9000);
 
+    assert(command(0xcb,0x3f,0xff,printed,sizeof(printed))==0x6a82);
     const uint8_t gen[]={0xac,3,0x80,1,0x11};
     const uint8_t begin[]={0x7c,2,0x80,0};
     uint8_t finish[38]={0x7c,36,0x80,16,[20]=0x81,[21]=16};
@@ -128,9 +137,23 @@ int main(void)
     assert(command(0x87,0x11,0x9c,sign,sizeof(sign))==0x6982);
 
     assert(command(0x47,0,0x9d,gen,sizeof(gen))==0x9000);
+    uint8_t reordered[38] = {0x7c,36,0x81,32,[36]=0x82};
+    assert(command(0x87,0x11,0x9d,reordered,sizeof(reordered))==0x9000);
+    assert(command(0x24,0,0x80,bad,16)==0x63c2);
+    assert(command(0xcb,0x3f,0xff,printed,sizeof(printed))==0x6982);
+    assert(command(0x20,0,0x80,pin,8)==0x9000);
     const uint8_t cert[]={0x5c,3,0x5f,0xc1,0x0b,0x53,1,0xaa};
     assert(command(0xdb,0x3f,0xff,cert,sizeof(cert))==0x9000);
-    assert(command(0xf6,0x82,0x9d,NULL,0)==0x9000);
+    fail_write = "piv/cert82";
+    assert(command(0xf6,0x82,0x9d,NULL,0)!=0x9000);
+    fail_write = NULL;
+    assert(locate("piv/key9d") >= 0 && locate("piv/key82") < 0 && locate("piv/cert82") < 0);
+    fail_remove = "piv/key9d";
+    assert(command(0xf6,0x82,0x9d,NULL,0)!=0x9000);
+    assert(locate("piv/move") >= 0 && bluekey_piv_resume_move(false) != BLUEKEY_OK);
+    fail_remove = NULL;
+    assert(bluekey_piv_resume_move(true) == BLUEKEY_OK && locate("piv/move") < 0);
+    assert(locate("piv/key9d") < 0 && locate("piv/key82") >= 0);
     assert(command(0xcb,0x3f,0xff,cert,5)==0x6a82);
     const uint8_t retired[]={0x5c,3,0x5f,0xc1,0x0d};
     assert(command(0xcb,0x3f,0xff,retired,sizeof(retired))==0x9000);

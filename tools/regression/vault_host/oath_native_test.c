@@ -30,6 +30,7 @@ static struct row {
 } rows[24];
 static unsigned listings, inventories;
 static const char *fail_delete;
+static int fail_new;
 
 static struct row *lookup(const char *path)
 {
@@ -89,6 +90,7 @@ bluekey_result vault_load_item(const char *path, const vault_item_key *key,
 
 bluekey_result vault_write_item(const char *path, const vault_item_key *key, const uint8_t *data, size_t size)
 {
+    if (fail_new == 1 && strstr(path, "/oathchgnew")) return BLUEKEY_ERR_IO_FAILURE;
     struct row *row = lookup(path);
     if (!row)
         for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); ++i)
@@ -99,6 +101,7 @@ bluekey_result vault_write_item(const char *path, const vault_item_key *key, con
     row->length = size;
     row->key = *key;
     memcpy(row->data, data, size);
+    if (fail_new == 2 && strstr(path, "/oathchgnew")) return BLUEKEY_ERR_IO_FAILURE;
     return BLUEKEY_OK;
 }
 
@@ -455,6 +458,10 @@ int main(void)
     char path[8 + VAULT_ITEM_NAME_BYTES] = "a/totp/";
     memcpy(path + 7, key.bytes, sizeof(key.bytes));
     vault_item_key first_mode = lookup(path)->key;
+    fail_new = 1;
+    assert(oath_set_access(false, first) == BLUEKEY_ERR_IO_FAILURE);
+    assert(oath_prepare_session() == BLUEKEY_OK);
+    fail_new = 0;
     interrupted_change(false, first, "a/totp/");
     assert(!lookup(path));
     path[0] = 'b';
@@ -552,6 +559,12 @@ int main(void)
     assert(oath_count(&count) == BLUEKEY_OK && count == 0);
     assert(oath_access(&locked, &each, read_access) == BLUEKEY_OK && !locked);
     assert(memcmp(id.bytes, each.bytes, sizeof(id.bytes)));
+    fail_new = 2;
+    assert(oath_set_access(true, first) == BLUEKEY_ERR_IO_FAILURE);
+    fail_new = 0;
+    assert(oath_bootstrap() == BLUEKEY_OK);
+    bool protected_after = false;
+    assert(oath_access(&protected_after, NULL, NULL) == BLUEKEY_OK && protected_after);
     puts("PASS shared USB/Web OATH records, set/change/remove A/B restart resume, Web update, USB touch, original ID and isolated reset");
 }
 

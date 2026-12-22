@@ -99,7 +99,7 @@ static void usb(void)
     usb_hid_link_enqueue(report, 0);
     consume(800000);
     assert(usb_hid_link_peek(NULL));
-    usb_hid_link_pending_keepalive(800001);
+    usb_hid_link_pending_keepalive(800001, USB_HID_CBOR);
     assert(consume(800002).cancelled_command == USB_HID_CBOR);
     assert(usb_hid_link_idle());
     usb_hid_link_begin(cid, 900000);
@@ -107,6 +107,28 @@ static void usb(void)
     usb_hid_link_active_keepalive(900001);
     assert(updates == 2 && !usb_hid_link_keepalive_due(900002));
     usb_hid_link_end();
+    uint8_t init[64] = {255,255,255,255,USB_HID_INIT,0,8};
+    usb_hid_link_enqueue(init, 0);
+    const uint32_t peer = consume(910000).allocated_cid;
+    assert(peer && peer != cid);
+    assert(usb_hid_link_lock(cid, 1, 910001));
+    assert(!usb_hid_link_lock(peer, 1, 910002));
+    assert(usb_hid_link_lock(peer, 0, 1910001));
+    report[4] = USB_HID_CBOR;
+    report[6] = 1;
+    usb_hid_link_enqueue(report, 0);
+    consume(2000000);
+    usb_ctaphid_encode_channel(report, peer);
+    usb_hid_link_enqueue(report, 0);
+    usb_ctaphid_encode_channel(report, cid);
+    report[4] = USB_HID_CANCEL;
+    report[6] = 0;
+    usb_hid_link_enqueue(report, 0);
+    assert(consume(2000001).cancelled_command == USB_HID_CBOR);
+    consume(2000002);
+    usb_hid_message waiting;
+    assert(usb_hid_link_take(&waiting) && waiting.cid == peer);
+    usb_hid_link_release(&waiting);
 }
 int main(void)
 {

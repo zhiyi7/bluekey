@@ -11,6 +11,9 @@ enum { CCID_HEADER_BYTES = 10 };
 size_t bluekey_ccid_wire_reply(const uint8_t *input, bool malformed, bool *powered,
     uint8_t *output, size_t capacity);
 
+size_t bluekey_ccid_abort_reply(const uint8_t *input, bool malformed, bool powered,
+    int *sequence, uint8_t *output, size_t capacity);
+
 typedef struct { size_t used; bool discard; } bluekey_ccid_ingress;
 typedef enum { BLUEKEY_CCID_MORE, BLUEKEY_CCID_FRAME, BLUEKEY_CCID_MALFORMED } bluekey_ccid_frame_result;
 bluekey_ccid_frame_result bluekey_ccid_accept_packet(bluekey_ccid_ingress *rx,

@@ -15,7 +15,8 @@ bluekey_ccid_select bluekey_ccid_decode_select(const smartcard_apdu *request)
 bluekey_ccid_management_command bluekey_ccid_decode_management(const smartcard_apdu *request)
 {
     if (request->cla) return BLUEKEY_CCID_MGMT_UNSUPPORTED;
-    if (request->command == 0xa4) return BLUEKEY_CCID_MGMT_VERSION;
+    if (request->command == 0xa4 && request->p1 == 4 && (request->p2 == 0 || request->p2 == 0x0c))
+        return BLUEKEY_CCID_MGMT_VERSION;
     if (request->p1 || request->p2) return BLUEKEY_CCID_MGMT_UNSUPPORTED;
     if (request->command == 0x1d && !request->length) return BLUEKEY_CCID_MGMT_INFO;
     if (request->command == 0x1c) return BLUEKEY_CCID_MGMT_CONFIG;

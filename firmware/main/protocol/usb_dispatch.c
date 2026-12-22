@@ -29,6 +29,13 @@
 #endif
 
 static bool servicing;
+static bool shared_reset_pending;
+static unsigned opened_channels;
+#ifdef BLUEKEY_USB_U2F
+static uint32_t cancelled_cids[USB_HID_CHANNEL_COUNT];
+static unsigned cancelled_count;
+static bool cancel_all;
+#endif
 
 static bool link_reset_pending(void)
 {
@@ -45,6 +52,7 @@ bool platform_link_active(void) { return usb_platform_attached() && !link_reset_
 bool platform_link_reset_pending(void) { return link_reset_pending(); }
 uint32_t platform_next_generation(uint32_t *generation) { return usb_platform_next_generation(generation); }
 
+#ifdef BLUEKEY_USB_U2F
 static void wake_input_owner(void)
 {
 #ifdef BLUEKEY_APP_BLE
@@ -52,25 +60,57 @@ static void wake_input_owner(void)
 #endif
 }
 
+static void defer_cancel(uint32_t cid)
+{
+    if (!cid) return;
+    if (cancelled_count == USB_HID_CHANNEL_COUNT) cancel_all = true;
+    else cancelled_cids[cancelled_count++] = cid;
+}
+#endif
+
+/* TinyUSB can be pumped without the shared application lock. Keep its
+ * immediate replies transport-only and defer changes to shared grants. */
+static void apply_channel_changes(void)
+{
+    if (!opened_channels
+#ifdef BLUEKEY_USB_U2F
+        && !cancelled_count
+#endif
+    ) return;
+    for (unsigned i = 0; i < USB_HID_CHANNEL_COUNT; ++i)
+        if (opened_channels & (1u << i)) bluekey_usb_fido_open_channel(i);
+    opened_channels = 0;
+#ifdef BLUEKEY_USB_U2F
+    if (cancel_all) bluekey_u2f_presence_reset();
+    else for (unsigned i = 0; i < cancelled_count; ++i)
+        bluekey_u2f_presence_cancel_channel(cancelled_cids[i]);
+    if (cancelled_count) wake_input_owner();
+    cancelled_count = 0;
+    cancel_all = false;
+#endif
+}
+
 static void on_hid_link_event(const usb_hid_link_event *event)
 {
     if (event->kind == USB_HID_CHANNEL_OPENED) {
 #ifdef BLUEKEY_USB_U2F
-        if (event->replaced_cid) {
-            bluekey_u2f_presence_cancel_channel(event->replaced_cid);
-            wake_input_owner();
-        }
+        defer_cancel(event->replaced_cid);
 #endif
-        bluekey_usb_fido_open_channel(event->slot);
+        opened_channels |= 1u << event->slot;
         bluekey_usb_ctaphid_send_init(event);
     } else if (event->kind == USB_HID_CHANNEL_CANCELLED) {
 #ifdef BLUEKEY_USB_U2F
-        bluekey_u2f_presence_cancel_channel(event->cid);
-        wake_input_owner();
+        defer_cancel(event->cid);
 #endif
         if (event->cancelled_command == USB_HID_CBOR) {
             const uint8_t stopped = BLUEKEY_CTAP_STATUS_CANCELLED;
             usb_hid_link_send(event->cid, USB_HID_CBOR, &stopped, 1);
+        } else if (event->cancelled_command == USB_HID_MSG) {
+            const uint8_t stopped[2] = {
+                (uint8_t)(BLUEKEY_APDU_SW_CONDITIONS_NOT_SATISFIED >> 8),
+                (uint8_t)BLUEKEY_APDU_SW_CONDITIONS_NOT_SATISFIED,
+            };
+            usb_hid_link_send(event->cid, USB_HID_MSG, stopped, sizeof(stopped));
         }
     }
 }
@@ -114,8 +154,27 @@ void bluekey_usb_worker_start(int64_t boot_time)
 
 bool bluekey_usb_worker_needs_idle_tick(void)
 {
-    return !usb_platform_shares_application() ||
+    bool ccid_pending = false;
+#ifdef BLUEKEY_USB_CCID
+    ccid_pending = usb_ccid_pending();
+#endif
+    return !usb_platform_shares_application() || shared_reset_pending || ccid_pending ||
            usb_platform_attached() || link_reset_pending() || usb_hid_link_peek(NULL);
+}
+
+static void run_shared_reset_cleanup(void)
+{
+    bluekey_usb_fido_clear_channels();
+    usb_local_input_link_ended();
+    if (usb_platform_reset_shared_session()) ctap_new_session();
+#ifdef BLUEKEY_USB_OTP
+    usb_local_input_reset_queue();
+    usb_otp_reset_session();
+#endif
+#ifdef BLUEKEY_USB_U2F
+    bluekey_u2f_presence_reset();
+#endif
+    shared_reset_pending = false;
 }
 
 void bluekey_usb_worker_poll(void)
@@ -123,21 +182,16 @@ void bluekey_usb_worker_poll(void)
     usb_platform_service_wait();
     if (link_reset_pending()) {
         unsigned target_epoch = usb_platform_reset_epoch();
-        usb_local_input_link_ended();
-
-        if (usb_platform_reset_shared_session()) ctap_new_session();
 #ifdef BLUEKEY_USB_OTP
-        usb_local_input_reset_queue();
         if (usb_platform_defer_feature_reports()) bluekey_usb_otp_feature_discard_before(target_epoch);
 #endif
-        bluekey_usb_fido_clear_channels();
+        opened_channels = 0;
         usb_hid_link_reset(target_epoch);
-#ifdef BLUEKEY_USB_OTP
-        usb_otp_reset_session();
-#endif
-#ifdef BLUEKEY_USB_U2F
-        bluekey_u2f_presence_reset();
-#endif
+        if (usb_platform_shares_application()) {
+            shared_reset_pending = true;
+        } else {
+            run_shared_reset_cleanup();
+        }
         usb_platform_set_handled_epoch(target_epoch);
     }
 
@@ -151,7 +205,10 @@ void bluekey_usb_worker_poll(void)
         usb_hid_link_release(&message);
     }
 
-    bool need_app = usb_hid_link_peek(NULL);
+    bool need_app = shared_reset_pending || opened_channels || usb_hid_link_peek(NULL);
+#ifdef BLUEKEY_USB_U2F
+    need_app |= cancelled_count != 0;
+#endif
 #ifdef BLUEKEY_USB_CCID
     need_app |= usb_ccid_pending();
 #endif
@@ -163,6 +220,7 @@ void bluekey_usb_worker_poll(void)
     need_app |= usb_local_input_needs_service();
 
     bool have_gate = usb_platform_enter_application(need_app);
+    if (have_gate && shared_reset_pending) run_shared_reset_cleanup();
     if (have_gate && usb_platform_defer_feature_reports()) {
 #ifdef BLUEKEY_USB_OTP
         bluekey_usb_otp_service_status(usb_platform_attached(), link_reset_pending(), true);
@@ -176,6 +234,7 @@ void bluekey_usb_worker_poll(void)
 
     if (have_gate) {
 #ifdef BLUEKEY_USB_CCID
+        if (!usb_fido_device_info_ready()) (void)usb_fido_cbor_admitted();
         if (!usb_platform_shares_application()) {
             bluekey_usb_fido_expire_grants(platform_time_us());
             bluekey_ccid_maintain_session();
@@ -193,6 +252,7 @@ void bluekey_usb_worker_poll(void)
         if (usb_platform_defer_feature_reports())
             bluekey_usb_otp_feature_drain(usb_platform_attached(), link_reset_pending());
 #endif
+        apply_channel_changes();
         if (usb_hid_link_take(&message)) {
             bluekey_usb_ctaphid_dispatch(&message, true, usb_platform_bootloader_request());
             usb_hid_link_release(&message);
@@ -209,7 +269,7 @@ void bluekey_usb_worker_poll(void)
                 usb_hid_link_release(&message);
             }
         } else {
-            usb_hid_link_pending_keepalive(platform_time_us());
+            usb_hid_link_pending_keepalive(platform_time_us(), USB_HID_CBOR);
         }
     }
     usb_platform_poll_bootloader();

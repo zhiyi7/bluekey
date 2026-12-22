@@ -1,4 +1,7 @@
 #include "protocol/piv_apdu.h"
+#include "usecase/device_backup.h"
+#include "bootstrap.h"
+#include "hal/platform_runtime.h"
 #include "hal/board_capabilities.h"
 #include "protocol/bluekey_status.h"
 #include "protocol/card_key_wire.h"
@@ -112,9 +115,8 @@ static uint16_t authenticate(const smartcard_apdu *request, uint8_t *output, siz
     }
     if (request->p1 != BLUEKEY_PIV_P256 || !bluekey_piv_slot_valid(request->p2))
         return BLUEKEY_APDU_SW_INCORRECT_P1_P2;
-    if (bluekey_piv_key_management_slot(request->p2)) {
-        const uint8_t *point = piv_wire_decode_agree(request);
-        if (!point) return BLUEKEY_APDU_SW_WRONG_DATA;
+    const uint8_t *point = piv_wire_decode_agree(request);
+    if (point) {
         if (capacity < PIV_AGREEMENT_REPLY_BYTES) return BLUEKEY_APDU_SW_WRONG_LENGTH;
         const bluekey_result rc = perform_key_use(request->p2, true, point, output + PIV_AGREEMENT_PREFIX_BYTES);
         if (rc == BLUEKEY_OK) *written = piv_wire_finish_agreement(output);
@@ -156,7 +158,7 @@ static uint16_t import(const smartcard_apdu *request)
 static uint16_t set_management(const smartcard_apdu *request)
 {
     if (!bluekey_piv_admin_granted()) return BLUEKEY_APDU_SW_SECURITY_STATUS_NOT_SATISFIED;
-    if (request->p1 != 0xff || (request->p2 != 0xff && request->p2 != 0xfe)) return BLUEKEY_APDU_SW_INCORRECT_P1_P2;
+    if (request->p1 != 0xff || request->p2 != 0xff) return BLUEKEY_APDU_SW_INCORRECT_P1_P2;
     const uint8_t *key;
     uint8_t algorithm, length;
     if (!piv_wire_decode_management_key(request, &algorithm, &length, &key)) return BLUEKEY_APDU_SW_WRONG_DATA;
@@ -170,6 +172,11 @@ static uint16_t move_delete(const smartcard_apdu *request)
     const bluekey_result rc = request->p1 == 0xff ? bluekey_piv_delete(request->p2) :
         bluekey_piv_move(request->p2, request->p1);
     return rc == BLUEKEY_ERR_INVALID_ARGUMENT ? BLUEKEY_APDU_SW_INCORRECT_P1_P2 : status_word(rc);
+}
+
+static bool mutable(void)
+{
+    return !bluekey_runtime_read_only() && !bluekey_device_backup_active(platform_time_us());
 }
 
 static uint16_t data_command(const smartcard_apdu *request, uint8_t *output, size_t capacity, size_t *written)
@@ -187,11 +194,14 @@ static uint16_t data_command(const smartcard_apdu *request, uint8_t *output, siz
         object.kind == PIV_WIRE_OBJECT_ADMIN ? 0x5fff00 : 0x5fc100u | object.number;
     if (object.read) {
         if (object.length) return BLUEKEY_APDU_SW_WRONG_DATA;
+        if (!cert && number == 0x5fc109 && !bluekey_piv_pin_granted(false))
+            return BLUEKEY_APDU_SW_SECURITY_STATUS_NOT_SATISFIED;
         size_t length = 0;
         const bluekey_result rc = bluekey_piv_read_object(cert, number, output, capacity, &length);
         if (rc == BLUEKEY_OK) *written = length;
         return status_word(rc);
     }
+    if (!mutable()) return BLUEKEY_APDU_SW_STORAGE_UNAVAILABLE;
     if (!bluekey_piv_admin_granted()) return BLUEKEY_APDU_SW_SECURITY_STATUS_NOT_SATISFIED;
     if (!piv_wire_object_write_valid(&object, cert ? BLUEKEY_PIV_CERT_MAX : BLUEKEY_PIV_OBJECT_MAX))
         return BLUEKEY_APDU_SW_WRONG_DATA;
@@ -218,27 +228,43 @@ static uint16_t dispatch(const smartcard_apdu *request, uint8_t *output, size_t 
     switch (request->command) {
     case 0xa4: return select_piv(request, output, capacity, written);
     case 0xfd:
-        if (request->length || request->p1 || request->p2 || capacity < 3) return BLUEKEY_APDU_SW_WRONG_LENGTH;
+        if (request->p1 || request->p2) return BLUEKEY_APDU_SW_INCORRECT_P1_P2;
+        if (request->length || capacity < 3) return BLUEKEY_APDU_SW_WRONG_LENGTH;
         memcpy(output, "\x05\x08\x00", 3);
         *written = 3;
         return BLUEKEY_APDU_SW_OK;
     case 0xf8: {
-        if (request->length || request->p1 || request->p2 || capacity < 4) return BLUEKEY_APDU_SW_WRONG_LENGTH;
+        if (request->p1 || request->p2) return BLUEKEY_APDU_SW_INCORRECT_P1_P2;
+        if (request->length || capacity < 4) return BLUEKEY_APDU_SW_WRONG_LENGTH;
         const uint32_t serial = usb_device_serial();
         output[0] = serial >> 24; output[1] = serial >> 16; output[2] = serial >> 8; output[3] = serial;
         *written = 4;
         return BLUEKEY_APDU_SW_OK;
     }
-    case 0x20: case 0x24: case 0x2c: return pin_command(request);
+    case 0x20:
+        if (request->length && !mutable()) return BLUEKEY_APDU_SW_STORAGE_UNAVAILABLE;
+        return pin_command(request);
+    case 0x24: case 0x2c:
+        if (!mutable()) return BLUEKEY_APDU_SW_STORAGE_UNAVAILABLE;
+        return pin_command(request);
     case 0xf7: return metadata(request, output, capacity, written);
     case 0x87: return authenticate(request, output, capacity, written);
-    case 0x47: return generate(request, output, capacity, written);
-    case 0xfe: return import(request);
-    case 0xff: return set_management(request);
-    case 0xf6: return move_delete(request);
+    case 0x47:
+        if (!mutable()) return BLUEKEY_APDU_SW_STORAGE_UNAVAILABLE;
+        return generate(request, output, capacity, written);
+    case 0xfe:
+        if (!mutable()) return BLUEKEY_APDU_SW_STORAGE_UNAVAILABLE;
+        return import(request);
+    case 0xff:
+        if (!mutable()) return BLUEKEY_APDU_SW_STORAGE_UNAVAILABLE;
+        return set_management(request);
+    case 0xf6:
+        if (!mutable()) return BLUEKEY_APDU_SW_STORAGE_UNAVAILABLE;
+        return move_delete(request);
     case 0xcb: case 0xdb: return data_command(request, output, capacity, written);
     case 0xfb: {
         if (request->p1 || request->p2 || request->length) return BLUEKEY_APDU_SW_INCORRECT_P1_P2;
+        if (!mutable()) return BLUEKEY_APDU_SW_STORAGE_UNAVAILABLE;
         bool attempted;
         const bluekey_result rc = bluekey_piv_reset(&attempted);
         if (attempted) bluekey_piv_session_reset();
@@ -254,6 +280,7 @@ size_t usb_ccid_piv_apdu(const smartcard_apdu *request, uint8_t *output, size_t 
     capacity -= 2;
     if (request->le && request->le < capacity) capacity = request->le;
     size_t written = 0;
-    const uint16_t status = dispatch(request, output, capacity, &written);
+    const uint16_t status = bluekey_piv_resume_move(mutable()) == BLUEKEY_OK ?
+        dispatch(request, output, capacity, &written) : BLUEKEY_APDU_SW_STORAGE_UNAVAILABLE;
     return bluekey_ccid_write_status(output, status == BLUEKEY_APDU_SW_OK ? written : 0, status);
 }

@@ -1,7 +1,7 @@
 #include "usb_otp_wire.h"
 #include <string.h>
 
-static uint16_t otp_crc16(const uint8_t *data, size_t length)
+uint16_t bluekey_usb_otp_request_checksum(const uint8_t *data, size_t length)
 {
     uint16_t crc = 0xffff;
     for (size_t i = 0; i < length; i++) {
@@ -26,7 +26,7 @@ bool bluekey_usb_otp_decode_config(const uint8_t payload[52], bool allow_erase,
             return true;
         }
     }
-    if (otp_crc16(payload, 52) != 0xf0b8) return false;
+    if (bluekey_usb_otp_request_checksum(payload, 52) != 0xf0b8) return false;
     /* Layout: fixed[16], uid[6], key[16], access code[6], length,
      * ext/ticket/config flags, reserved[2], and CRC[2]. */
     *out = (bluekey_usb_otp_config){
@@ -48,7 +48,7 @@ size_t bluekey_usb_otp_challenge_length(const uint8_t payload[64], bool short_pa
 
 uint16_t bluekey_usb_otp_response_checksum(const uint8_t *data, size_t length)
 {
-    return (uint16_t)~otp_crc16(data, length);
+    return (uint16_t)~bluekey_usb_otp_request_checksum(data, length);
 }
 
 size_t bluekey_usb_otp_encode_response(const uint8_t *data, size_t length, uint8_t out[BLUEKEY_USB_OTP_PAYLOAD_BYTES])

@@ -43,6 +43,7 @@ typedef struct {
 } bluekey_piv_key_use;
 bluekey_result bluekey_piv_prepare_key_use(uint8_t slot, bool agreement, bluekey_piv_key_use *use);
 bluekey_result bluekey_piv_finish_key_use(bluekey_piv_key_use *use, const uint8_t *input, uint8_t *output);
+bluekey_result bluekey_piv_resume_move(bool writable);
 bluekey_result bluekey_piv_move(uint8_t from, uint8_t to);
 bluekey_result bluekey_piv_delete(uint8_t slot);
 bluekey_result bluekey_piv_read_object(bool certificate, uint32_t id, uint8_t *out, size_t capacity, size_t *length);

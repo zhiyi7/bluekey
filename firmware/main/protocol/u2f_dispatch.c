@@ -1,8 +1,11 @@
 #include "protocol/u2f_dispatch.h"
 #include "protocol/bluekey_status.h"
 #include "auth/u2f_presence.h"
+#include "bootstrap.h"
 #include "hal/platform_runtime.h"
 #include "protocol/u2f_wire.h"
+#include "usecase/device_backup.h"
+#include "usecase/device_reset.h"
 #include "usecase/fido.h"
 
 _Static_assert((int)FIDO_U2F_HANDLE_BYTES == (int)BLUEKEY_U2F_HANDLE_BYTES, "U2F handle size");
@@ -30,6 +33,11 @@ size_t usb_u2f_apdu(uint32_t cid, const uint8_t *input, size_t length, uint8_t *
         if (fields.mode == BLUEKEY_U2F_INVALID_MODE)
             return bluekey_u2f_status(out, 0, BLUEKEY_APDU_SW_INCORRECT_P1_P2);
     }
+    if (request.command == BLUEKEY_U2F_REGISTER || fields.mode != BLUEKEY_U2F_CHECK) {
+        if (bluekey_runtime_read_only() || bluekey_device_backup_active(platform_time_us()) ||
+            bluekey_device_reset_restarting() || bluekey_device_data_erase_pending())
+            return bluekey_u2f_status(out, 0, BLUEKEY_APDU_SW_STORAGE_UNAVAILABLE);
+    }
     const bool touch = fields.mode == BLUEKEY_U2F_WITH_TOUCH;
     if (touch) {
         uint8_t digest[32];
@@ -37,9 +45,7 @@ size_t usb_u2f_apdu(uint32_t cid, const uint8_t *input, size_t length, uint8_t *
             return bluekey_u2f_status(out, 0, BLUEKEY_APDU_SW_UNKNOWN_FAILURE);
         const int64_t now = platform_time_us();
         if (!bluekey_u2f_presence_take_or_wait(cid, digest, now)) {
-            const uint16_t waiting = bluekey_u2f_presence_waiting_for(cid, digest, now)
-                ? BLUEKEY_APDU_SW_CONDITIONS_NOT_SATISFIED : BLUEKEY_APDU_SW_UNKNOWN_FAILURE;
-            return bluekey_u2f_status(out, 0, waiting);
+            return bluekey_u2f_status(out, 0, BLUEKEY_APDU_SW_CONDITIONS_NOT_SATISFIED);
         }
     }
     if (request.command == BLUEKEY_U2F_REGISTER) {

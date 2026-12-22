@@ -28,6 +28,7 @@ int main(void)
     for (size_t i = 1; i < 64; ++i) assert(!assembled[i]);
     bluekey_usb_otp_reports_release_command();
 
+    assert(bluekey_usb_otp_reports_receive(report, sizeof(report), &assembled) == BLUEKEY_USB_OTP_IGNORED);
     static const uint8_t input[] = "123456789";
     assert(bluekey_usb_otp_response_checksum(input, 9) == 0x906e);
     uint8_t encoded[BLUEKEY_USB_OTP_PAYLOAD_BYTES];

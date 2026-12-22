@@ -96,9 +96,10 @@ static openpgp_outcome change_pin(pgp_storage_state *state, const openpgp_reques
     uint8_t *remaining = admin ? &state->pw3_retries : &state->pw1_retries;
     if (!*remaining) return OPENPGP_PIN_BLOCKED;
     const size_t minimum = admin ? 8 : 6;
-    if (request->length < *length + minimum || request->length - *length > sizeof(state->pw1))
+    if (request->length < minimum + minimum || request->length > sizeof(state->pw1) * 2)
         return OPENPGP_BAD_LENGTH;
-    if (mbedtls_ct_memcmp(request->value, pin, *length)) {
+    if (request->length < *length + minimum || request->length - *length > sizeof(state->pw1) ||
+        mbedtls_ct_memcmp(request->value, pin, *length)) {
         session_effect(out, OPENPGP_SESSION_INVALIDATE_PIN, admin ? OPENPGP_PIN_ADMIN : OPENPGP_PIN_USER);
         return retry(state, remaining, out);
     }
@@ -120,8 +121,11 @@ static openpgp_outcome reset_pin(pgp_storage_state *state, const openpgp_request
         if (!grants.admin) return OPENPGP_PIN_REQUIRED;
     } else {
         if (!state->reset_code_length || !state->reset_code_retries) return OPENPGP_PIN_BLOCKED;
-        if (length < (size_t)state->reset_code_length + 6) return OPENPGP_BAD_LENGTH;
-        if (mbedtls_ct_memcmp(new_pin, state->reset_code, state->reset_code_length))
+        if (length < 8 + 6 || length > sizeof(state->reset_code) + sizeof(state->pw1))
+            return OPENPGP_BAD_LENGTH;
+        if (length < (size_t)state->reset_code_length + 6 ||
+            length - state->reset_code_length > sizeof(state->pw1) ||
+            mbedtls_ct_memcmp(new_pin, state->reset_code, state->reset_code_length))
             return retry(state, &state->reset_code_retries, out);
         new_pin += state->reset_code_length;
         length -= state->reset_code_length;
@@ -246,11 +250,11 @@ static openpgp_outcome private_operation(pgp_storage_state *state, const openpgp
     const bool sign = request->operation == OPENPGP_SIGN;
     const bool agreement = request->operation == OPENPGP_AGREE;
     if (sign ? !grants.signing : !grants.user) return OPENPGP_PIN_REQUIRED;
-    if (sign && !state->pw1_valid_once) session_effect(out, OPENPGP_SESSION_REVOKE_PIN, OPENPGP_PIN_SIGN);
     pgp_key_role_state *slot = role_state(state, sign ? OPENPGP_SIGNATURE :
         agreement ? OPENPGP_DECRYPTION : OPENPGP_AUTHENTICATION);
     if (!slot->present) return OPENPGP_NOT_FOUND;
     if (request->length != (agreement ? 65u : 32u)) return agreement ? OPENPGP_BAD_DATA : OPENPGP_BAD_LENGTH;
+    if (sign && !state->pw1_valid_once) session_effect(out, OPENPGP_SESSION_REVOKE_PIN, OPENPGP_PIN_SIGN);
     bluekey_p256_key key = {0};
     if (bluekey_p256_key_import(&key, agreement ? BK_P256_DERIVE : BK_P256_SIGN_HASH,
             slot->scalar, sizeof(slot->scalar))) {

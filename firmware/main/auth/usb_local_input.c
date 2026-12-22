@@ -10,11 +10,11 @@
 #include "auth/usb_fido_access.h"
 #include "hal/platform_runtime.h"
 #include <stdatomic.h>
+#include "transport/usb.h"
 #ifdef BLUEKEY_USB_OTP
 #include "usecase/local_input_policy.h"
 #include "usecase/otp_slot.h"
 #include "protocol/usb_otp.h"
-#include "transport/usb.h"
 #include "usecase/settings.h"
 #endif
 #ifdef BLUEKEY_USB_U2F
@@ -73,7 +73,7 @@ static struct {
     int64_t press_started, request_started;
 } routed_touch;
 #ifdef BLUEKEY_USB_OTP
-static int queued_otp_slot = -1;
+static atomic_int queued_otp_slot = -1;
 #endif
 
 static void post_link_end(int64_t now)
@@ -145,8 +145,9 @@ bool usb_local_input_queue_otp(unsigned slot)
 {
 #ifdef BLUEKEY_USB_OTP
     if (!usb_platform_shares_application()) return false;
-    if (!usb_platform_attached() || usb_link_reset_pending() || queued_otp_slot >= 0 || slot >= 2) return false;
-    queued_otp_slot = (int)slot;
+    if (!usb_platform_attached() || usb_link_reset_pending() || slot >= 2) return false;
+    int expected = -1;
+    if (!atomic_compare_exchange_strong(&queued_otp_slot, &expected, (int)slot)) return false;
     usb_platform_note_event(false, false);
     return true;
 #else
@@ -158,9 +159,9 @@ bool usb_local_input_queue_otp(unsigned slot)
 static void poll_peer_shortcuts(int64_t now)
 {
 #ifdef BLUEKEY_USB_OTP
-    if (queued_otp_slot >= 0) {
-        const unsigned slot = (unsigned)queued_otp_slot;
-        queued_otp_slot = -1;
+    const int queued = atomic_exchange(&queued_otp_slot, -1);
+    if (queued >= 0) {
+        const unsigned slot = (unsigned)queued;
         if (usb_platform_attached() && !usb_link_reset_pending() && usb_bus_mounted() &&
             !bluekey_usb_interaction_busy() && bluekey_otp_slot_queue_output(slot)) board_success();
     }
@@ -202,7 +203,8 @@ static void poll_local_buttons(int64_t now)
     const bluekey_input_action action = bluekey_input_route_idle(
         &event, NULL, false, usb_local_input_link_present(), false);
     if ((action.kind == BLUEKEY_INPUT_USB_OTP || action.kind == BLUEKEY_INPUT_USB_OTP_OR_SHORTCUT) &&
-        usb_platform_attached() && !usb_link_reset_pending() && usb_bus_mounted()) {
+        usb_platform_attached() && !usb_link_reset_pending() && usb_bus_mounted() &&
+        !bluekey_usb_interaction_busy()) {
         if (bluekey_otp_slot_queue_output(action.slot) ||
             (action.kind == BLUEKEY_INPUT_USB_OTP_OR_SHORTCUT &&
              bluekey_otp_slot_queue_shortcut_output(0, bluekey_shortcut_grant(), bluekey_config.key_ms)))
@@ -215,17 +217,27 @@ void usb_local_input_reset_queue(void)
 {
     atomic_store(&routed_touch_pending, false);
 #ifdef BLUEKEY_USB_OTP
-    if (usb_platform_shares_application()) queued_otp_slot = -1;
+    if (usb_platform_shares_application()) atomic_store(&queued_otp_slot, -1);
 #endif
 }
 
+/* Only the USB worker polls this hint. Expiring presence and inspecting
+ * the keyboard queue require application ownership. */
+static bool continue_polling;
+
 bool usb_local_input_needs_service(void)
 {
-    bool pending = false;
+    bool pending = continue_polling;
 #ifdef BLUEKEY_USB_OTP
-    pending |= usb_platform_shares_application() && (queued_otp_slot >= 0);
+    pending |= usb_platform_shares_application() && (atomic_load(&queued_otp_slot) >= 0);
 #endif
     pending |= usb_platform_shares_application() && atomic_load(&routed_touch_pending);
+    return pending;
+}
+
+static bool input_in_progress(void)
+{
+    bool pending = false;
 #ifdef BLUEKEY_USB_OTP
     pending |= usb_otp_waiting_touch(platform_time_us()) || bluekey_otp_slot_output_busy();
 #endif
@@ -242,10 +254,13 @@ void usb_local_input_service(int64_t now)
 #endif
     if (usb_platform_shares_application()) {
 #ifdef BLUEKEY_APP_BLE
-        if (usb_local_input_waiting_touch(now) || local_buttons_waiting_confirmation())
-            ble_platform_notify_input();
+        static bool notified_waiting;
+        const bool waiting_now = usb_local_input_waiting_touch(now) || local_buttons_waiting_confirmation();
+        if (waiting_now && !notified_waiting) ble_platform_notify_input();
+        notified_waiting = waiting_now;
 #endif
         poll_peer_shortcuts(now);
     }
     else poll_local_buttons(now);
+    continue_polling = input_in_progress();
 }

@@ -31,6 +31,7 @@ bool usb_ccid_piv_matches(const uint8_t *data, size_t length) { return length ==
 bool usb_ccid_openpgp_matches(const uint8_t *data, size_t length) { return length == 1 && data[0] == 2; }
 size_t usb_ccid_oath_run(const smartcard_apdu *req, uint8_t *out, size_t cap)
 {
+    if (req->command == 0x01) assert(req->length == 2 && req->data[0] == 1 && req->data[1] == 2);
     assert(cap >= 2); out[0] = 0x94; out[1] = req->command; return 2;
 }
 size_t usb_ccid_piv_apdu(const smartcard_apdu *req, uint8_t *out, size_t cap)
@@ -69,8 +70,20 @@ int main(void)
     const uint8_t get_data[] = {0, 0xca, 0, 0};
     uint8_t out[64];
 
+    bool present;
+    uint16_t mask;
+    const uint8_t valid[] = {4, 3, 2, 2, 1}, trailing[] = {4, 3, 1, 1, 2}, unknown[] = {2, 0x09, 0};
+    assert(usb_mgmt_decode_device_info(NULL, 0) == BLUEKEY_OK);
+    assert(usb_mgmt_decode_app_config(valid, sizeof(valid), &present, &mask) && present && mask == 0x201);
+    assert(!usb_mgmt_decode_app_config(trailing, sizeof(trailing), &present, &mask));
+    assert(!usb_mgmt_decode_app_config(unknown, sizeof(unknown), &present, &mask));
     bluekey_ccid_link_lost();
     assert(resets == 1);
+    const uint8_t begin[] = {0x10, 1, 0, 0, 1, 1}, finish[] = {0, 1, 0, 0, 1, 2};
+    expect_route(begin, sizeof(begin), 0x90, 0);
+    expect_route(finish, sizeof(finish), 0x94, 1);
+    expect_route(begin, sizeof(begin), 0x90, 0);
+    expect_route(get_data, sizeof(get_data), 0x67, 0);
     expect_route(get_data, sizeof(get_data), 0x94, 0xca);
     expect_route(select_piv, sizeof(select_piv), 0x95, 0xa4);
     const uint32_t epoch = bluekey_piv_session_epoch();

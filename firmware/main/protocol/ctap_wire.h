@@ -48,7 +48,7 @@ uint8_t ctap_wire_decode_mac_catalog(cbor_item args, size_t rp_max, uint16_t cap
                                     ctap_wire_mac_catalog_request *out);
 
 typedef struct {
-    bool standard_fido, usb, button_only, pin_set, force_pin_change;
+    bool standard_fido, usb, button_only, pin_set, force_pin_change, force_always_uv, u2f_enabled;
     uint8_t min_pin_length;
     size_t large_blob_max, credential_blob_max, credentials_remaining;
     const uint8_t *enc_identifier, *enc_cred_store_state; /* paired optional 32-byte fields */
@@ -95,7 +95,7 @@ void ctap_wire_write_cm_rp(cbor_writer *writer, const char *rp, size_t length, c
     bool first, size_t total);
 void ctap_wire_write_cm_credential(cbor_writer *writer, const uint8_t *user, size_t user_length,
     const uint8_t *name, size_t name_length, const uint8_t *id, size_t id_length, int algorithm,
-    const uint8_t point[65], bool first, size_t total, uint8_t protection);
+    const uint8_t point[65], bool first, size_t total, uint8_t protection, const uint8_t *blob_key);
 
 typedef struct { uint32_t offset; cbor_item get, set, total, proof, protocol; } ctap_wire_blob_request;
 uint8_t ctap_wire_decode_large_blob(cbor_item args, size_t maximum, ctap_wire_blob_request *out);

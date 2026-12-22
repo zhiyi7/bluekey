@@ -99,7 +99,7 @@ void usb_platform_start(void) { /* The worker has already initialized TinyUSB. *
 void usb_platform_pump(void) { tud_task_ext(0, false); }
 void usb_platform_report_retry(void)
 {
-    if (!tud_hid_ready()) usb_platform_wait_activity();
+    usb_platform_wait_activity();
 }
 bool usb_platform_enter_transport(bool needs_application)
 {
@@ -214,8 +214,11 @@ esp_err_t bluekey_s3_usb_start(void)
         started = false;
         return ESP_ERR_NO_MEM;
     }
+    /* A timeout does not stop the worker. Never start a second USB task. */
     if (!ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(2000))) return ESP_ERR_TIMEOUT;
-    return (esp_err_t)atomic_load(&startup_result);
+    const esp_err_t rc = (esp_err_t)atomic_load(&startup_result);
+    if (rc != ESP_OK) started = false;
+    return rc;
 }
 
 #endif

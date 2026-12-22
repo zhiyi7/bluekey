@@ -33,7 +33,7 @@ target_include_directories(bluekey_ctap_ppuat_host PRIVATE
     "${TF_PSA_CRYPTO_SOURCE}/drivers/builtin/include"
     "${TF_PSA_CRYPTO_SOURCE}/platform/include")
 # Model the dual-stack board with SecureNote enabled for reset admission.
-target_compile_definitions(bluekey_ctap_ppuat_host PRIVATE BLUEKEY_SECURE_NOTES=1)
+target_compile_definitions(bluekey_ctap_ppuat_host PRIVATE BLUEKEY_SECURE_NOTES=1 BLUEKEY_USB_U2F=1)
 target_compile_options(bluekey_ctap_ppuat_host PRIVATE -UNDEBUG -ffunction-sections -fdata-sections)
 target_link_libraries(bluekey_ctap_ppuat_host PRIVATE tfpsacrypto)
 if(APPLE)

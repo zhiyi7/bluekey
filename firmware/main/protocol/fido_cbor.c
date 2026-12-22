@@ -63,10 +63,30 @@ static uint8_t cm_next_summary(cbor_writer *writer, uint8_t command)
     const passkey_item_summary *row = &summary.account;
     if (command == 3)
         ctap_wire_write_cm_rp(writer, row->rp, row->rp_length, row->rp_hash.bytes, first, cm_total);
-    else
+    else {
+        uint8_t blob_key[32];
+        bool include_key = false;
+        /* A read-only persistent grant must never open a private credential. */
+        if (!bluekey_ctap_cm_uses_ppuat()) {
+            passkey_item_data data = {0};
+            bluekey_result loaded = fido_find(row->id.bytes, sizeof(row->id.bytes), &row->rp_hash, true, &data);
+            if (loaded == BLUEKEY_OK && data.has_large_blob_key) {
+                loaded = fido_large_blob_key(data.p256_scalar, blob_key);
+                include_key = loaded == BLUEKEY_OK;
+            }
+            mbedtls_platform_zeroize(&data, sizeof(data));
+            if (loaded != BLUEKEY_OK) {
+                mbedtls_platform_zeroize(blob_key, sizeof(blob_key));
+                bluekey_ctap_cm_clear();
+                fido_end_enumeration();
+                return BLUEKEY_CTAP_STATUS_OTHER;
+            }
+        }
         ctap_wire_write_cm_credential(writer, row->user, row->user_length, row->name, row->name_length,
             row->id.bytes, sizeof(row->id.bytes), summary.algorithm, summary.public_key.bytes,
-            first, cm_total, 1 + summary.uv_policy);
+            first, cm_total, 1 + summary.uv_policy, include_key ? blob_key : NULL);
+        mbedtls_platform_zeroize(blob_key, sizeof(blob_key));
+    }
     if (more) bluekey_ctap_cm_set_next(command);
     else bluekey_ctap_cm_clear();
     return BLUEKEY_CTAP_STATUS_OK;
@@ -80,6 +100,7 @@ static uint8_t credential_management(cbor_item args, cbor_writer *writer, const 
     const uint8_t command = request.command;
     const cbor_item params = request.params;
     if (command == 3 || command == 5) {
+        if (!bluekey_ctap_cm_same_link(ui->pin_cache)) return BLUEKEY_CTAP_STATUS_NOT_ALLOWED;
         if (!bluekey_ctap_cm_check_next(command, fido_catalog_revision())) {
             fido_end_enumeration();
             return BLUEKEY_CTAP_STATUS_NOT_ALLOWED;
@@ -113,6 +134,9 @@ static uint8_t credential_management(cbor_item args, cbor_writer *writer, const 
         const int64_t now = platform_time_us();
         bluekey_ctap_cm_start(ui->pin_cache, fido_catalog_revision(), used_ppuat, used_ppuat ? now : 0);
         return cm_next_summary(writer, command + 1);
+    }
+    if (command == 6 || command == 7) {
+        if (bluekey_runtime_read_only()) return BLUEKEY_CTAP_STATUS_NOT_ALLOWED;
     }
     cbor_item descriptor = cbor_key(params, 2);
     cbor_item id;
@@ -177,7 +201,12 @@ static uint8_t get_info(cbor_writer *writer, const ctap_ui *ui)
     if (ui->usb_fido && fido_inventory(&resident, &remaining) != BLUEKEY_OK) remaining = 0;
     const ctap_wire_info info = {
         .standard_fido = standard_fido, .usb = ui->usb_fido, .button_only = button_only,
-        .pin_set = pin_set, .force_pin_change = cfg.force_pin_change, .min_pin_length = cfg.min_pin_length,
+        .pin_set = pin_set, .force_pin_change = cfg.force_pin_change,
+        .force_always_uv = cfg.force_always_uv,
+#ifdef BLUEKEY_USB_U2F
+        .u2f_enabled = (bluekey_settings_usb_enabled_apps() & 0x0002) != 0,
+#endif
+        .min_pin_length = cfg.min_pin_length,
         .large_blob_max = FIDO_LARGE_BLOB_MAX_BYTES, .credential_blob_max = PASSKEY_CRED_BLOB_MAX,
         .credentials_remaining = remaining,
         .enc_identifier = has_ppuat_info ? enc_identifier : NULL,
@@ -219,7 +248,17 @@ static bluekey_result load_assertion_row(const uint8_t *id, size_t length, const
     return rc;
 }
 
-static bluekey_result find_credential(cbor_item list, const uint8_t rp_hash[32], bool verified,
+static bool u2f_allowed(const ctap_ui *ui)
+{
+#ifdef BLUEKEY_USB_U2F
+    return ui->usb_fido && (bluekey_settings_usb_enabled_apps() & 0x0002) != 0;
+#else
+    (void)ui;
+    return false;
+#endif
+}
+
+static bluekey_result find_credential(const ctap_ui *ui, cbor_item list, const uint8_t rp_hash[32], bool verified,
     assertion_row *entry, const uint8_t **matched_id, size_t *matched_length)
 {
     cbor_reader reader = cbor_children(list);
@@ -229,7 +268,7 @@ static bluekey_result find_credential(cbor_item list, const uint8_t rp_hash[32],
         cbor_item id;
         if (!ctap_wire_decode_descriptor(descriptor, &id)) continue;
         const bool resident = cbor_bytes_of(id, sizeof(passkey_credential_id));
-        if (!resident && (id.type != 2 || id.length < FIDO_SEALED_ID_MIN || id.length > FIDO_SEALED_ID_MAX))
+        if (!resident && !(cbor_bytes_of(id, FIDO_U2F_HANDLE_BYTES) && u2f_allowed(ui)) && (id.type != 2 || id.length < FIDO_SEALED_ID_MIN || id.length > FIDO_SEALED_ID_MAX))
             continue;
         const bluekey_result rc = load_assertion_row(id.data, id.length, rp_hash, verified, entry);
         if (rc == BLUEKEY_ERR_ACCESS_DENIED) { protected = true; continue; }
@@ -270,13 +309,14 @@ static uint8_t make_credential(cbor_item args, cbor_writer *writer, const ctap_u
     if (bluekey_sha256(rp.data, rp.length, rp_hash)) return BLUEKEY_CTAP_STATUS_OTHER;
     uint8_t status = bluekey_fido_authorize(request.auth, request.protocol, hash, rp_hash, PERMISSION_MC, ui);
     if (status != BLUEKEY_CTAP_STATUS_OK) return status;
-    bluekey_result found = find_credential(request.exclude, rp_hash, true, &entry, NULL, NULL);
+    bluekey_result found = find_credential(ui, request.exclude, rp_hash, true, &entry, NULL, NULL);
     mbedtls_platform_zeroize(&entry, sizeof(entry));
     if (found != BLUEKEY_OK && found != BLUEKEY_ERR_RECORD_NOT_FOUND) return BLUEKEY_CTAP_STATUS_OTHER;
+    const uint32_t revision = bluekey_ctap_token_revision();
     status = bluekey_fido_presence(ui);
     if (status != BLUEKEY_CTAP_STATUS_OK) return status;
-    status = bluekey_fido_authorize(request.auth, request.protocol, hash, rp_hash, PERMISSION_MC, ui);
-    if (status != BLUEKEY_CTAP_STATUS_OK) return status;
+    if (revision != bluekey_ctap_token_revision() || !pin_vault_is_unlocked() || !bluekey_ctap_grant_owns(ui->pin_cache, bluekey_ctap_token_owner()))
+        return BLUEKEY_CTAP_STATUS_PIN_REQUIRED;
     if (found == BLUEKEY_OK) return BLUEKEY_CTAP_STATUS_CREDENTIAL_EXCLUDED;
     if (ui->cancelled(ui->context)) return BLUEKEY_CTAP_STATUS_CANCELLED;
     /* This adapter translates normalized wire fields, while generation and
@@ -313,7 +353,16 @@ static uint8_t make_credential(cbor_item args, cbor_writer *writer, const ctap_u
         mbedtls_platform_zeroize(lb_key, sizeof(lb_key));
         return saved == BLUEKEY_ERR_NO_SPACE ? BLUEKEY_CTAP_STATUS_KEY_STORE_FULL : BLUEKEY_CTAP_STATUS_OTHER;
     }
-    const uint8_t min_pin = request.min_pin_requested ? fido_config_current().min_pin_length : 0;
+    uint8_t min_pin = 0;
+    if (request.min_pin_requested) {
+        const fido_config_data cfg = fido_config_current();
+        for (uint8_t i = 0; i < cfg.min_pin_rp_count && i < FIDO_MIN_PIN_RP_MAX; ++i) {
+            if (!memcmp(cfg.min_pin_rp_hashes[i], rp_hash, 32)) {
+                min_pin = cfg.min_pin_length;
+                break;
+            }
+        }
+    }
     ctap_wire_write_make_response(writer, &request, rp_hash, BACKUP_ELIGIBLE | BACKUP_STATE,
                                  cred_id, id_length, generated_key.bytes, min_pin, large_blob_enabled ? lb_key : NULL);
     mbedtls_platform_zeroize(lb_key, sizeof(lb_key));
@@ -394,8 +443,10 @@ static uint8_t write_assertion(assertion_row *entry, const uint8_t *cred_id, siz
     if (status == BLUEKEY_CTAP_STATUS_OK) {
         ctap_wire_write_auth_header(message, entry->rp_hash, flags | credential_backup_flags(entry) |
                           (ext_count ? 0x80 : 0));
+        if (cred_id_length == FIDO_U2F_HANDLE_BYTES && fido_u2f_next_counter(message + 33) != BLUEKEY_OK)
+            status = BLUEKEY_CTAP_STATUS_OTHER;
         memcpy(message + data.length, hash, 32);
-        if (sign(entry->data.p256_scalar, message, data.length + 32, signature, &signature_length))
+        if (status == BLUEKEY_CTAP_STATUS_OK && sign(entry->data.p256_scalar, message, data.length + 32, signature, &signature_length))
             status = BLUEKEY_CTAP_STATUS_OTHER;
     }
     mbedtls_platform_zeroize(entry->data.p256_scalar, sizeof(entry->data.p256_scalar));
@@ -417,14 +468,14 @@ static uint8_t write_assertion(assertion_row *entry, const uint8_t *cred_id, siz
     return BLUEKEY_CTAP_STATUS_OK;
 }
 
-static uint8_t probe_assertion(cbor_item allow, const uint8_t rp_hash[32], cbor_writer *writer)
+static uint8_t probe_assertion(const ctap_ui *ui, cbor_item allow, const uint8_t rp_hash[32], cbor_writer *writer)
 {
     cbor_reader reader = cbor_children(allow);
     cbor_item descriptor;
     while (cbor_read(&reader, &descriptor)) {
         cbor_item id;
         if (!ctap_wire_decode_descriptor(descriptor, &id)) continue;
-        if (id.type != 2) continue;
+        if (id.type != 2 || (id.length == FIDO_U2F_HANDLE_BYTES && !u2f_allowed(ui))) continue;
         passkey_rp_id_hash rp;
         memcpy(rp.bytes, rp_hash, sizeof(rp.bytes));
         passkey_uv_policy policy;
@@ -461,13 +512,14 @@ static uint8_t get_assertion(cbor_item args, cbor_writer *writer, const ctap_ui 
     uint8_t rp_hash[32];
     if (bluekey_sha256(rp.data, rp.length, rp_hash)) return BLUEKEY_CTAP_STATUS_OTHER;
     if (!ctap_wire_assertion_extension_valid(&request, sizeof(assertions.hmac_input))) return BLUEKEY_CTAP_STATUS_INVALID_OPTION;
+    if (request.uv) return BLUEKEY_CTAP_STATUS_UNSUPPORTED_OPTION;
     ctap_wire_hmac_secret_request hmac;
     if (hmac_input.data) {
         const uint8_t extension_status = ctap_wire_decode_hmac_secret(hmac_input, &hmac);
         if (extension_status) return extension_status;
     }
     if (!ui->mac_peer_id && !touch && !request.uv && !auth.data && allow.data && allow.value) {
-        uint8_t status = probe_assertion(allow, rp_hash, writer);
+        uint8_t status = probe_assertion(ui, allow, rp_hash, writer);
         return status;
     }
     // Only a PIN-verified FIDO connection can authorize a presence-only
@@ -494,16 +546,21 @@ static uint8_t get_assertion(cbor_item args, cbor_writer *writer, const ctap_ui 
         if (found == BLUEKEY_OK)
             found = load_assertion_row(first.bytes, sizeof(first.bytes), rp_hash, true, &entry);
     } else {
-        found = find_credential(allow, rp_hash, !button_only, &entry, &matched_id, &matched_length);
+        found = find_credential(ui, allow, rp_hash, !button_only, &entry, &matched_id, &matched_length);
     }
     if (found == BLUEKEY_ERR_ACCESS_DENIED && button_only) return BLUEKEY_CTAP_STATUS_PIN_REQUIRED;
     if (found != BLUEKEY_OK) return found == BLUEKEY_ERR_RECORD_NOT_FOUND ? BLUEKEY_CTAP_STATUS_NO_CREDENTIALS : BLUEKEY_CTAP_STATUS_OTHER;
     if (touch) {
         mbedtls_platform_zeroize(&entry, sizeof(entry));
+        const uint32_t revision = bluekey_ctap_token_revision();
         status = bluekey_fido_presence(ui);
         if (status != BLUEKEY_CTAP_STATUS_OK) return status;
-        status = bluekey_fido_authorize_assertion(pin_source, auth, protocol, hash, rp_hash, ui);
-        if (status != BLUEKEY_CTAP_STATUS_OK) return status;
+        if (pin_source == ASSERTION_SAME_LINK_CACHE) {
+            status = bluekey_fido_authorize_assertion(pin_source, auth, protocol, hash, rp_hash, ui);
+            if (status != BLUEKEY_CTAP_STATUS_OK) return status;
+        } else if (revision != bluekey_ctap_token_revision() || !pin_vault_is_unlocked() || !bluekey_ctap_grant_owns(ui->pin_cache, bluekey_ctap_token_owner())) {
+            return BLUEKEY_CTAP_STATUS_PIN_REQUIRED;
+        }
         found = load_assertion_row(matched_id, matched_length, rp_hash, !button_only, &entry);
         if (found == BLUEKEY_ERR_ACCESS_DENIED && button_only) return BLUEKEY_CTAP_STATUS_PIN_REQUIRED;
         if (found != BLUEKEY_OK) return found == BLUEKEY_ERR_RECORD_NOT_FOUND ? BLUEKEY_CTAP_STATUS_NO_CREDENTIALS : BLUEKEY_CTAP_STATUS_OTHER;
@@ -579,6 +636,7 @@ static uint8_t next_assertion(cbor_writer *writer, const ctap_ui *ui)
                                                0, true, hmac_input.data ? &hmac : NULL, assertions.get_cred_blob,
                                                assertions.large_blob_key, writer, ui);
         mbedtls_platform_zeroize(&entry, sizeof(entry));
+        if (assertions.next >= assertions.count) bluekey_fido_clear_assertions();
         return status;
     }
     return BLUEKEY_CTAP_STATUS_NO_CREDENTIALS;
@@ -660,6 +718,7 @@ static uint8_t large_blobs(cbor_item args, cbor_writer *writer, const ctap_ui *u
         ctap_wire_write_blob_chunk(writer, buf + offset, count);
         return BLUEKEY_CTAP_STATUS_OK;
     }
+    if (bluekey_runtime_read_only()) return BLUEKEY_CTAP_STATUS_NOT_ALLOWED;
     int64_t now = platform_time_us();
     if (!protocol.data || !auth.data || !bluekey_fido_standard_grant(ui, PERMISSION_LBW, now))
         return BLUEKEY_CTAP_STATUS_PIN_REQUIRED;
@@ -669,6 +728,8 @@ static uint8_t large_blobs(cbor_item args, cbor_writer *writer, const ctap_ui *u
     if (bluekey_sha256(set.data, set.length, digest)) return BLUEKEY_CTAP_STATUS_OTHER;
     ctap_wire_large_blob_auth_message(msg, (uint32_t)offset, digest);
     if (!bluekey_ctap_token_verify(msg, sizeof(msg), auth.type == 2 ? auth.data : NULL, auth.length)) return BLUEKEY_CTAP_STATUS_PIN_AUTH_INVALID;
+    if (!offset && length_item.data && length_item.type == 0 && length_item.value > FIDO_LARGE_BLOB_MAX_BYTES)
+        return BLUEKEY_CTAP_STATUS_LARGE_BLOB_STORAGE_FULL;
     if ((!offset && !ctap_wire_blob_start_length(length_item, FIDO_LARGE_BLOB_MAX_BYTES)) ||
         (offset && length_item.data)) return BLUEKEY_CTAP_STATUS_INVALID_PARAMETER;
     const bluekey_result rc = fido_write_large_blob_chunk(bluekey_ctap_token_owner(), offset,
@@ -681,6 +742,7 @@ static uint8_t large_blobs(cbor_item args, cbor_writer *writer, const ctap_ui *u
 
 static uint8_t authenticator_config(cbor_item args, const ctap_ui *ui)
 {
+    if (bluekey_runtime_read_only()) return BLUEKEY_CTAP_STATUS_NOT_ALLOWED;
     ctap_wire_privileged_request request;
     const uint8_t decoded = ctap_wire_decode_config(args, &request);
     if (decoded != BLUEKEY_CTAP_STATUS_OK) return decoded;
@@ -701,13 +763,28 @@ static uint8_t authenticator_config(cbor_item args, const ctap_ui *ui)
     }
     if (request.command == 3) {
         if (!params.data) return BLUEKEY_CTAP_STATUS_MISSING_PARAMETER;
-        cbor_item new_min = cbor_key(params, 1), force_change = cbor_key(params, 3);
+        cbor_item new_min = cbor_key(params, 1), rp_ids = cbor_key(params, 2), force_change = cbor_key(params, 3);
         if (new_min.data && (new_min.type != 0 || new_min.value > 63)) return BLUEKEY_CTAP_STATUS_INVALID_PARAMETER;
         if (new_min.data && !new_min.value) return BLUEKEY_CTAP_STATUS_PIN_POLICY_VIOLATION;
         if (force_change.data && (force_change.type != 7 || force_change.value < 20 || force_change.value > 21))
             return BLUEKEY_CTAP_STATUS_UNEXPECTED_TYPE;
-        const bluekey_result rc = fido_update_pin_policy(new_min.data ? (uint8_t)new_min.value : 0,
-            force_change.data && force_change.value == 21);
+        uint8_t rp_hashes[FIDO_MIN_PIN_RP_MAX][32];
+        uint8_t rp_count = 0;
+        if (rp_ids.data) {
+            if (rp_ids.type != 4) return BLUEKEY_CTAP_STATUS_UNEXPECTED_TYPE;
+            if (rp_ids.value > FIDO_MIN_PIN_RP_MAX) return BLUEKEY_CTAP_STATUS_KEY_STORE_FULL;
+            cbor_reader reader = cbor_children(rp_ids);
+            for (uint64_t i = 0; i < rp_ids.value; ++i) {
+                cbor_item entry = {0};
+                if (!cbor_read(&reader, &entry) || entry.type != 3 || !entry.length || entry.length > PASSKEY_RP_ID_MAX)
+                    return BLUEKEY_CTAP_STATUS_INVALID_PARAMETER;
+                if (bluekey_sha256(entry.data, entry.length, rp_hashes[rp_count]))
+                    return BLUEKEY_CTAP_STATUS_OTHER;
+                ++rp_count;
+            }
+        }
+        const bluekey_result rc = fido_update_pin_policy_ex(new_min.data ? (uint8_t)new_min.value : 0,
+            force_change.data && force_change.value == 21, rp_hashes, rp_count, rp_count != 0);
         if (rc == BLUEKEY_ERR_PIN_POLICY_VIOLATION) return BLUEKEY_CTAP_STATUS_PIN_POLICY_VIOLATION;
         return rc == BLUEKEY_OK ? BLUEKEY_CTAP_STATUS_OK : BLUEKEY_CTAP_STATUS_OTHER;
     }
@@ -717,7 +794,10 @@ static uint8_t authenticator_config(cbor_item args, const ctap_ui *ui)
 void bluekey_fido_interrupt_continuations(uint8_t command, const ctap_ui *ui)
 {
     if (command != CTAP_CREDENTIAL_MANAGEMENT) {
-        bluekey_ctap_cm_interrupt(ui->pin_cache, bluekey_ctap_token_owner());
+        if (bluekey_ctap_cm_same_link(ui->pin_cache)) {
+            bluekey_ctap_cm_clear();
+            fido_end_enumeration();
+        }
     }
     if (command != CTAP_GET_NEXT_ASSERTION && bluekey_ctap_assertion_same_link(ui->pin_cache)) bluekey_fido_clear_assertions();
 }
@@ -730,7 +810,10 @@ static bool dispatch_fido(uint8_t command, cbor_item args, cbor_writer *writer,
     case 0x02: *status = get_assertion(args, writer, ui); break;
     case 0x04: *status = get_info(writer, ui); break;
     case 0x07: *status = reset_fido_usb(ui); break;
-    case CTAP_AUTHENTICATOR_SELECTION: *status = bluekey_fido_presence(ui); break;
+    case CTAP_AUTHENTICATOR_SELECTION:
+        *status = bluekey_fido_presence(ui);
+        if (*status == BLUEKEY_CTAP_STATUS_OK) ui->succeeded();
+        break;
     case CTAP_GET_NEXT_ASSERTION: *status = next_assertion(writer, ui); break;
     case CTAP_CREDENTIAL_MANAGEMENT: *status = credential_management(args, writer, ui); break;
     case CTAP_LARGE_BLOBS: *status = large_blobs(args, writer, ui); break;
@@ -741,7 +824,7 @@ static bool dispatch_fido(uint8_t command, cbor_item args, cbor_writer *writer,
 
     if (bluekey_config.pin_cache_seconds == 0 && *status == BLUEKEY_CTAP_STATUS_OK && !writer->bad &&
         bluekey_ctap_grant_owns(ui->pin_cache, bluekey_ctap_token_owner()) &&
-        (command == 0x01 || command == CTAP_GET_NEXT_ASSERTION ||
+        (command == 0x01 || command == CTAP_GET_NEXT_ASSERTION || command == CTAP_AUTHENTICATOR_CONFIG ||
          (command == 0x02 && cbor_bytes_of(cbor_key(args, 6), bluekey_ctap_token_proof_size()))) &&
         assertions.next >= assertions.count) {
         ui->pin_cache->verified_at = 0;

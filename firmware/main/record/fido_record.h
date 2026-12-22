@@ -2,8 +2,13 @@
 
 #include "types_record.h"
 
-enum { FIDO_LARGE_BLOB_MAX_BYTES = 1024 };
-typedef struct { bool force_always_uv, force_pin_change; uint8_t min_pin_length; } fido_config_data;
+enum { FIDO_LARGE_BLOB_MAX_BYTES = 1024, FIDO_MIN_PIN_RP_MAX = 4 };
+typedef struct {
+    bool force_always_uv, force_pin_change;
+    uint8_t min_pin_length;
+    uint8_t min_pin_rp_count;
+    uint8_t min_pin_rp_hashes[FIDO_MIN_PIN_RP_MAX][32];
+} fido_config_data;
 typedef struct {
     uint8_t ppuat[32], identifier[16], credential_state[16];
     uint8_t flags, area, generation[16], pin_binding[32];

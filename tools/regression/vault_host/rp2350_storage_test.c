@@ -12,6 +12,7 @@
 #define FLASH_SECTOR_SIZE 4096
 #define FLASH_PAGE_SIZE 256
 static uint32_t flash[1024 * 1024];
+#define PICO_FLASH_SIZE_BYTES sizeof(flash)
 #define XIP_BASE ((uintptr_t)flash)
 const uint8_t __flash_binary_end = 0;
 static unsigned mutations;

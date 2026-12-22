@@ -157,6 +157,50 @@ static bluekey_result read_slot_key(const vault_record_context *s, const char *p
     return rc == BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND ? BLUEKEY_ERR_PIV_SLOT_KEY_NOT_FOUND : rc;
 }
 
+static const char move_path[] = BLUEKEY_RECORD_NS_PIV "/move";
+
+bluekey_result piv_move_mark(const vault_record_context *storage, uint8_t from, uint8_t to, bool committed)
+{
+    if (!storage || !storage->record_key || from == to || !piv_slot_id_valid(from) || !piv_slot_id_valid(to))
+        return BLUEKEY_ERR_INVALID_ARGUMENT;
+    const uint8_t marker[] = {1, from, to, committed};
+    return vault_write_item(move_path, storage->record_key, marker, sizeof(marker));
+}
+
+/* Prior to commit the source is authoritative. After commit the target is.
+ * Never delete anything on an ambiguous read, or expose both slots. */
+bluekey_result piv_move_recover(bool writable)
+{
+    bluekey_result rc = vault_item_exists(move_path);
+    if (rc == BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND) return BLUEKEY_OK;
+    if (rc != BLUEKEY_OK) return rc;
+    if (!writable) return BLUEKEY_ERR_ACCESS_DENIED;
+    vault_item_key key = {0};
+    const vault_record_context ctx = {.record_key = &key};
+    uint8_t marker[4];
+    rc = piv_record_open(&key);
+    if (rc == BLUEKEY_OK)
+        rc = record_read_exact(move_path, &key, marker, sizeof(marker), BLUEKEY_ERR_RECORD_FORMAT_INVALID);
+    if (rc == BLUEKEY_OK && (marker[0] != 1 || !piv_slot_id_valid(marker[1]) ||
+        !piv_slot_id_valid(marker[2]) || marker[1] == marker[2] || marker[3] > 1))
+        rc = BLUEKEY_ERR_RECORD_FORMAT_INVALID;
+    if (rc == BLUEKEY_OK) {
+        const uint8_t keep = marker[3] ? marker[2] : marker[1];
+        const uint8_t discard = marker[3] ? marker[1] : marker[2];
+        piv_slot_key slot;
+        piv_slot_policy policy;
+        rc = piv_slot_key_find_unique(&ctx, keep, &slot, &policy);
+        mbedtls_platform_zeroize(&slot, sizeof(slot));
+        if (rc == BLUEKEY_OK) {
+            rc = piv_slot_delete(&ctx, discard);
+            if (rc == BLUEKEY_OK || rc == BLUEKEY_ERR_PIV_SLOT_NOT_FOUND)
+                rc = vault_delete_item(move_path);
+        }
+    }
+    mbedtls_platform_zeroize(&key, sizeof(key));
+    return rc;
+}
+
 /* Copy one key record without exposing its bytes outside the record module. */
 bluekey_result piv_slot_key_copy(const vault_record_context *storage, uint8_t from, uint8_t to)
 {

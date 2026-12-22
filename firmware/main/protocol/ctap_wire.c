@@ -142,8 +142,10 @@ void ctap_wire_write_info(cbor_writer *writer, const ctap_wire_info *info)
 {
     const bool standard_fido = info->standard_fido, standard_pin = standard_fido || info->usb;
     const bool button_only = info->button_only, has_ppuat_info = info->enc_identifier != NULL;
-    cbor_head(writer, 5, 7 + standard_pin + 6 * info->usb + 2 * has_ppuat_info);
-    cbor_int(writer, 1); cbor_head(writer, 4, info->usb ? 3 : 2);
+    const bool usb_u2f = info->usb && info->u2f_enabled;
+    cbor_head(writer, 5, 7 + standard_pin + 9 * info->usb + 2 * has_ppuat_info);
+    cbor_int(writer, 1); cbor_head(writer, 4, (info->usb ? 3 : 2) + usb_u2f);
+    if (usb_u2f) cbor_text(writer, "U2F_V2");
     cbor_text(writer, "FIDO_2_0"); cbor_text(writer, "FIDO_2_1");
     if (info->usb) cbor_text(writer, "FIDO_2_3");
     if (standard_pin) {
@@ -155,11 +157,11 @@ void ctap_wire_write_info(cbor_writer *writer, const ctap_wire_info *info)
     }
     cbor_int(writer, 3); cbor_bytes(writer, aaguid, sizeof(aaguid));
     bool report_client_pin = !button_only || info->usb;
-    cbor_int(writer, 4); cbor_head(writer, 5, 3 + standard_fido + report_client_pin + 5 * info->usb);
+    cbor_int(writer, 4); cbor_head(writer, 5, 3 + standard_fido + report_client_pin + 6 * info->usb);
     cbor_text(writer, "rk"); cbor_bool(writer, true);
     cbor_text(writer, "up"); cbor_bool(writer, true);
     if (standard_fido || info->usb) {
-        cbor_text(writer, "alwaysUv"); cbor_bool(writer, !button_only);
+        cbor_text(writer, "alwaysUv"); cbor_bool(writer, info->usb ? info->force_always_uv : !button_only);
     }
     cbor_text(writer, "credMgmt"); cbor_bool(writer, true);
     if (info->usb) {
@@ -174,11 +176,16 @@ void ctap_wire_write_info(cbor_writer *writer, const ctap_wire_info *info)
         cbor_text(writer, "largeBlobs"); cbor_bool(writer, true);
         cbor_text(writer, "perCredMgmtRO"); cbor_bool(writer, true);
         cbor_text(writer, "pinUvAuthToken"); cbor_bool(writer, true);
+        cbor_text(writer, "setMinPINLength"); cbor_bool(writer, true);
     }
     cbor_int(writer, 5); cbor_int(writer, CTAP_LIMIT);
     cbor_int(writer, 6); cbor_head(writer, 4, standard_pin ? 2 : 1);
     if (standard_pin) cbor_int(writer, 2);
     cbor_int(writer, 1);
+    if (info->usb) {
+        cbor_int(writer, 7); cbor_int(writer, 8);
+        cbor_int(writer, 8); cbor_int(writer, 128);
+    }
     cbor_int(writer, 9); cbor_head(writer, 4, 1); cbor_text(writer, info->usb ? "usb" : "ble");
     cbor_int(writer, 10); cbor_head(writer, 4, 1);
     cbor_head(writer, 5, 2);
@@ -190,6 +197,7 @@ void ctap_wire_write_info(cbor_writer *writer, const ctap_wire_info *info)
         cbor_int(writer, 13); cbor_int(writer, info->min_pin_length);
         cbor_int(writer, 14); cbor_int(writer, 0x00050800);
         cbor_int(writer, 15); cbor_int(writer, info->credential_blob_max);
+        cbor_int(writer, 16); cbor_int(writer, 4);
         cbor_int(writer, 20); cbor_int(writer, info->credentials_remaining);
         if (has_ppuat_info) {
             cbor_int(writer, 25); cbor_bytes(writer, info->enc_identifier, 32);
@@ -211,7 +219,9 @@ uint8_t ctap_wire_decode_make_credential(cbor_item args, size_t rp_max, size_t b
         (extensions.data && extensions.type != 5) || (options.data && options.type != 5)) return BLUEKEY_CTAP_STATUS_UNEXPECTED_TYPE;
     if (!ctap_wire_es256_supported(algorithms)) return BLUEKEY_CTAP_STATUS_UNSUPPORTED_ALGORITHM;
     cbor_item up = cbor_field(options, "up");
-    if (up.data && !cbor_flag(options, "up")) return BLUEKEY_CTAP_STATUS_INVALID_OPTION;
+    if (up.data) return BLUEKEY_CTAP_STATUS_INVALID_OPTION;
+    cbor_item uv = cbor_field(options, "uv");
+    if (uv.data && cbor_flag(options, "uv")) return BLUEKEY_CTAP_STATUS_UNSUPPORTED_OPTION;
     cbor_item protection = cbor_field(extensions, "credProtect");
     cbor_item hmac_secret = cbor_field(extensions, "hmac-secret");
     cbor_item cred_blob = cbor_field(extensions, "credBlob");
@@ -248,7 +258,7 @@ void ctap_wire_write_make_response(cbor_writer *writer, const ctap_wire_make_req
 {
     uint8_t auth_data[384];
     const size_t ext_count = (request->cred_blob.data != NULL) + (request->protection.data != NULL) +
-                             request->hmac_secret + request->min_pin_requested;
+                             request->hmac_secret + (min_pin != 0);
     const uint8_t flags = 0x45 | backup_flags | (ext_count ? 0x80 : 0);
     if (id_length > sizeof(auth_data) - 55) { writer->bad = true; return; }
     ctap_wire_write_auth_header(auth_data, rp_hash, flags);
@@ -263,7 +273,7 @@ void ctap_wire_write_make_response(cbor_writer *writer, const ctap_wire_make_req
         if (request->cred_blob.data) { cbor_text(&key, "credBlob"); cbor_bool(&key, request->cred_blob_ok); }
         if (request->protection.data) { cbor_text(&key, "credProtect"); cbor_int(&key, request->protection.value); }
         if (request->hmac_secret) { cbor_text(&key, "hmac-secret"); cbor_bool(&key, true); }
-        if (request->min_pin_requested) { cbor_text(&key, "minPinLength"); cbor_int(&key, min_pin); }
+        if (min_pin) { cbor_text(&key, "minPinLength"); cbor_int(&key, min_pin); }
     }
     if (key.bad) { writer->bad = true; return; }
     cbor_head(writer, 5, 3 + (large_blob_key != NULL));
@@ -425,9 +435,9 @@ void ctap_wire_write_cm_rp(cbor_writer *writer, const char *rp, size_t length, c
 
 void ctap_wire_write_cm_credential(cbor_writer *writer, const uint8_t *user, size_t user_length,
     const uint8_t *name, size_t name_length, const uint8_t *id, size_t id_length, int algorithm,
-    const uint8_t point[65], bool first, size_t total, uint8_t protection)
+    const uint8_t point[65], bool first, size_t total, uint8_t protection, const uint8_t *blob_key)
 {
-    cbor_head(writer, 5, first ? 5 : 4);
+    cbor_head(writer, 5, 4 + first + (blob_key != NULL));
     cbor_int(writer, 6); cbor_head(writer, 5, name_length ? 2 : 1);
     cbor_text(writer, "id"); cbor_bytes(writer, user, user_length);
     if (name_length) { cbor_text(writer, "name"); cbor_text_bytes(writer, name, name_length); }
@@ -437,6 +447,7 @@ void ctap_wire_write_cm_credential(cbor_writer *writer, const uint8_t *user, siz
     cbor_int(writer, 8); ctap_wire_cose_key(writer, algorithm, point);
     if (first) { cbor_int(writer, 9); cbor_int(writer, total); }
     cbor_int(writer, 10); cbor_int(writer, protection);
+    if (blob_key) { cbor_int(writer, 11); cbor_bytes(writer, blob_key, 32); }
 }
 
 uint8_t ctap_wire_decode_large_blob(cbor_item args, size_t maximum, ctap_wire_blob_request *out)

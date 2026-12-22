@@ -17,6 +17,7 @@ bool usb_management_bootloader_admitted(bool reset_in_progress)
 #include "auth/usb_card_presence.h"
 #include "bootstrap.h"
 #include "hal/platform_runtime.h"
+#include "hal/board_capabilities.h"
 #include "hal/platform_wait.h"
 #include "state_machine/light_state.h"
 #include "protocol/usb_ctaphid_link.h"
@@ -32,6 +33,15 @@ bool usb_fido_device_info_ready(void)
 #else
     return true;
 #endif
+}
+
+uint16_t usb_fido_advertised_apps(void)
+{
+#ifdef BLUEKEY_USB_CCID
+    if (bluekey_settings_usb_apps_loaded()) return bluekey_settings_usb_enabled_apps_cached();
+#endif
+    /* INIT can precede the first application tick. No storage access here. */
+    return platform_usb_supported_apps();
 }
 
 bool usb_fido_cbor_admitted(void)
@@ -173,7 +183,7 @@ size_t usb_fido_pin_caches(ctap_pin_cache *out, size_t capacity)
     if (!out || !platform_link_active()) return 0;
     size_t count = 0;
     for (size_t i = 0; i < USB_HID_CHANNEL_COUNT && count < capacity; ++i)
-        if (usb_hid_link_slot_live(i)) out[count++] = channel_grants[i];
+        if (channel_grants[i].generation) out[count++] = channel_grants[i];
     return count;
 }
 

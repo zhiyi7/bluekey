@@ -51,7 +51,11 @@ void usb_platform_note_event(bool reset, bool in_isr)
 
 void usb_platform_bus_event(bool reset, bool disconnect, bool in_isr)
 {
-    if (reset || disconnect) usb_platform_note_link_end(platform_time_us(), in_isr);
+    if (reset || disconnect) {
+        usb_platform_note_link_end(platform_time_us(), in_isr);
+        usb_platform_set_attached(false);
+        usb_platform_bump_reset_epoch();
+    }
     usb_platform_note_event(reset, in_isr);
 }
 

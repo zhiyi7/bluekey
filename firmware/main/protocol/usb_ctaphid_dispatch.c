@@ -28,11 +28,11 @@ void bluekey_usb_ctaphid_send_init(const usb_hid_link_event *event)
     uint8_t reply[USB_HID_INIT_REPLY_BYTES] = {[12] = 2, [13] = 5, [14] = 8};
     memcpy(reply, event->init_nonce, sizeof(event->init_nonce));
     usb_ctaphid_encode_channel(reply + 8, event->allocated_cid);
-#ifdef BLUEKEY_USB_U2F
-    reply[16] = 0x05;
-#else
-    reply[16] = 0x0d; /* WINK and CBOR; NMSG when U2F is not implemented. */
-#endif
+    uint8_t caps = 0x01; /* WINK */
+    const uint16_t apps = usb_fido_advertised_apps();
+    if (apps & 0x0200) caps |= 0x04; /* CBOR */
+    if (!(apps & 0x0002)) caps |= 0x08; /* NMSG */
+    reply[16] = caps;
     usb_hid_link_send(event->cid, USB_HID_INIT, reply, sizeof(reply));
 }
 
@@ -55,6 +55,15 @@ void bluekey_usb_ctaphid_dispatch(const usb_hid_message *message, bool have_gate
     const uint8_t *payload = message->payload;
     switch (command) {
         case USB_HID_PING: usb_hid_link_reply_ping(message); break;
+        case USB_HID_LOCK:
+            if (length != 1) { usb_hid_link_send_error(cid, BLUEKEY_FIDO_TRANSPORT_ERR_INVALID_LENGTH); break; }
+            if (payload[0] > 10) { usb_hid_link_send_error(cid, BLUEKEY_FIDO_TRANSPORT_ERR_INVALID_PARAMETER); break; }
+            if (!usb_hid_link_lock(cid, payload[0], platform_time_us())) {
+                usb_hid_link_send_error(cid, BLUEKEY_FIDO_TRANSPORT_ERR_CHANNEL_BUSY);
+                break;
+            }
+            usb_hid_link_send(cid, USB_HID_LOCK, NULL, 0);
+            break;
         case USB_HID_MSG:
 #ifdef BLUEKEY_USB_U2F
             if (!have_gate) { usb_hid_link_send_error(cid, BLUEKEY_FIDO_TRANSPORT_ERR_CHANNEL_BUSY); break; }
@@ -84,8 +93,13 @@ void bluekey_usb_ctaphid_dispatch(const usb_hid_message *message, bool have_gate
         case WRITE_CONFIG:
 #ifdef BLUEKEY_USB_CCID
             if (!have_gate) { usb_hid_link_send_error(cid, BLUEKEY_FIDO_TRANSPORT_ERR_CHANNEL_BUSY); break; }
-            if (usb_device_write_config(payload, length) == BLUEKEY_APDU_SW_OK) usb_hid_link_send(cid, WRITE_CONFIG, NULL, 0);
-            else usb_hid_link_send_error(cid, BLUEKEY_FIDO_TRANSPORT_ERR_INVALID_LENGTH);
+            {
+                const uint16_t sw = usb_device_write_config(payload, length);
+                if (sw == BLUEKEY_APDU_SW_OK) usb_hid_link_send(cid, WRITE_CONFIG, NULL, 0);
+                else if (sw == BLUEKEY_APDU_SW_STORAGE_UNAVAILABLE)
+                    usb_hid_link_send_error(cid, BLUEKEY_FIDO_TRANSPORT_ERR_OTHER);
+                else usb_hid_link_send_error(cid, BLUEKEY_FIDO_TRANSPORT_ERR_INVALID_LENGTH);
+            }
 #else
             usb_hid_link_send_error(cid, BLUEKEY_FIDO_TRANSPORT_ERR_INVALID_COMMAND);
 #endif

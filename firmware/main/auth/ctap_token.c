@@ -12,10 +12,12 @@ static struct {
     uint32_t owner;
     bool mac, resumed, has_rp;
 } token_state;
-static uint32_t pin_epoch;
+static uint32_t pin_epoch, token_revision;
+uint32_t bluekey_ctap_token_revision(void) { return token_revision; }
 
 void bluekey_ctap_token_clear(void)
 {
+    ++token_revision;
     mbedtls_platform_zeroize(&token_state, sizeof(token_state));
     if (!bluekey_ctap_cm_uses_ppuat()) bluekey_ctap_cm_clear();
 }

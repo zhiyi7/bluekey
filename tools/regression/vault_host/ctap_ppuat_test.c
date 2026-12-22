@@ -1,5 +1,6 @@
 #include "auth/credential_sessions.h"
 #include "protocol/fido_cbor.h"
+#include "auth/ctap_token.h"
 #include "hal/platform_runtime.h"
 
 /* Single-threaded target; production links the board lock. */
@@ -68,12 +69,15 @@ bluekey_result protection_bonds_reset(bool erase_all, bool preserve_bonds)
 }
 bool relay_is_ready(void) { return false; }
 
+uint16_t platform_usb_supported_apps(void) { return 0x202; }
 static unsigned touch_requests;
+static bool revoke_during_touch;
 
 static ctap_touch test_touch(void *context)
 {
     (void)context;
     ++touch_requests;
+    if (revoke_during_touch) bluekey_ctap_token_clear();
     return CTAP_TOUCHED;
 }
 static bool test_cancelled(void *context) { (void)context; return false; }
@@ -269,7 +273,7 @@ static void register_resident(const ctap_ui *ui, const char *pin, const char *rp
     uint8_t req[512], rsp[CTAP_LIMIT];
     req[0] = 0x01;
     cbor_writer w = {.data = req + 1, .capacity = sizeof(req) - 1};
-    cbor_head(&w, 5, 7 + (protection != 0));
+    cbor_head(&w, 5, 8);
     cbor_int(&w, 1); cbor_bytes(&w, client_hash, 32);
     cbor_int(&w, 2); cbor_head(&w, 5, 1); cbor_text(&w, "id"); cbor_text(&w, rp);
     cbor_int(&w, 3); cbor_head(&w, 5, 2);
@@ -278,8 +282,10 @@ static void register_resident(const ctap_ui *ui, const char *pin, const char *rp
     cbor_int(&w, 4); cbor_head(&w, 4, 1);
     cbor_head(&w, 5, 2); cbor_text(&w, "alg"); cbor_int(&w, -7);
     cbor_text(&w, "type"); cbor_text(&w, "public-key");
+    cbor_int(&w, 6); cbor_head(&w, 5, 2 + (protection != 0));
+    cbor_text(&w, "largeBlobKey"); cbor_bool(&w, true);
+    cbor_text(&w, "minPinLength"); cbor_bool(&w, true);
     if (protection) {
-        cbor_int(&w, 6); cbor_head(&w, 5, 1);
         cbor_text(&w, "credProtect"); cbor_int(&w, protection);
     }
     cbor_int(&w, 7); cbor_head(&w, 5, 1); cbor_text(&w, "rk"); cbor_bool(&w, true);
@@ -292,6 +298,15 @@ static void register_resident(const ctap_ui *ui, const char *pin, const char *rp
         assert(cbor_parse(rsp + 1, n - 1, &body));
         cbor_item auth_data = cbor_key(body, 2);
         assert(auth_data.length >= 55 + RESIDENT_ID_BYTES);
+        assert(cbor_bytes_of(cbor_key(body, 5), 32));
+        cbor_reader trailing = {.next = auth_data.data + 55 + RESIDENT_ID_BYTES, .end = auth_data.data + auth_data.length};
+        cbor_item item;
+        assert(cbor_read(&trailing, &item));
+        if (!strcmp(rp, "rp1")) {
+            assert(cbor_read(&trailing, &item) && cbor_field(item, "minPinLength").value == 6);
+        } else if (auth_data.data[32] & 0x80) {
+            assert(cbor_read(&trailing, &item) && !cbor_field(item, "minPinLength").data);
+        }
         assert(!memcmp(auth_data.data + 33, (const uint8_t[4]){0}, 4));
         memcpy(out_cred_id, auth_data.data + 55, RESIDENT_ID_BYTES);
         if (out_pub_xy) {
@@ -436,7 +451,8 @@ static uint8_t assert_with_id(const ctap_ui *ui, const char *pin, const char *rp
     assert(echoed.length == cred_len && memcmp(echoed.data, cred_id, cred_len) == 0);
     assert(auth_data.length >= 37);
     assert((auth_data.data[32] & 0x05) == 0x05);
-    assert(!memcmp(auth_data.data + 33, (const uint8_t[4]){0}, 4));
+    if (cred_len == FIDO_U2F_HANDLE_BYTES) assert(memcmp(auth_data.data + 33, (const uint8_t[4]){0}, 4));
+    else assert(!memcmp(auth_data.data + 33, (const uint8_t[4]){0}, 4));
     if (out_blob) {
         cbor_item exts = {0};
         assert(auth_data.length > 37 && cbor_parse(auth_data.data + 37, auth_data.length - 37, &exts));
@@ -665,18 +681,30 @@ static void test_fido_config(const ctap_ui *ui, const uint8_t id[RESIDENT_ID_BYT
     check_presence_only(ui, id, 0);
     assert(pin_v2_get_token(ui, "2222", 0x20, NULL, token) == 0);
 
-    const uint8_t pin_policy[] = {0xa2, 1, 6, 3, 0xf5}; /* minimum 6, explicit force change */
+    /* Four Unicode code points, twelve UTF-8 bytes. */
+    const char unicode_pin[] = "\xef\xbc\x91\xef\xbc\x91\xef\xbc\x91\xef\xbc\x91";
+    assert(pin_v2_set_or_change(ui, "2222", unicode_pin) == 0);
+    assert(pin_v2_get_token(ui, unicode_pin, 0x20, NULL, token) == 0);
+    const uint8_t pin_policy[] = {0xa2, 1, 6, 2, 0x81, 0x63, 'r', 'p', '1'};
     assert(configure(ui, token, 3, pin_policy, sizeof(pin_policy)) == 0);
     ctap_new_session();
+    fido_config_data persisted;
+    assert(fido_config_find_unique(&persisted) == BLUEKEY_OK && persisted.min_pin_rp_count == 1);
+    uint8_t expected_rp[32];
+    assert(!bluekey_sha256((const uint8_t *)"rp1", 3, expected_rp));
+    assert(!memcmp(persisted.min_pin_rp_hashes[0], expected_rp, 32));
     cbor_item info = read_info(ui, reply);
     assert(cbor_key(info, 13).value == 6 && cbor_key(info, 12).value == 21);
-    assert(pin_v2_get_token(ui, "2222", 2, "github.com", token) == 0x37);
-    assert(pin_v2_set_or_change(ui, "2222", "12345") == 0x37);
-    assert(pin_v2_set_or_change(ui, "2222", "123456") == 0);
+    assert(pin_v2_get_token(ui, unicode_pin, 2, "github.com", token) == 0x37);
+    assert(pin_v2_set_or_change(ui, unicode_pin, "12345") == 0x37);
+    assert(pin_v2_set_or_change(ui, unicode_pin, "123456") == 0);
     info = read_info(ui, reply);
     assert(cbor_key(info, 13).value == 6 && cbor_key(info, 12).value == 20);
     assert(assert_with_id(ui, "123456", "github.com", id, RESIDENT_ID_BYTES, false, false, NULL, NULL) == 0);
-    puts("PASS USB CTAP configuration: Always UV, minimum PIN and explicit forced PIN change");
+    uint8_t test_id[RESIDENT_ID_BYTES];
+    register_resident(ui, "123456", "rp1", (const uint8_t *)"u", 1, "user", 0, test_id, NULL);
+    register_resident(ui, "123456", "rp2", (const uint8_t *)"u", 1, "user", 0, test_id, NULL);
+    puts("PASS USB CTAP configuration: Always UV, minimum PIN, RP policy and automatic forced PIN change");
 }
 
 static vault_text_view fixture_text(const char *value)
@@ -864,7 +892,11 @@ static void run_ctap_ppuat_test(void)
     cbor_item info = {0};
     assert(cbor_parse(rsp + 1, n - 1, &info));
     cbor_item versions = cbor_key(info, 1);
-    assert(versions.type == 4 && versions.value == 3);
+    assert(versions.type == 4 && versions.value == 4);
+    cbor_reader version_list = cbor_children(versions);
+    cbor_item version;
+    assert(cbor_read(&version_list, &version) && version.type == 3 && version.length == 6 &&
+        !memcmp(version.data, "U2F_V2", 6));
     cbor_item options = cbor_key(info, 4);
     assert(cbor_flag(options, "perCredMgmtRO"));
     assert(!cbor_flag(options, "clientPin"));
@@ -888,12 +920,28 @@ static void run_ctap_ppuat_test(void)
     test_resident_lookup_matrix(&usb);
     uint8_t cred_alice[RESIDENT_ID_BYTES], cred_carol[RESIDENT_ID_BYTES], cred_bob[RESIDENT_ID_BYTES];
     register_resident(&usb, "1111", "github.com", (const uint8_t *)"u1", 2, "alice", 0, cred_alice, NULL);
+    uint8_t replacement[RESIDENT_ID_BYTES];
+    register_resident(&usb, "1111", "github.com", (const uint8_t *)"u1", 2, "alice", 0, replacement, NULL);
+    assert(!memcmp(cred_alice, replacement, sizeof(replacement)));
     uint8_t resident_public_key[64];
     register_resident(&usb, "1111", "google.com", (const uint8_t *)"u2", 2, "bob", 3, cred_bob, resident_public_key);
     register_resident(&usb, "1111", "github.com", (const uint8_t *)"u3", 2, "carol", 2, cred_carol, NULL);
     assert(!memcmp(cred_alice, "3aeb00", 6) && !memcmp(cred_carol, "3aeb00", 6));
     assert(!memcmp(cred_bob, "d4c9d9", 6));
     malformed_extension(&usb, cred_bob);
+    revoke_during_touch = true;
+    assert(assert_with_id(&usb, "1111", "google.com", cred_bob, sizeof(cred_bob),
+                          false, false, NULL, NULL) == 0x36);
+    revoke_during_touch = false;
+    const char app_id[] = "https://example.com/appid";
+    uint8_t app_hash[32];
+    assert(!bluekey_sha256((const uint8_t *)app_id, strlen(app_id), app_hash));
+    fido_u2f_registration legacy;
+    assert(fido_u2f_register(app_hash, (uint8_t[32]){1}, &legacy) == BLUEKEY_OK);
+    assert(assert_with_id(&usb, "1111", app_id, legacy.handle, sizeof(legacy.handle), false, false,
+                          legacy.public_key + 1, NULL) == 0);
+    assert(assert_with_id(&usb, "1111", "example.com", legacy.handle, sizeof(legacy.handle),
+                          false, false, NULL, NULL) == 0x2e);
 
     /* With or without a link PIN cache, a no-UV probe cannot match level 3.
      * Windows-style BLE probes for ordinary allow-listed credentials still return the placeholder. */
@@ -976,6 +1024,7 @@ static void run_ctap_ppuat_test(void)
     assert(cbor_parse(rsp + 1, n - 1, &rp1) && cbor_key(rp1, 5).value == 2);
     /* Channel B (with RP-scoped ephemeral CM token) MUST NOT steal Channel A's PPUAT continuation! */
     assert(cm_call(&usb_b, 3, NULL, 0, 2, NULL, rsp, &n) == 0x30); /* NOT_ALLOWED */
+    (void)read_info(&usb_b, rsp);
     /* Channel A can still finish its own continuation cleanly. */
     assert(cm_call(&usb, 3, NULL, 0, 2, NULL, rsp, &n) == 0x00);
     assert(cbor_parse(rsp + 1, n - 1, &rp2) && cbor_key(rp2, 4).length == 32);
@@ -993,10 +1042,17 @@ static void run_ctap_ppuat_test(void)
     assert(cm_call(&usb, 4, params, pw.length, 2, ppuat, rsp, &n) == 0x00);
     cbor_item c1 = {0}, c2 = {0};
     assert(cbor_parse(rsp + 1, n - 1, &c1) && cbor_key(c1, 9).value == 2);
-    assert(cbor_key(c1, 8).type == 5);
+    assert(cbor_key(c1, 8).type == 5 && !cbor_key(c1, 11).data);
     assert(cm_call(&usb, 5, NULL, 0, 2, NULL, rsp, &n) == 0x00);
     assert(cbor_parse(rsp + 1, n - 1, &c2) && cbor_key(c2, 7).type == 5);
     assert(!pin_vault_is_unlocked());
+
+    uint8_t cm_token[32];
+    assert(pin_v2_get_token(&usb, "1111", 4, "github.com", cm_token) == 0);
+    assert(cm_call(&usb, 4, params, pw.length, 2, cm_token, rsp, &n) == 0);
+    assert(cbor_parse(rsp + 1, n - 1, &c1) && cbor_bytes_of(cbor_key(c1, 11), 32));
+    ctap_new_session();
+    cache.generation++;
 
     /* 5. Security boundaries: PPUAT must NEVER allow delete, update, GetAssertion, or wrong token! */
     uint8_t wrong_tok[32] = {0xaa};
@@ -1141,11 +1197,11 @@ static void run_ctap_ppuat_test(void)
         const bluekey_result saved = fido_config_find_unique(&saved_cfg);
         assert(saved == BLUEKEY_OK || saved == BLUEKEY_ERR_FIDO_CONFIG_NOT_FOUND);
         assert(nvs_open_from_partition("vault", BLUEKEY_RECORD_NS_STATE, NVS_READWRITE, &h) == ESP_OK);
-        uint8_t bad_cfg[32] = {0xff, 0x00, 0xde, 0xad};
+        uint8_t bad_cfg[28 + 4 + FIDO_MIN_PIN_RP_MAX * 32 + 1] = {0xff, 0x00, 0xde, 0xad};
         assert(nvs_set_blob(h, "fido_cfg", bad_cfg, sizeof(bad_cfg)) == ESP_OK);
         assert(nvs_commit(h) == ESP_OK);
         nvs_close(h);
-        /* The 32-byte envelope exceeds the three-byte config by one.
+        /* Exceed the largest supported policy envelope by one byte.
          * Exercise both the pre-allocation bound and a bad tag at legal size. */
         assert(fido_config_find_unique(&(fido_config_data){0}) == BLUEKEY_ERR_RECORD_FORMAT_INVALID);
         assert(nvs_open_from_partition("vault", BLUEKEY_RECORD_NS_STATE, NVS_READWRITE, &h) == ESP_OK);
@@ -1233,6 +1289,13 @@ static void run_ctap_ppuat_post_reset_test(void)
     assert(assert_with_id(&usb, "1111", "nr.example", nr_id, nr_len_byte, true, false, NULL, NULL) == 0x2e);
     assert(assert_with_id(&usb, "1111", "nr.example", nr_id, nr_len_byte, false, false, NULL, NULL) == 0x2e);
 
+    pin_check_record legacy_check;
+    assert(pin_check_find_unique(&legacy_check) == BLUEKEY_OK && legacy_check.code_points == 4);
+    legacy_check.code_points = 0;
+    assert(pin_check_update(&legacy_check) == BLUEKEY_OK);
+    assert(fido_update_pin_policy(5, false) == BLUEKEY_OK);
+    fido_config_data policy;
+    assert(fido_read_config(&policy) == BLUEKEY_OK && policy.force_pin_change);
     puts("PASS CTAP 2.3 PPUAT cold post-reset state, rotated identifier, non-resident reset, and empty credential store");
 }
 

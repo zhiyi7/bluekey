@@ -71,7 +71,8 @@ static uint8_t pin_with_secret(const ctap_wire_pin_request *request, const uint8
         if (command == 9) {
             uint64_t allowed = PERMISSION_MC | PERMISSION_GA | PERMISSION_CM | PERMISSION_LBW | PERMISSION_ACFG |
                                (usb_fido && !for_management ? PERMISSION_PCMR : 0);
-            if (!permissions.data || permissions.type != 0 || !permissions.value ||
+            if (!permissions.data) return BLUEKEY_CTAP_STATUS_MISSING_PARAMETER;
+            if (permissions.type != 0 || !permissions.value ||
                 (permissions.value & ~allowed)) return BLUEKEY_CTAP_STATUS_UNAUTHORIZED_PERMISSION;
             want_pcmr = (permissions.value & PERMISSION_PCMR) != 0;
             if (want_pcmr && permissions.value != PERMISSION_PCMR) return BLUEKEY_CTAP_STATUS_UNAUTHORIZED_PERMISSION;

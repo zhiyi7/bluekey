@@ -267,7 +267,7 @@ bluekey_result pin_vault_unlock(const pin_input_material *material, pin_verify_r
     return rc;
 }
 
-static bool pin_plaintext(const uint8_t plain[64], size_t *length, uint8_t min_length)
+static bool pin_plaintext(const uint8_t plain[64], size_t *length, uint8_t *points, uint8_t min_length)
 {
     size_t count = 0, offset = 0;
     while (offset < 64 && plain[offset]) {
@@ -293,6 +293,7 @@ static bool pin_plaintext(const uint8_t plain[64], size_t *length, uint8_t min_l
         count++;
     }
     *length = offset;
+    *points = (uint8_t)count;
     if (offset == 64 || count < min_length) {
         return false;
     }
@@ -314,12 +315,13 @@ static bluekey_result prepare_check(const uint8_t padded_pin[64], vault_item_are
     if (config.min_pin_length < 4 || config.min_pin_length > 63)
         return BLUEKEY_ERR_RECORD_FORMAT_INVALID;
     size_t length = 0;
-    if (!pin_plaintext(padded_pin, &length, config.min_pin_length))
+    uint8_t points;
+    if (!pin_plaintext(padded_pin, &length, &points, config.min_pin_length))
         return BLUEKEY_ERR_PIN_POLICY_VIOLATION;
     uint8_t hash[32] = {0};
     pin_input_material material = {0};
     vault_keys keys = {0};
-    *check = (pin_check_record){.area = area, .envelope_length = CHECK_SIZE};
+    *check = (pin_check_record){.area = area, .code_points = points, .envelope_length = CHECK_SIZE};
     rc = bluekey_crypto_result(bluekey_sha256(padded_pin, length, hash));
     if (rc == BLUEKEY_OK) {
         memcpy(material.bytes, hash, sizeof(material.bytes));

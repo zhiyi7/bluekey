@@ -38,8 +38,8 @@ bluekey_result bluekey_piv_authenticate_management(uint8_t algorithm, bool begin
     uint8_t key[32] = {0};
     size_t length = 0;
     bluekey_result rc = bluekey_piv_read_management_key(algorithm, key, &length);
+    bluekey_piv_admin_revoke();
     if (rc == BLUEKEY_OK) {
-        bluekey_piv_admin_revoke();
         if (begin) {
             if (!bluekey_piv_issue_witness(key, length, response))
                 rc = BLUEKEY_ERR_PIV_WITNESS_COMPUTATION_FAILED;

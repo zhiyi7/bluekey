@@ -126,6 +126,41 @@ bluekey_result fido_large_blob_key(const uint8_t scalar[32], uint8_t out[32])
     return bluekey_crypto_result(bluekey_hmac(BK_HASH_SHA256, scalar, 32, purpose, sizeof(purpose) - 1, out));
 }
 
+/* Find the account before writing. Restart after deleting legacy duplicates:
+ * a namespace mutation invalidates every outstanding storage cursor. */
+static bluekey_result resident_target(const passkey_record_context *storage,
+    const passkey_item_data *row, const uint8_t rp_hash[32], passkey_credential_id *target, bool *found)
+{
+    *found = false;
+    if (!row->user_id_length) return BLUEKEY_OK;
+    if (!rp_hash) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    const passkey_rp_query query = {PASSKEY_RP_ID_HASH, rp_hash, 32};
+    vault_item_cursor cursor = {0};
+    for (;;) {
+        passkey_credential_id id;
+        bluekey_result rc = passkey_find_many(storage, &query, &cursor, &id);
+        if (rc == BLUEKEY_CURSOR_END) return BLUEKEY_OK;
+        if (rc != BLUEKEY_OK) return rc;
+        if (*found && !memcmp(target, &id, sizeof(id))) continue;
+        passkey_item_data existing = {0};
+        rc = passkey_find_unique(storage, &id, &query, &existing);
+        const bool matches = existing.user_id_length == row->user_id_length &&
+            !memcmp(existing.user_id, row->user_id, row->user_id_length);
+        mbedtls_platform_zeroize(&existing, sizeof(existing));
+        if (rc != BLUEKEY_OK) return rc;
+        if (!matches) continue;
+        if (!*found) {
+            *target = id;
+            *found = true;
+            continue;
+        }
+        rc = passkey_delete(storage, &id);
+        catalog_changed();
+        if (rc != BLUEKEY_OK) return rc;
+        cursor = (vault_item_cursor){0};
+    }
+}
+
 bluekey_result fido_register(const passkey_item_data *attributes, const uint8_t rp_hash[32], bool resident,
     uint8_t id[FIDO_SEALED_ID_MAX], size_t *id_length, passkey_public_key *public_key, uint8_t *blob_key)
 {
@@ -145,7 +180,13 @@ bluekey_result fido_register(const passkey_item_data *attributes, const uint8_t 
             fido_ppuat_data token;
             const bool project = fido_read_ppuat(false, &token) == BLUEKEY_OK;
             mbedtls_platform_zeroize(&token, sizeof(token));
-            rc = passkey_create(&access.storage, NULL, &row, rp_hash, project ? public_key : NULL, &saved);
+            passkey_credential_id target;
+            bool replace;
+            rc = resident_target(&access.storage, &row, rp_hash, &target, &replace);
+            if (rc == BLUEKEY_OK) {
+                rc = replace ? passkey_update(&access.storage, &target, &row, project ? public_key : NULL, &saved) :
+                    passkey_create(&access.storage, NULL, &row, rp_hash, project ? public_key : NULL, &saved);
+            }
         }
         mbedtls_platform_zeroize(&access, sizeof(access));
         if (rc == BLUEKEY_OK) {
@@ -189,6 +230,9 @@ static passkey_rp_query rp_query(const passkey_rp_id_hash *rp)
     return (passkey_rp_query){PASSKEY_RP_ID_HASH, rp ? rp->bytes : NULL, 32};
 }
 
+static bluekey_result u2f_open(const uint8_t app[32], const uint8_t handle[FIDO_U2F_HANDLE_BYTES],
+    uint8_t scalar[32]);
+
 bluekey_result fido_find(const uint8_t *id, size_t length, const passkey_rp_id_hash *rp,
     bool verified, passkey_item_data *out)
 {
@@ -203,6 +247,10 @@ bluekey_result fido_find(const uint8_t *id, size_t length, const passkey_rp_id_h
         rc = open_records(true, &access);
         if (rc == BLUEKEY_OK) rc = passkey_find_unique(&access.storage, &resident, rp ? &query : NULL, out);
         mbedtls_platform_zeroize(&access, sizeof(access));
+    } else if (length == FIDO_U2F_HANDLE_BYTES && rp) {
+        *out = (passkey_item_data){.algorithm = PASSKEY_ES256, .uv_policy = PASSKEY_UV_OPTIONAL};
+        rc = u2f_open(rp->bytes, id, out->p256_scalar);
+        if (rc != BLUEKEY_OK) mbedtls_platform_zeroize(out, sizeof(*out));
     } else {
         if (!pin_vault_is_unlocked()) return BLUEKEY_ERR_ACCESS_DENIED;
         rc = unseal_credential(id, length, rp, out);
@@ -217,6 +265,11 @@ bluekey_result fido_find(const uint8_t *id, size_t length, const passkey_rp_id_h
 bluekey_result fido_probe(const uint8_t *id, size_t length, const passkey_rp_id_hash *rp, passkey_uv_policy *policy)
 {
     if (!id || !rp || !policy) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (length == FIDO_U2F_HANDLE_BYTES) {
+        const bluekey_result rc = fido_u2f_check(rp->bytes, id);
+        if (rc == BLUEKEY_OK) *policy = PASSKEY_UV_OPTIONAL;
+        return rc;
+    }
     if (length != sizeof(passkey_credential_id)) {
         passkey_item_data row = {0};
         bluekey_result rc = unseal_credential(id, length, rp, &row);
@@ -308,7 +361,7 @@ bluekey_result fido_update_user(const passkey_credential_id *id, const uint8_t *
     if (rc == BLUEKEY_OK && (user_length != row.user_id_length ||
         mbedtls_ct_memcmp(user, row.user_id, user_length)))
         rc = BLUEKEY_ERR_PASSKEY_USER_ID_MISMATCH;
-    if (rc == BLUEKEY_OK) {
+    if (rc == BLUEKEY_OK && name) {
         if (name_length) memcpy(row.user_name, name, name_length);
         row.user_name_length = (uint8_t)name_length;
         rc = passkey_update(&access.storage, id, &row, NULL, &saved);
@@ -347,16 +400,38 @@ bluekey_result fido_toggle_always_uv(void)
     return fido_config_upsert(&config);
 }
 
-bluekey_result fido_update_pin_policy(uint8_t minimum_or_zero, bool force_change)
+bluekey_result fido_update_pin_policy_ex(uint8_t minimum_or_zero, bool force_change,
+    const uint8_t (*rp_hashes)[32], uint8_t rp_count, bool update_rps)
 {
+    if (update_rps && rp_count > FIDO_MIN_PIN_RP_MAX) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (update_rps && rp_count && !rp_hashes) return BLUEKEY_ERR_INVALID_ARGUMENT;
     fido_config_data config;
     bluekey_result rc = fido_read_config(&config);
     if (rc != BLUEKEY_OK) return rc;
     if (minimum_or_zero && (minimum_or_zero < config.min_pin_length || minimum_or_zero > 63))
         return BLUEKEY_ERR_PIN_POLICY_VIOLATION;
-    if (minimum_or_zero) config.min_pin_length = minimum_or_zero;
+    if (minimum_or_zero) {
+        pin_check_record check = {0};
+        rc = pin_check_find_unique(&check);
+        if (rc != BLUEKEY_OK && rc != BLUEKEY_ERR_PIN_CHECK_RECORD_NOT_FOUND) return rc;
+        /* Legacy checks prove the previous minimum only. */
+        if (rc == BLUEKEY_OK && minimum_or_zero > config.min_pin_length &&
+            check.code_points < minimum_or_zero) config.force_pin_change = true;
+        mbedtls_platform_zeroize(&check, sizeof(check));
+        config.min_pin_length = minimum_or_zero;
+    }
     if (force_change) config.force_pin_change = true;
+    if (update_rps) {
+        config.min_pin_rp_count = rp_count;
+        memset(config.min_pin_rp_hashes, 0, sizeof(config.min_pin_rp_hashes));
+        if (rp_count) memcpy(config.min_pin_rp_hashes, rp_hashes, (size_t)rp_count * 32u);
+    }
     return fido_config_upsert(&config);
+}
+
+bluekey_result fido_update_pin_policy(uint8_t minimum_or_zero, bool force_change)
+{
+    return fido_update_pin_policy_ex(minimum_or_zero, force_change, NULL, 0, false);
 }
 
 bluekey_result fido_read_large_blob(uint8_t *out, size_t capacity, size_t *length)
@@ -524,6 +599,14 @@ bluekey_result fido_u2f_register(const uint8_t app[32], const uint8_t challenge[
     mbedtls_platform_zeroize(&row, sizeof(row));
     mbedtls_platform_zeroize(scalar, sizeof(scalar));
     mbedtls_platform_zeroize(attestation, sizeof(attestation));
+    return rc;
+}
+
+bluekey_result fido_u2f_next_counter(uint8_t out[4])
+{
+    uint32_t counter;
+    bluekey_result rc = u2f_increment_counter(&counter);
+    if (rc == BLUEKEY_OK) bluekey_write_be32(out, counter);
     return rc;
 }
 

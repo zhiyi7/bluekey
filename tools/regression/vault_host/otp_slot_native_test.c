@@ -164,6 +164,14 @@ bluekey_result bluekey_hmac(bluekey_hash hash, const uint8_t *key, size_t key_le
 static void dispatch(uint8_t command, uint8_t frame[70])
 {
     frame[64] = command;
+    uint16_t frame_crc = 0xffff;
+    for (unsigned i = 0; i < 64; ++i) {
+        frame_crc ^= frame[i];
+        for (unsigned bit = 0; bit < 8; ++bit)
+            frame_crc = (frame_crc >> 1) ^ ((frame_crc & 1) ? 0x8408 : 0);
+    }
+    frame[65] = (uint8_t)frame_crc;
+    frame[66] = (uint8_t)(frame_crc >> 8);
     for (unsigned i = 0; i < 10; ++i) {
         uint8_t report[8];
         memcpy(report, frame + 7 * i, 7);
@@ -224,7 +232,7 @@ static void test_shortcut_lock(void)
 
 int main(void)
 {
-    uint8_t static_slot[70] = {[0] = 6, [47] = 0x20};
+    uint8_t static_slot[70] = {[0] = 6, [47] = 0x02};
     uint8_t hmac_slot[70] = {[16] = 0x91, [22] = 0x42, [46] = 0x40, [47] = 0x2e};
     /* YubiKit UpdateConfiguration(): CR and visibility/trigger flags, no mode/key payload. */
     uint8_t update[70] = {[45] = 0x34, [46] = 0x20};
@@ -250,6 +258,17 @@ int main(void)
     assert(bluekey_usb_otp_feature_get(reply, sizeof(reply), link_attached, false, deferred) == sizeof(reply) && reply[4] == 1 && reply[7] == 0 && reads == 1);
     deferred = false;
     status(1, 0);
+    assert(bluekey_usb_otp_request_checksum(empty, 64) == 0x5b6b);
+    uint8_t ticket[70] = {[0] = 6, [47] = 0x20};
+    config_crc(ticket);
+    dispatch(BLUEKEY_USB_OTP_CMD_CONFIG1, ticket);
+    ticket[46] = 0x40;
+    config_crc(ticket);
+    dispatch(BLUEKEY_USB_OTP_CMD_CONFIG1, ticket);
+    ticket[47] = 0x02;
+    config_crc(ticket);
+    dispatch(BLUEKEY_USB_OTP_CMD_CONFIG1, ticket);
+    status(1, 0);
     dispatch(BLUEKEY_USB_OTP_CMD_CONFIG1, static_slot); /* wrong CRC */
     assert(writes == 0);
     config_crc(static_slot);
@@ -263,7 +282,7 @@ int main(void)
     test_shortcut_lock();
     config_crc(hmac_slot);
     dispatch(BLUEKEY_USB_OTP_CMD_CONFIG2, hmac_slot);
-    status(3, 0x07);
+    status(3, 0x0f);
     dispatch(BLUEKEY_USB_OTP_CMD_CHAL_HMAC2, challenge);
     assert(bluekey_usb_otp_feature_get(reply, sizeof(reply), link_attached, false, deferred) == sizeof(reply) && reply[7] == 0x20);
     assert(!usb_otp_notify_touch(1, 0) && hmac_calls == 0);
@@ -272,14 +291,14 @@ int main(void)
     assert(!usb_otp_notify_touch(3, 2));
     fail_write = true;
     dispatch(BLUEKEY_USB_OTP_CMD_SWAP, empty);
-    status(3, 0x07);
+    status(3, 0x0f);
     assert(writes == 2);
     fail_write = false;
     dispatch(BLUEKEY_USB_OTP_CMD_SWAP, empty);
-    status(4, 0x0b);
+    status(4, 0x0f);
     config_crc(update);
     dispatch(BLUEKEY_USB_OTP_CMD_UPDATE1, update);
-    status(5, 0x0b);
+    status(5, 0x0f);
     dispatch(BLUEKEY_USB_OTP_CMD_CHAL_HMAC1, challenge);
     assert(hmac_calls == 1);
     assert(bluekey_usb_otp_feature_get(reply, sizeof(reply), link_attached, false, deferred) == sizeof(reply) && reply[7] == 0x20);
@@ -288,11 +307,19 @@ int main(void)
 
     config_crc(pacing);
     dispatch(BLUEKEY_USB_OTP_CMD_UPDATE2, pacing);
-    status(6, 0x0b);
+    status(6, 0x0f);
     assert(bluekey_otp_slot_queue_output(1));
-    for (int64_t at = 800000; at <= 830000; at += 6000) usb_otp_poll(at);
+    for (int64_t at = 800000; at <= 1040000; at += 40000) usb_otp_poll(at);
     const uint8_t expected_keys[] = {0x2b, 0, 6, 0, 0x28, 0};
     assert(report_count == 12 && !memcmp(reports + 6, expected_keys, sizeof(expected_keys)));
+
+    assert(bluekey_otp_slot_queue_output(1));
+    uint8_t code;
+    assert(bluekey_otp_slot_next_output(1100000, true, &code) == BLUEKEY_OTP_OUTPUT_KEY && code);
+    bluekey_otp_slot_output_sent(1100000);
+    assert(bluekey_otp_slot_next_output(4000000, true, &code) == BLUEKEY_OTP_OUTPUT_KEY && !code);
+    bluekey_otp_slot_output_sent(4000000);
+    assert(!bluekey_otp_slot_output_busy());
 
     /* In HMAC mode, the same two bits are message length and physical presence,
      * not keyboard pacing. An update must neither impose nor remove a touch. */

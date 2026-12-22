@@ -6,6 +6,8 @@ enum { PAYLOAD_BYTES = 64, PIECE_BYTES = 7, PIECES = 10, FLAG_WRITE = 0x80,
        FLAG_RESP_PENDING = 0x40, FLAG_TIMEOUT_WAIT = 0x20, SEQ_MASK = 0x1f };
 
 static uint8_t rx_frame[PIECES * PIECE_BYTES];
+static bool rx_active;
+static uint8_t rx_last_seq;
 static uint8_t tx_buf[PAYLOAD_BYTES];
 static size_t tx_len;
 static uint8_t tx_seq;
@@ -13,6 +15,8 @@ static bool tx_pending;
 
 void bluekey_usb_otp_reports_release_command(void)
 {
+    rx_active = false;
+    rx_last_seq = 0;
     mbedtls_platform_zeroize(rx_frame, sizeof(rx_frame));
 }
 
@@ -28,7 +32,10 @@ void bluekey_usb_otp_reports_reset(void)
 bluekey_usb_otp_report_result bluekey_usb_otp_reports_receive(const uint8_t *data, size_t length,
     const uint8_t **assembled)
 {
-    if (length < BLUEKEY_USB_OTP_REPORT_BYTES) return BLUEKEY_USB_OTP_IGNORED;
+    if (length != BLUEKEY_USB_OTP_REPORT_BYTES) {
+        bluekey_usb_otp_reports_release_command();
+        return BLUEKEY_USB_OTP_IGNORED;
+    }
     const uint8_t slot_byte = data[PIECE_BYTES];
     if (slot_byte == 0x8f) {
         tx_pending = false;
@@ -36,12 +43,20 @@ bluekey_usb_otp_report_result bluekey_usb_otp_reports_receive(const uint8_t *dat
         return BLUEKEY_USB_OTP_ABORT;
     }
     const uint8_t seq = slot_byte & SEQ_MASK;
-    if (!(slot_byte & FLAG_WRITE) || seq >= PIECES) return BLUEKEY_USB_OTP_IGNORED;
-    if (!seq) memset(rx_frame, 0, sizeof(rx_frame));
+    if ((slot_byte & ~SEQ_MASK) != FLAG_WRITE || seq >= PIECES ||
+        (seq && (!rx_active || seq <= rx_last_seq))) {
+        bluekey_usb_otp_reports_release_command();
+        return BLUEKEY_USB_OTP_IGNORED;
+    }
+    if (!seq) bluekey_usb_otp_reports_release_command();
+    rx_active = true;
+    rx_last_seq = seq;
     memcpy(rx_frame + seq * PIECE_BYTES, data, PIECE_BYTES);
     if (seq != PIECES - 1) return BLUEKEY_USB_OTP_IGNORED;
 
     /* The carrier permits sparse reports: all-zero fragments may be omitted. */
+    rx_active = false;
+    rx_last_seq = 0;
     tx_pending = false;
     *assembled = rx_frame;
     return BLUEKEY_USB_OTP_FRAME;
@@ -82,7 +97,7 @@ uint16_t bluekey_usb_otp_reports_wait(uint8_t buffer[BLUEKEY_USB_OTP_REPORT_BYTE
     return BLUEKEY_USB_OTP_REPORT_BYTES;
 }
 
-enum { FEATURE_QUEUE_COUNT = 16 };
+enum { FEATURE_QUEUE_COUNT = 32 };
 static uint8_t feature_reports[FEATURE_QUEUE_COUNT][BLUEKEY_USB_OTP_REPORT_BYTES];
 static unsigned feature_epochs[FEATURE_QUEUE_COUNT], feature_head, feature_tail;
 

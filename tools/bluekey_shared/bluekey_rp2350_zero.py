@@ -289,7 +289,9 @@ def _build(args, log):
         f"-DBLUEKEY_OPENPGP_FIXTURE={'ON' if args.openpgp_fixture else 'OFF'}",
         f"-DBLUEKEY_DISABLE_USB_BOOTSEL={'ON' if args.disable_usb_bootsel else 'OFF'}"], env=env, timeout=600, log=log)
     run_buffered(["cmake", "--build", str(args.build_dir)], env=env, timeout=600, log=log)
-    check_image(args.build_dir, flash_mib=args.flash_mib)
+    image = check_image(args.build_dir, flash_mib=args.flash_mib)
+    if (not fixture or args.disable_usb_bootsel) and b"BlueKey RP2350-Zero BOOTSEL v1" in image:
+        raise ValueError("Unexpected USB BOOTSEL command in RP2350 firmware")
     info = run_buffered([args.picotool, "info", "-b", "-l", str(args.build_dir / f"{PRODUCT}.bin")])
     if not re.search(rf"^\s*version:\s+{re.escape(args.firmware_version)}\s*$", info, re.M):
         raise ValueError("RP2350 binary version does not match the requested version")

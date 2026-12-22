@@ -4,6 +4,7 @@
 
 usb_mgmt_wire_result usb_mgmt_decode_device_info(const uint8_t *data, size_t length)
 {
+    if (!length) return BLUEKEY_OK;
     if (length != 1) return BLUEKEY_ERR_USB_MGMT_PAYLOAD_LENGTH;
     return data[0] == 0 ? BLUEKEY_OK : BLUEKEY_ERR_USB_MGMT_PAYLOAD_COMMAND;
 }
@@ -23,18 +24,21 @@ bool usb_mgmt_config_envelope_valid(const uint8_t *data, size_t length)
 bool usb_mgmt_decode_app_config(const uint8_t *data, size_t length, bool *present, uint16_t *enabled)
 {
     *present = false;
-    for (size_t i = 1; i + 2 <= length;) {
+    size_t i = 1;
+    while (i + 2 <= length) {
         uint8_t tag = data[i], len = data[i + 1];
         if (i + 2 + len > length) return false;
-        if (tag == 0x03) {
+        if (tag == 0x03 && !*present) {
             if (len == 1) *enabled = data[i + 2];
             else if (len == 2) *enabled = (uint16_t)(((uint16_t)data[i + 2] << 8) | data[i + 3]);
             else return false;
             *present = true;
+        } else {
+            return false;
         }
         i += 2 + len;
     }
-    return true;
+    return *present && i == length;
 }
 
 size_t usb_mgmt_encode_device_info(uint8_t output[USB_DEVICE_INFO_BYTES],

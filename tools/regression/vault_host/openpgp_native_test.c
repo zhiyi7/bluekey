@@ -3,6 +3,12 @@
 #include "auth/card_pin_sessions.h"
 #include "hal/random.h"
 #include "protocol/openpgp_apdu.h"
+#include "protocol/ccid_dispatch.h"
+#include "protocol/usb_device.h"
+
+uint16_t bluekey_settings_usb_enabled_apps(void) { return 8; }
+size_t usb_device_get_info(uint8_t output[USB_DEVICE_INFO_BYTES]) { (void)output; return 0; }
+uint16_t usb_device_write_config(const uint8_t *data, size_t length) { (void)data; (void)length; return 0; }
 #include "record/pgp_record.h"
 #include "record/record_utils.h"
 #include "usecase/openpgp.h"
@@ -15,6 +21,9 @@
 
 int mbedtls_ct_memcmp(const void *a, const void *b, size_t n) { return memcmp(a, b, n); }
 void mbedtls_platform_zeroize(void *data, size_t n) { memset(data, 0, n); }
+bool bluekey_runtime_read_only(void) { return false; }
+bool bluekey_device_backup_active(int64_t now) { (void)now; return false; }
+int64_t platform_time_us(void) { return 0; }
 
 static struct { uint8_t data[768]; size_t length; } vault;
 static bool fail_write;
@@ -100,9 +109,8 @@ bluekey_result bluekey_p256_key_agree(const bluekey_p256_key *key,
 
 bluekey_result random_bytes(void *output, size_t length)
 {
-    (void)output; (void)length;
-    assert(!"OpenPGP must not use the PIV witness RNG path");
-    return (bluekey_result)-1;
+    memset(output, 0xaa, length);
+    return BLUEKEY_OK;
 }
 
 bluekey_result bluekey_aes_block(const uint8_t *key, size_t key_length,
@@ -130,6 +138,21 @@ int main(void)
 {
     const uint8_t aid[] = {0xd2, 0x76, 0, 1, 0x24, 1};
     assert(usb_ccid_openpgp_matches(aid, sizeof(aid)));
+    uint8_t select[] = {0, 0xa4, 4, 0, 6, 0xd2, 0x76, 0, 1, 0x24, 1};
+    assert(bluekey_ccid_dispatch_apdu(select, sizeof(select), reply, sizeof(reply)) >= 2);
+    for (unsigned n = 8; n <= 256; n *= 2) {
+        uint8_t challenge[] = {0, 0x84, 0, 0, (uint8_t)n};
+        assert(bluekey_ccid_dispatch_apdu(challenge, sizeof(challenge), reply, sizeof(reply)) == n + 2);
+        assert(reply[n - 1] == 0xaa && reply[n] == 0x90 && !reply[n + 1]);
+    }
+    uint8_t get_aid[] = {0, 0xca, 0, 0x4f, 5}, more[] = {0, 0xc0, 0, 0, 0};
+    assert(bluekey_ccid_dispatch_apdu(get_aid, 5, reply, sizeof(reply)) == 7 && reply[5] == 0x61 && reply[6] == 11);
+    assert(bluekey_ccid_dispatch_apdu(more, 5, reply, sizeof(reply)) == 13 && reply[11] == 0x90);
+    uint8_t first[] = {0x10, 0x20, 0, 0x83, 4, '1','2','3','4'};
+    uint8_t last[] = {0, 0x20, 0, 0x83, 4, '5','6','7','8'};
+    assert(bluekey_ccid_dispatch_apdu(first, sizeof(first), reply, sizeof(reply)) == 2 && reply[0] == 0x90);
+    assert(bluekey_ccid_dispatch_apdu(last, sizeof(last), reply, sizeof(reply)) == 2 && reply[0] == 0x90);
+    usb_ccid_openpgp_reset();
     checked(0xa4, 0, 0, NULL, 0, 0x9000);
     assert(checked(0xf1, 0, 0, NULL, 0, 0x9000) == 3 && reply[0] == 5);
     assert(checked(0xca, 0, 0x4f, NULL, 0, 0x9000) == 16 &&
@@ -141,6 +164,9 @@ int main(void)
     usb_ccid_openpgp_reset();
     checked(0x20, 0, 0x83, NULL, 0, 0x63c2);
     checked(0x20, 0, 0x83, "12345678", 8, 0x9000);
+    const uint8_t p256[] = {0x13, 0x2a, 0x86, 0x48, 0xce, 0x3d, 3, 1, 7};
+    checked(0xda, 0, 0xc1, p256, sizeof(p256), 0x9000);
+    checked(0xda, 0, 0xc2, p256, sizeof(p256), 0x6a80);
     checked(0xda, 0, 0x5b, "Test User", 9, 0x9000);
     const uint8_t ts[] = {1, 2, 3, 4};
     checked(0xda, 0, 0xce, ts, sizeof(ts), 0x9000);

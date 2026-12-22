@@ -28,6 +28,8 @@ bool piv_slot_id_valid(uint8_t slot);
 bluekey_result piv_slot_key_delete(const vault_record_context *storage, uint8_t slot);
 bluekey_result piv_certificate_delete(const vault_record_context *storage, uint8_t slot);
 bluekey_result piv_slot_find_occupied(uint8_t slot, bool *occupied);
+bluekey_result piv_move_mark(const vault_record_context *storage, uint8_t from, uint8_t to, bool committed);
+bluekey_result piv_move_recover(bool writable);
 bluekey_result piv_slot_key_copy(const vault_record_context *storage, uint8_t from, uint8_t to);
 bluekey_result piv_slot_delete(const vault_record_context *storage, uint8_t slot);
 

@@ -44,12 +44,12 @@ static uint16_t validate(smartcard_oath_session *session, const smartcard_oath_s
                          oath_wire_bytes data, oath_wire_writer *out)
 {
     oath_wire_bytes proof, challenge;
+    if (!oath_wire_decode_validate(data, &proof, &challenge)) return BLUEKEY_APDU_SW_WRONG_DATA;
     uint8_t device_challenge[OATH_CHALLENGE_BYTES];
     if (!bluekey_oath_card_take_challenge(&session->auth, device_challenge)) return BLUEKEY_APDU_SW_SECURITY_STATUS_NOT_SATISFIED;
-    uint16_t status = BLUEKEY_APDU_SW_WRONG_DATA;
-    if (oath_wire_decode_validate(data, &proof, &challenge)) {
+    uint16_t status = BLUEKEY_APDU_SW_SECURITY_STATUS_NOT_SATISFIED;
+    {
         uint8_t key[OATH_AUTH_KEY_BYTES], id[8], mac[OATH_PROOF_BYTES];
-        status = BLUEKEY_APDU_SW_SECURITY_STATUS_NOT_SATISFIED;
         if (storage->access(storage->context, id, key) == OATH_ACCESS_SET) {
             const bluekey_oath_exchange_result result = bluekey_oath_exchange(key, device_challenge,
                 proof.data, challenge.data, mac);
@@ -80,7 +80,7 @@ static bool valid_entry(const smartcard_oath_entry *entry)
 {
     return entry->name_length && entry->name_length <= sizeof(entry->name) &&
            entry->seed_length && entry->seed_length <= sizeof(entry->seed) &&
-           (entry->digits == 6 || entry->digits == 8) && oath_digest_size(entry->algorithm);
+           (entry->digits >= 6 && entry->digits <= 8) && oath_digest_size(entry->algorithm);
 }
 
 static uint16_t set_code(const smartcard_oath_storage *storage, oath_wire_bytes data)
@@ -238,7 +238,14 @@ size_t smartcard_oath_run(smartcard_oath_session *session, const smartcard_oath_
     if (!oath_wire_parameters_valid(&apdu)) return oath_wire_reply(&out, BLUEKEY_APDU_SW_INCORRECT_P1_P2);
     if (command == OATH_WIRE_VALIDATE) return oath_wire_reply(&out, validate(session, storage, data, &out));
     if (!bluekey_oath_card_granted(&session->auth)) return oath_wire_reply(&out, BLUEKEY_APDU_SW_SECURITY_STATUS_NOT_SATISFIED);
-    if (command == OATH_WIRE_SET_CODE) return oath_wire_reply(&out, set_code(storage, data));
+    if (command == OATH_WIRE_SET_CODE) {
+        const uint16_t sw = set_code(storage, data);
+        if (sw == BLUEKEY_APDU_SW_OK && storage->auth_epoch) {
+            bluekey_oath_card_select(&session->auth, storage->auth_epoch(storage->context), NULL);
+            bluekey_oath_card_grant(&session->auth);
+        }
+        return oath_wire_reply(&out, sw);
+    }
     if (command == OATH_WIRE_PUT || command == OATH_WIRE_DELETE)
         return oath_wire_reply(&out, put_or_delete(storage, data, command == OATH_WIRE_PUT));
     if (command == OATH_WIRE_RENAME) return oath_wire_reply(&out, rename_entry(storage, data));

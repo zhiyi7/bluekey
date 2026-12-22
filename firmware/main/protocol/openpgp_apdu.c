@@ -1,4 +1,8 @@
 #include "protocol/openpgp_apdu.h"
+#include "hal/random.h"
+#include "usecase/device_backup.h"
+#include "bootstrap.h"
+#include "hal/platform_runtime.h"
 #include "hal/board_capabilities.h"
 #include "protocol/bluekey_status.h"
 #include "protocol/card_key_wire.h"
@@ -24,9 +28,11 @@ static uint16_t decode(const smartcard_apdu *apdu, size_t capacity, openpgp_requ
     bool admin;
     switch (apdu->command) {
     case 0xa4:
+        if ((apdu->p1 && apdu->p1 != 4) || (apdu->p2 && apdu->p2 != 0x0c)) return BLUEKEY_APDU_SW_INCORRECT_P1_P2;
         request->operation = OPENPGP_SELECT; break;
     case 0xf1:
-        if (apdu->p1 || apdu->p2 || apdu->length || capacity < 3) return BLUEKEY_APDU_SW_WRONG_LENGTH;
+        if (apdu->p1 || apdu->p2) return BLUEKEY_APDU_SW_INCORRECT_P1_P2;
+        if (apdu->length || capacity < 3) return BLUEKEY_APDU_SW_WRONG_LENGTH;
         request->operation = OPENPGP_READ_VERSION; break;
     case 0x20: {
         pgp_wire_pin_reference reference;
@@ -177,14 +183,53 @@ static void apply_session_action(const openpgp_response *response)
     }
 }
 
+static bool openpgp_mutates(openpgp_operation operation, size_t length)
+{
+    switch (operation) {
+    case OPENPGP_VERIFY: return length > 0;
+    case OPENPGP_CHANGE_PIN:
+    case OPENPGP_RESET_PIN:
+    case OPENPGP_WRITE_OBJECT:
+    case OPENPGP_GENERATE_KEY:
+    case OPENPGP_SIGN:
+    case OPENPGP_TERMINATE:
+    case OPENPGP_ACTIVATE:
+        return true;
+    default:
+        return false;
+    }
+}
+
 size_t usb_ccid_openpgp_apdu(const smartcard_apdu *apdu, uint8_t *output, size_t capacity)
 {
     if (!apdu || !output || capacity < 2) return 0;
     capacity -= 2;
     if (apdu->le && apdu->le < capacity) capacity = apdu->le;
+    if (!apdu->cla && apdu->command == 0x84) {
+        if (apdu->p1 || apdu->p2 || apdu->length) {
+            output[0] = (uint8_t)(BLUEKEY_APDU_SW_INCORRECT_P1_P2 >> 8);
+            output[1] = (uint8_t)BLUEKEY_APDU_SW_INCORRECT_P1_P2;
+            return 2;
+        }
+        size_t req = apdu->le ? apdu->le : 32;
+        if (req > 256) req = 256;
+        if (req > capacity) {
+            output[0] = (uint8_t)(BLUEKEY_APDU_SW_WRONG_LENGTH >> 8);
+            output[1] = (uint8_t)BLUEKEY_APDU_SW_WRONG_LENGTH;
+            return 2;
+        }
+        uint16_t st = random_bytes(output, req) == BLUEKEY_OK ? BLUEKEY_APDU_SW_OK : BLUEKEY_APDU_SW_UNKNOWN_FAILURE;
+        size_t w = st == BLUEKEY_APDU_SW_OK ? req : 0;
+        output[w++] = (uint8_t)(st >> 8);
+        output[w++] = (uint8_t)st;
+        return w;
+    }
     size_t written = 0;
     openpgp_request request;
     uint16_t status = decode(apdu, capacity, &request);
+    if (status == BLUEKEY_APDU_SW_OK && openpgp_mutates(request.operation, request.length) &&
+        (bluekey_runtime_read_only() || bluekey_device_backup_active(platform_time_us())))
+        status = BLUEKEY_APDU_SW_STORAGE_UNAVAILABLE;
     if (status == BLUEKEY_APDU_SW_OK) {
         openpgp_response response;
         const openpgp_grant_snapshot grants = {

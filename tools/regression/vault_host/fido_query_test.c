@@ -4,12 +4,15 @@
 #include "usecase/pin_vault.h"
 #include "record/banked_record.h"
 #include "record/record_utils.h"
+#include "record/u2f_record.h"
 #include "hal/crypto.h"
 #include "hal/random.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+bluekey_result u2f_state_find_unique(u2f_storage_state *out) { (void)out; return BLUEKEY_ERR_U2F_STATE_NOT_FOUND; }
 
 enum { ROWS = 5 };
 static const uint8_t relying_party[ROWS] = {'a', 'b', 'a', 'a', 'b'};
