@@ -103,11 +103,15 @@ Security should be evaluated against realistic prerequisites and attack cost rel
 
 - **Physical access is required**: Unlike remote eavesdropping, credential stuffing, phishing, or malware, attacking a hardware-protected BlueKey requires obtaining the physical device first.
 - **Disproportionate cost**: With the hardware root, Secure Boot, and debug/download locks enabled, a finder cannot brute-force the PIN offline, install modified firmware, or attach a debugger. Advancing further requires decapping, microprobing, laser/voltage fault injection, and side-channel lab resources whose cost greatly exceeds that of typical personal accounts.
+- **Cryptographic brute-force barrier even if hardware fails**:
+  - Directly brute-forcing an **AES-256** key (`2²⁵⁶ ≈ 1.16 × 10⁷⁷` possibilities) is completely infeasible with current or foreseeable computing power.
+  - Once an attacker has extracted the hardware root key, the realistic target is the user's PIN/password derived through HMAC and 1,000 iterations of PBKDF2-HMAC-SHA-256. For a **truly random** 12-character alphanumeric password (`a–z`, `A–Z`, `0–9`; `62¹² ≈ 3.23 × 10²¹` combinations, ~71.4 bits of entropy), using the published Hashcat `-m 10900` (999-iteration PBKDF2-HMAC-SHA-256) benchmark of ~8.87 MH/s on a single RTX 4090: full exhaustion takes roughly **11.5 million years** on one card (**5.8 million years** on average), and even a **10,000-GPU** cluster of that class requires roughly **1,153 years** (**577 years** on average). (These figures reflect average/exhaustive search against a uniformly random password; dictionary words, predictable patterns, or short numeric PINs reduce the time dramatically.)
+- **The weakest link is often outside the hardware**: In a physical theft such as a home burglary, printed **recovery codes or backup sheets** stored alongside the hardware key are typically the far more direct path to account takeover — they grant immediate access without bypassing any chip protection or cryptography.
 - **Difference from dedicated Secure Elements (SEs)**: Certified commercial SEs (e.g., CC EAL-rated chips) typically add physical shielding, dedicated anti-side-channel circuitry, and active tamper detection or zeroization, making them better suited to core banking, enterprise infrastructure, or very high-value custody. ESP32-S3 and RP2350 target open-source transparency and lower cost while still covering the vast majority of remote threats and everyday physical theft once hardware protections are enabled.
 - **Three practical factors that dominate daily security**:
   1. Enabling hardware protections on daily-use devices (avoiding long-term software-root usage for important accounts);
   2. Choosing a sufficiently strong PIN (with hardware binding and cooldowns active, a weak PIN remains the primary exposure);
-  3. Keeping a backup key or offline recovery codes, and revoking a lost device from each service promptly.
+  3. Keeping a backup key or offline recovery codes **stored separately** from the hardware key, and revoking a lost device from each service promptly.
 
 ## 4. Everyday Tips & Reporting Issues
 
