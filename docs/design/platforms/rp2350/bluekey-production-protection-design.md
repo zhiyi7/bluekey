@@ -9,9 +9,9 @@
 - **单槽布局 + 免按键自动线刷**：保留现有单槽 Flash 布局（前 1 MiB 主固件 + 后 1 或 3 MiB LittleFS Vault 与智能卡存储），不做 A/B 固件槽或 TBYB；这与 Vault 换密的 A/B 数据区无关。保留 BOOTSEL USB（MSD + PICOBOOT）及应用内 CTAPHID 自动切 BOOTSEL 命令（`0x50`），实现全自动免按键线刷。
 - **记录保护与跨平台复用**：用户秘密和设置通过公共记录层认证加密，不要求所有非秘密元数据保密。RP2350 和 ESP32-S3 的 Vault 均使用 LittleFS；记录选钥和 OATH 独立密码保护见[存储与恢复边界](../../bluekey%20layer%20design.md#26-存储与恢复边界)。
 
-## 2. 硬件安全边界与方案 A
+## 2. 硬件安全边界
 
-RP2350 没有 ESP32-S3 的 `HMAC_UP` 不可读硬件 HMAC 外设。本方案采用 **方案 A（单安全域 + 片内 OTP 私密页锁）**：
+RP2350 没有 ESP32-S3 的 `HMAC_UP` 不可读硬件 HMAC 外设。本方案采用**单安全域 + 片内 OTP 私密页锁**：
 
 - **防外部 Flash 离线提取**：设备根仅存于片内 OTP，外部 QSPI Flash 不存放设备根，也不存放任何明文凭据或私钥。
 - **防 BOOTSEL / SWD / 未签名代码提取**：硬件根所在 OTP 页锁死 `LOCK_BL = INACCESSIBLE`、`LOCK_NS = INACCESSIBLE`、`LOCK_S = READ_ONLY`；同时启用 `SECURE_BOOT_ENABLE`，按是否保留 SWD 决定 `DEBUG_DISABLE`／`SECURE_DEBUG_DISABLE`，并禁用 `BOOTSEL_EXEC2` 与 SRAM/Scratch 启动绕过。
@@ -56,7 +56,7 @@ PIV、OpenPGP、U2F 和 YubiOTP 的敏感对象使用各自范围的认证加密
 
 这是独立的不可逆操作，不属于上面的常规入口。`python3 tools/bluekey_protection.py --board rp2350 --only plan --protection plan-a` 只生成计划，不写板；同一入口的 `--only apply --protection plan-a` 只有在本次明确获准为指定板开通保护后才能单独执行，要求 `--serial <16 位 ROM 序列号>` 和 `--confirm-irreversible-otp-burn`，不可与其他步骤合跑。开通后的只读快照可用 `--snapshot-after <新文件>` 保存；`--keep-swd`（保留调试）和 `--resume-provision`（续跑中断的开通）不是日常选项，须另行核对对应范围。测试用模拟 OTP 即可；出现未开通的板也不自动补写。
 
-硬件根只使用固定的 OTP Page 48。Page 48 已有根时默认拒绝；只有原先的 `--resume-provision` 能在满足校验时继续同一页，不重写根。Page 49–51 如已有数据或锁定、Page 48 有无关数据、其他启动公钥槽已占用，或现有启动密钥标志与 Plan A 不兼容，脚本都在写入前拒绝，不尝试其他页。Plan A 原有签名策略不变：Page 2 由四个启动公钥槽共用，验证 `BOOTKEY1..3` 为空后才锁 Page 2，并按原策略作废它们；这些不是硬件根槽。
+硬件根只使用固定的 OTP Page 48。Page 48 已有根时默认拒绝；只有原先的 `--resume-provision` 能在满足校验时继续同一页，不重写根。Page 49–51 如已有数据或锁定、Page 48 有无关数据、其他启动公钥槽已占用，或现有启动密钥标志与该保护配置不兼容，脚本都在写入前拒绝，不尝试其他页。既有签名策略不变：Page 2 由四个启动公钥槽共用，验证 `BOOTKEY1..3` 为空后才锁 Page 2，并按原策略作废它们；这些不是硬件根槽。
 
 遵循 [AGENTS.md](../../../../AGENTS.md#real-hardware-gates-for-irreversible-changes)：
 
