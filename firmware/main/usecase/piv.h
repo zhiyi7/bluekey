@@ -20,7 +20,8 @@ typedef struct {
 } bluekey_piv_credential_result;
 typedef struct {
     uint8_t algorithm, retries, max_retries, origin, pin_policy, touch_policy;
-    uint8_t public_key[65], public_key_length;
+    uint8_t public_key[512];
+    size_t public_key_length;
     bool is_default;
 } bluekey_piv_metadata;
 
@@ -35,9 +36,9 @@ bluekey_result bluekey_piv_get_metadata(uint8_t slot, bluekey_piv_metadata *out)
 bluekey_result bluekey_piv_read_management_key(uint8_t algorithm, uint8_t key[32], size_t *length);
 bluekey_result bluekey_piv_replace_management_key(uint8_t algorithm, const uint8_t *key, uint8_t length);
 bluekey_result bluekey_piv_generate(uint8_t slot, uint8_t algorithm, uint8_t pin_policy,
-    uint8_t touch_policy, uint8_t public_key[65], size_t *public_key_length);
+    uint8_t touch_policy, uint8_t *public_key, size_t capacity, size_t *public_key_length);
 bluekey_result bluekey_piv_import(uint8_t slot, uint8_t algorithm, uint8_t pin_policy,
-    uint8_t touch_policy, const uint8_t scalar[32]);
+    uint8_t touch_policy, const uint8_t *scalar, size_t length);
 bluekey_result bluekey_piv_attest(uint8_t slot, uint32_t serial, bool writable,
     uint8_t *out, size_t capacity, size_t *length);
 enum { BLUEKEY_PIV_PIN_NEVER = 1, BLUEKEY_PIV_PIN_ONCE = 2, BLUEKEY_PIV_PIN_ALWAYS = 3,
@@ -46,7 +47,7 @@ enum { BLUEKEY_PIV_PIN_NEVER = 1, BLUEKEY_PIV_PIN_ONCE = 2, BLUEKEY_PIV_PIN_ALWA
  * finish an admitted operation or clear the handle on denial. Never copy it. */
 typedef struct {
     bluekey_p256_key key;
-    uint8_t raw_key[32];
+    uint8_t raw_key[CARD_KEY_MAX];
     uint8_t algorithm, pin_policy, touch_policy;
     bool agreement;
 } bluekey_piv_key_use;

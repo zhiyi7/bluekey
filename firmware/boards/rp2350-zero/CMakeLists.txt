@@ -80,7 +80,7 @@ if(BLUEKEY_DISABLE_USB_BOOTSEL OR NOT bluekey_fixture)
     target_compile_definitions(bluekey_rp2350_zero PRIVATE BLUEKEY_DISABLE_USB_BOOTSEL=1)
 endif()
 target_include_directories(bluekey_rp2350_zero PRIVATE
-    "${main}" "../../platform/tinyusb" "${LITTLEFS_SOURCE}" "${TF_PSA_CRYPTO_SOURCE}/drivers/builtin/include"
+    "${main}" "../../platform/tinyusb" "${LITTLEFS_SOURCE}" "${TF_PSA_CRYPTO_SOURCE}/drivers/builtin/include" "${TF_PSA_CRYPTO_SOURCE}/drivers/builtin/src"
     "${TF_PSA_CRYPTO_SOURCE}/platform/include")
 target_compile_definitions(bluekey_rp2350_zero PRIVATE BLUEKEY_FLASH_MIB=${BLUEKEY_FLASH_MIB} BLUEKEY_USB_DEVICE=1 BLUEKEY_APP_USB=1
     PICO_FLASH_SIZE_BYTES=${PICO_FLASH_SIZE_BYTES} BLUEKEY_SECURE_NOTES=0 CREDENTIAL_CAPACITY=256

@@ -17,8 +17,8 @@ RP_DEPS = OUT / "rp2350-deps"
 RP_SOURCES = (
     ("pico_sdk", "https://github.com/raspberrypi/pico-sdk.git", "2.2.0",
      "a1438dff1d38bd9c65dbd693f0e5db4b9ae91779", "external/pico_sdk_import.cmake"),
-    ("psa_crypto", "https://github.com/Mbed-TLS/TF-PSA-Crypto.git", "v1.0.0",
-     "76920edddcad00ac41b248e12d937b845df7bedb", "CMakeLists.txt"),
+    ("psa_crypto", "https://github.com/Mbed-TLS/TF-PSA-Crypto.git", "v1.3.0",
+     "1161f3fc92b07e4d9f88a80ea735891de20308a7", "CMakeLists.txt"),
     ("littlefs", "https://github.com/littlefs-project/littlefs.git", "v2.11.3",
      "6cb4e86540eca0d9ba62500a298385c9d863c8be", "lfs.c"),
 )
@@ -166,7 +166,7 @@ def parser_and_args(argv=None):
     parser.add_argument("--picotool", default=str(rp.DEFAULT_PICOTOOL) if rp.DEFAULT_PICOTOOL.exists() else "picotool")
     parser.add_argument("--build-dir", type=Path)
     parser.add_argument("--pico-sdk", type=Path, default=RP_DEPS / "pico-sdk")
-    parser.add_argument("--psa-crypto", type=Path, default=RP_DEPS / "tf-psa-crypto")
+    parser.add_argument("--psa-crypto", type=Path, default=RP_DEPS / "tf-psa-crypto-1.3.0")
     parser.add_argument("--littlefs", type=Path, default=RP_DEPS / "littlefs")
     parser.add_argument("--toolchain-bin", type=Path, default=RP_DEPS / "arm/bin" if (RP_DEPS / "arm/bin").exists() else None)
     for option in ("ccid", "oath", "piv", "openpgp"):

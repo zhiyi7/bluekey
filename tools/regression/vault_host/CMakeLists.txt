@@ -56,8 +56,9 @@ add_executable(bluekey_otp_slot_native_host otp_slot_native_test.c
     ../../../firmware/main/usecase/otp_slot.c ../../../firmware/main/record/usb_otp_record.c
     ../../../firmware/main/protocol/usb_otp.c ../../../firmware/main/protocol/usb_otp_wire.c
     ../../../firmware/main/auth/usb_otp_presence.c ../../../firmware/main/protocol/usb_otp_reports.c)
+target_include_directories(bluekey_otp_slot_native_host PRIVATE ../private_protocol_host_stubs)
 foreach(target bluekey_piv_native_host bluekey_openpgp_native_host bluekey_otp_slot_native_host)
-    target_include_directories(${target} PRIVATE ../private_protocol_host_stubs ../../../firmware/main)
+    target_include_directories(${target} PRIVATE ../../../firmware/main)
     target_compile_options(${target} PRIVATE -Wall -Wextra -Werror -UNDEBUG)
 endforeach()
 
@@ -97,7 +98,14 @@ set(TF_PSA_CRYPTO_FATAL_WARNINGS OFF CACHE BOOL "" FORCE)
 # The ESP-IDF fork also exposes its MPI and ECP interfaces through port headers.
 include_directories(include "${TF_PSA_CRYPTO_SOURCE}/../../port/include")
 add_subdirectory("${TF_PSA_CRYPTO_SOURCE}" psa)
+add_library(bluekey_card_crypto STATIC ../../../firmware/platform/common/card_crypto.c)
+target_include_directories(bluekey_card_crypto PRIVATE ../../../firmware/main "${TF_PSA_CRYPTO_SOURCE}/drivers/builtin/src"
+    PUBLIC "${TF_PSA_CRYPTO_SOURCE}/drivers/builtin/include" "${TF_PSA_CRYPTO_SOURCE}/platform/include")
+target_link_libraries(bluekey_card_crypto PUBLIC tfpsacrypto)
 include(ctap_ppuat_host.cmake)
+foreach(target bluekey_piv_native_host bluekey_openpgp_native_host bluekey_ctap_ppuat_host)
+    target_link_libraries(${target} PRIVATE bluekey_card_crypto)
+endforeach()
 add_executable(bluekey_private_protocol_host
     ../private_protocol_host_test.c
     ../private_protocol_host_stubs/private_protocol_host_stubs.c

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bluekey_errors.h"
+#include "common/card_key.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -19,7 +20,7 @@ typedef enum {
     OPENPGP_FIELD_NAME, OPENPGP_FIELD_LANGUAGE, OPENPGP_FIELD_SEX, OPENPGP_FIELD_URL,
     OPENPGP_FIELD_LOGIN, OPENPGP_FIELD_PIN_STATUS, OPENPGP_FIELD_FINGERPRINT,
     OPENPGP_FIELD_TIMESTAMP, OPENPGP_FIELD_RESET_CODE, OPENPGP_FIELD_ALGORITHM,
-    OPENPGP_FIELD_UIF
+    OPENPGP_FIELD_UIF, OPENPGP_FIELD_KDF
 } openpgp_field;
 typedef enum {
     OPENPGP_OK, OPENPGP_RETRY, OPENPGP_STORAGE_FAILURE, OPENPGP_PIN_BLOCKED, OPENPGP_PIN_REQUIRED,
@@ -32,14 +33,16 @@ typedef struct {
     openpgp_role role;
     openpgp_pin_reference pin;
     openpgp_field field;
+    pgp_kdf_initial kdf;
     const uint8_t *value;
     size_t length;
     bool revoke;
     uint8_t mode;
-    size_t public_key_capacity;
+    size_t response_capacity;
 } openpgp_request;
 
 typedef struct {
+    uint8_t kdf[PGP_KDF_MAX], kdf_length;
     uint8_t name[40], language[8], url[64], login[40];
     uint8_t name_length, language_length, url_length, login_length, sex;
     bool pw1_valid_once;
@@ -62,11 +65,11 @@ typedef enum {
 
 typedef struct {
     uint8_t retries;
-    uint8_t key_length;
+    size_t key_length;
     openpgp_session_action session_action;
     openpgp_pin_reference session_pin;
     union {
-        uint8_t key[65], signature[64], agreement[32];
+        uint8_t key[512], signature[512], agreement[512];
         openpgp_public_state objects;
     } data;
 } openpgp_response;

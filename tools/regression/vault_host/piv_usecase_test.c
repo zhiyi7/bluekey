@@ -1,4 +1,5 @@
-/* PIV APDU/Use Case/Record contract; crypto and native Vault I/O are test doubles. */
+/* PIV APDU/Use Case/Record contract. RSA and P-384 use the production provider. */
+#include "card_vectors.h"
 #include "protocol/piv_apdu.h"
 #include "auth/card_pin_sessions.h"
 #include "hal/crypto.h"
@@ -15,7 +16,7 @@
 bool bluekey_runtime_read_only(void) { return false; }
 bool bluekey_device_backup_active(int64_t now) { (void)now; return false; }
 
-static struct { char name[22]; uint8_t data[1600]; size_t size; } rows[16];
+static struct { char name[22]; uint8_t data[2400]; size_t size; } rows[16];
 static const char *fail_write, *fail_remove;
 static int locate(const char *path) {
     for (int i = 0; i < 16; ++i) if (!strcmp(path, rows[i].name)) return i;
@@ -115,8 +116,6 @@ bluekey_result bluekey_x25519_public_key(const uint8_t scalar[32], uint8_t pub[3
 { (void)scalar; memset(pub, 0x55, 32); return BLUEKEY_OK; }
 bluekey_result bluekey_x25519_agree(const uint8_t scalar[32], const uint8_t peer[32], uint8_t out[32])
 { (void)scalar; (void)peer; memset(out, 0x66, 32); return BLUEKEY_OK; }
-int mbedtls_ct_memcmp(const void *a, const void *b, size_t n) { return memcmp(a,b,n); }
-void mbedtls_platform_zeroize(void *data, size_t n) { memset(data,0,n); }
 static uint8_t buffer[1024];
 static unsigned command(uint8_t ins,uint8_t p1,uint8_t p2,const uint8_t *data,size_t length)
 {
@@ -124,7 +123,7 @@ static unsigned command(uint8_t ins,uint8_t p1,uint8_t p2,const uint8_t *data,si
     size_t n = usb_ccid_piv_apdu(&req, buffer, sizeof(buffer));
     assert(n >= 2); return (unsigned)buffer[n-2] << 8 | buffer[n-1];
 }
-int main(void)
+int main(int argc, char **argv)
 {
     const uint8_t pin[8] = {'1','2','3','4','5','6',0xff,0xff}, bad[16] = {0};
     const uint8_t printed[] = {0x5c,3,0x5f,0xc1,9};
@@ -154,6 +153,7 @@ int main(void)
     assert(command(0x87,0x0a,0x9b,begin,sizeof(begin))==0x9000);
     memcpy(finish+4, buffer+4,16);
     assert(command(0x87,0x0a,0x9b,finish,sizeof(finish))==0x9000);
+    if (argc == 2 && !strcmp(argv[1], "--vectors")) card_vectors(usb_ccid_piv_apdu);
     assert(command(0x47,0,0x9c,gen,sizeof(gen))==0x9000);
     assert(command(0xf7,0,0x9c,NULL,0)==0x9000);
     uint8_t sign[38]={0x7c,36,0x82,0,0x81,32};
@@ -240,7 +240,7 @@ int main(void)
     memcpy(old_cert, rows[cert_f9].data, cert_len);
     assert(command(0xfe,0xe1,0xf9,x_import,sizeof(x_import)) == 0x6a86);
     assert(command(0xfe,0xe1,0xf9,NULL,0) == 0x6a86);
-    assert(bluekey_piv_import(0xf9,0xe1,0,0,x_import + 2) == BLUEKEY_ERR_INVALID_ARGUMENT);
+    assert(bluekey_piv_import(0xf9,0xe1,0,0,x_import + 2,32) == BLUEKEY_ERR_INVALID_ARGUMENT);
     assert(rows[issuer].size == key_len && !memcmp(old_key, rows[issuer].data, key_len));
     assert(rows[cert_f9].size == cert_len && !memcmp(old_cert, rows[cert_f9].data, cert_len));
     assert(command(0x87,0x11,0xf9,sign,sizeof(sign)) == 0x6a86);

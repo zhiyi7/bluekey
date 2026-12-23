@@ -23,6 +23,7 @@ set(BLUEKEY_USB_CCID_SOURCES
 set(BLUEKEY_USB_APPS_SOURCES
     "${main}/protocol/usb_oath_dispatch.c"
     "${main}/auth/oath_presence.c"
+    "${main}/../platform/common/card_crypto.c"
     "${main}/common/piv_certificate.c"
     "${main}/usecase/piv.c"
     "${main}/protocol/piv_apdu.c"

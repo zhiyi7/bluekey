@@ -79,6 +79,12 @@ static uint16_t metadata(const smartcard_apdu *request, uint8_t *output, size_t 
     } else if (request->p2 == 0x80 || request->p2 == 0x81) {
         *written = piv_wire_write_pin_metadata(output, capacity, data.is_default, data.max_retries, data.retries);
     } else {
+        if (piv_rsa_bytes(data.algorithm)) {
+            if (capacity < 23 + data.public_key_length) return BLUEKEY_APDU_SW_WRONG_LENGTH;
+            piv_wire_finish_slot_metadata(output, data.algorithm, 0, data.pin_policy, data.touch_policy, data.origin);
+            *written = 10 + card_wire_rsa_public(output + 10, data.public_key, data.public_key_length, true);
+            return BLUEKEY_APDU_SW_OK;
+        }
         if (capacity < (size_t)PIV_WIRE_SLOT_METADATA_PREFIX_BYTES + data.public_key_length)
             return BLUEKEY_APDU_SW_WRONG_LENGTH;
         memcpy(output + PIV_WIRE_SLOT_METADATA_PREFIX_BYTES, data.public_key, data.public_key_length);
@@ -118,6 +124,36 @@ static uint16_t authenticate(const smartcard_apdu *request, uint8_t *output, siz
             proof, challenge, output + PIV_WITNESS_PREFIX_BYTES);
         if (rc == BLUEKEY_OK) *written = piv_wire_finish_witness(output, begin);
         return rc == BLUEKEY_ERR_INVALID_ARGUMENT ? BLUEKEY_APDU_SW_INCORRECT_P1_P2 : status_word(rc);
+    }
+    const size_t rsa = piv_rsa_bytes(request->p1);
+    if (bluekey_piv_application_slot(request->p2) && rsa) {
+        size_t n = 0;
+        const uint8_t *block = piv_wire_decode_sign_any(request, &n);
+        if (!block || n != rsa) return BLUEKEY_APDU_SW_WRONG_DATA;
+        if (capacity < n + 8) return BLUEKEY_APDU_SW_WRONG_LENGTH;
+        const bluekey_result rc = perform_key_use(request->p2, request->p1, false, block, n, output + 8);
+        if (rc == BLUEKEY_OK) {
+            const uint8_t header[] = {0x7c, 0x82, (n + 4) >> 8, (uint8_t)(n + 4), 0x82, 0x82, n >> 8, (uint8_t)n};
+            memcpy(output, header, sizeof(header));
+            *written = n + 8;
+        }
+        return status_word(rc);
+    }
+    if (bluekey_piv_application_slot(request->p2) && request->p1 == BLUEKEY_PIV_P384) {
+        const uint8_t *point = piv_wire_decode_agree(request);
+        size_t n = 97;
+        const uint8_t *input = point ? point : piv_wire_decode_sign_any(request, &n);
+        if (!input || (!point && n != 48)) return BLUEKEY_APDU_SW_WRONG_DATA;
+        if (capacity < (point ? 52u : 108u)) return BLUEKEY_APDU_SW_WRONG_LENGTH;
+        uint8_t raw[96];
+        const bluekey_result rc = perform_key_use(request->p2, request->p1, point != NULL, input, n, raw);
+        if (rc == BLUEKEY_OK && point) {
+            memcpy(output, (const uint8_t[]){0x7c, 50, 0x82, 48}, 4);
+            memcpy(output + 4, raw, 48);
+            *written = 52;
+        } else if (rc == BLUEKEY_OK) *written = piv_wire_p384_signature(output, raw);
+        mbedtls_platform_zeroize(raw, sizeof(raw));
+        return status_word(rc);
     }
     if (!bluekey_piv_application_slot(request->p2) ||
         (request->p1 != BLUEKEY_PIV_P256 && request->p1 != BLUEKEY_PIV_ED25519 &&
@@ -167,12 +203,18 @@ static uint16_t generate(const smartcard_apdu *request, uint8_t *output, size_t 
     if (request->p1 || !bluekey_piv_application_slot(request->p2)) return BLUEKEY_APDU_SW_INCORRECT_P1_P2;
     uint8_t alg, pin, touch;
     if (!piv_wire_decode_generate(request, &alg, &pin, &touch)) return BLUEKEY_APDU_SW_WRONG_DATA;
-    const size_t need = alg == BLUEKEY_PIV_P256 ? CARD_P256_REPLY_BYTES : CARD_KEY25519_REPLY_BYTES;
+    const size_t rsa = piv_rsa_bytes(alg);
+    const size_t need = rsa ? rsa + 14 : alg == BLUEKEY_PIV_P384 ? 102 : alg == BLUEKEY_PIV_P256 ? CARD_P256_REPLY_BYTES : CARD_KEY25519_REPLY_BYTES;
     if (capacity < need) return BLUEKEY_APDU_SW_WRONG_LENGTH;
     size_t key_len = 0;
     const bluekey_result rc = bluekey_piv_generate(request->p2, alg, pin, touch,
-        output + CARD_PUBLIC_KEY_PREFIX_BYTES, &key_len);
-    if (rc == BLUEKEY_OK) {
+        output + (rsa ? 9 : CARD_PUBLIC_KEY_PREFIX_BYTES), capacity - (rsa ? 9 : CARD_PUBLIC_KEY_PREFIX_BYTES), &key_len);
+    if (rc == BLUEKEY_OK && rsa) {
+        *written = card_wire_rsa_public(output, output + 9, rsa, false);
+    } else if (rc == BLUEKEY_OK && alg == BLUEKEY_PIV_P384) {
+        memcpy(output, (const uint8_t[]){0x7f, 0x49, 99, 0x86, 97}, 5);
+        *written = 102;
+    } else if (rc == BLUEKEY_OK) {
         *written = key_len == CARD_KEY25519_BYTES ?
             card_wire_write_key25519_header(output) : card_wire_write_p256_header(output);
     }
@@ -184,9 +226,11 @@ static uint16_t import(const smartcard_apdu *request)
     if (!bluekey_piv_admin_granted()) return BLUEKEY_APDU_SW_SECURITY_STATUS_NOT_SATISFIED;
     if (!bluekey_piv_import_allowed(request->p2, request->p1))
         return BLUEKEY_APDU_SW_INCORRECT_P1_P2;
-    uint8_t scalar[32], pin, touch;
+    uint8_t scalar[5 * CARD_RSA_MAX / 2], pin, touch;
+    const size_t rsa = piv_rsa_bytes(request->p1);
+    const size_t length = rsa ? 5 * rsa / 2 : piv_private_bytes(request->p1);
     const bluekey_result rc = piv_wire_decode_import(request, scalar, &pin, &touch) ?
-        bluekey_piv_import(request->p2, request->p1, pin, touch, scalar) : BLUEKEY_ERR_INVALID_ARGUMENT;
+        bluekey_piv_import(request->p2, request->p1, pin, touch, scalar, length) : BLUEKEY_ERR_INVALID_ARGUMENT;
     mbedtls_platform_zeroize(scalar, sizeof(scalar));
     return status_word(rc);
 }

@@ -27,6 +27,7 @@ static uint16_t decode(const smartcard_apdu *apdu, size_t capacity, openpgp_requ
     if (apdu->cla) return BLUEKEY_APDU_SW_CLASS_NOT_SUPPORTED;
     if (apdu->length && !apdu->data) return BLUEKEY_APDU_SW_WRONG_DATA;
     *request = (openpgp_request){.length = apdu->length, .value = apdu->data};
+    request->response_capacity = capacity;
     bool admin;
     switch (apdu->command) {
     case 0xa4:
@@ -70,6 +71,7 @@ static uint16_t decode(const smartcard_apdu *apdu, size_t capacity, openpgp_requ
             [PGP_WRITE_TIMESTAMP] = OPENPGP_FIELD_TIMESTAMP,
             [PGP_WRITE_RESET_CODE] = OPENPGP_FIELD_RESET_CODE,
             [PGP_WRITE_ALGORITHM] = OPENPGP_FIELD_ALGORITHM,
+            [PGP_WRITE_KDF] = OPENPGP_FIELD_KDF,
             [PGP_WRITE_UIF] = OPENPGP_FIELD_UIF,
         };
         pgp_wire_write write;
@@ -77,6 +79,7 @@ static uint16_t decode(const smartcard_apdu *apdu, size_t capacity, openpgp_requ
         if (rc != BLUEKEY_APDU_SW_OK) return rc;
         request->operation = OPENPGP_WRITE_OBJECT;
         request->field = fields[write.kind];
+        request->kdf = write.kdf;
         request->role = write.role == CARD_PGP_SIGNATURE ? OPENPGP_SIGNATURE :
                         write.role == CARD_PGP_DECRYPTION ? OPENPGP_DECRYPTION : OPENPGP_AUTHENTICATION;
         if (write.kind == PGP_WRITE_ALGORITHM || write.kind == PGP_WRITE_UIF) {
@@ -108,7 +111,7 @@ static uint16_t decode(const smartcard_apdu *apdu, size_t capacity, openpgp_requ
         const uint16_t rc = pgp_wire_decode_key_request(apdu, &role, &generate);
         if (rc != BLUEKEY_APDU_SW_OK) return rc;
         if (capacity < CARD_KEY25519_REPLY_BYTES) return BLUEKEY_APDU_SW_WRONG_LENGTH;
-        request->public_key_capacity = capacity - CARD_PUBLIC_KEY_PREFIX_BYTES;
+        request->response_capacity = capacity - CARD_PUBLIC_KEY_PREFIX_BYTES;
         request->operation = generate ? OPENPGP_GENERATE_KEY : OPENPGP_READ_PUBLIC_KEY;
         request->role = role == CARD_PGP_SIGNATURE ? OPENPGP_SIGNATURE :
                         role == CARD_PGP_DECRYPTION ? OPENPGP_DECRYPTION : OPENPGP_AUTHENTICATION;
@@ -167,6 +170,7 @@ static uint16_t encode(const smartcard_apdu *apdu, openpgp_operation operation,
     case OPENPGP_READ_OBJECTS: {
         const openpgp_public_state *state = &reply->data.objects;
         const pgp_wire_data_view view = {
+            .kdf = state->kdf, .kdf_length = state->kdf_length,
             .url = state->url, .login = state->login, .name = state->name, .language = state->language,
             .url_length = state->url_length, .login_length = state->login_length,
             .name_length = state->name_length, .language_length = state->language_length, .sex = state->sex,
@@ -179,6 +183,11 @@ static uint16_t encode(const smartcard_apdu *apdu, openpgp_operation operation,
         return pgp_wire_encode_data(apdu, usb_device_serial(), &view, output, capacity, written);
     }
     case OPENPGP_READ_PUBLIC_KEY: case OPENPGP_GENERATE_KEY: {
+        if (reply->key_length >= 256) {
+            if (capacity < reply->key_length + 14) return BLUEKEY_APDU_SW_WRONG_LENGTH;
+            *written = card_wire_rsa_public(output, reply->data.key, reply->key_length, false);
+            break;
+        }
         const size_t key_len = reply->key_length == CARD_KEY25519_BYTES ? CARD_KEY25519_BYTES : CARD_P256_POINT_BYTES;
         if (capacity < CARD_PUBLIC_KEY_PREFIX_BYTES + key_len) return BLUEKEY_APDU_SW_WRONG_LENGTH;
         memcpy(output + CARD_PUBLIC_KEY_PREFIX_BYTES, reply->data.key, key_len);
@@ -187,12 +196,10 @@ static uint16_t encode(const smartcard_apdu *apdu, openpgp_operation operation,
         break;
     }
     case OPENPGP_SIGN: case OPENPGP_AUTHENTICATE:
-        memcpy(output, reply->data.signature, sizeof(reply->data.signature));
-        *written = sizeof(reply->data.signature);
-        break;
     case OPENPGP_AGREE:
-        memcpy(output, reply->data.agreement, sizeof(reply->data.agreement));
-        *written = sizeof(reply->data.agreement);
+        if (capacity < reply->key_length) return BLUEKEY_APDU_SW_WRONG_LENGTH;
+        memcpy(output, operation == OPENPGP_AGREE ? reply->data.agreement : reply->data.signature, reply->key_length);
+        *written = reply->key_length;
         break;
     default: break;
     }

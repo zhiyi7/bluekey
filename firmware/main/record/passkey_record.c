@@ -58,7 +58,7 @@ static uint8_t credential_flags(const passkey_item_data *data)
 /* Check representability in this fixed 32-byte key layout, not credential semantics. */
 static bool fits_record(const passkey_item_data *data)
 {
-    return data && (data->algorithm == PASSKEY_ES256 || data->algorithm == PASSKEY_EDDSA) &&
+    return data && passkey_algorithm_tag(data->algorithm) &&
         (unsigned)data->uv_policy <= UINT8_MAX &&
         valid_lengths(data->rp_id_length, data->user_id_length, data->user_name_length) &&
         data->cred_blob_length <= PASSKEY_CRED_BLOB_MAX;
@@ -98,7 +98,7 @@ static bluekey_result resolve_rp(const passkey_rp_query *query, passkey_rp_id_ha
 static size_t encode_body(const passkey_item_data *data, const passkey_credential_id *id,
     uint8_t body[BODY_MAX])
 {
-    body[0] = data->algorithm == PASSKEY_EDDSA ? 2 : 1;
+    body[0] = passkey_algorithm_tag(data->algorithm);
     body[1] = credential_flags(data);
     body[2] = (uint8_t)data->rp_id_length;
     body[3] = data->user_id_length;
@@ -117,12 +117,12 @@ static size_t encode_body(const passkey_item_data *data, const passkey_credentia
 static bluekey_result decode_body(const uint8_t *body, size_t n, const uint8_t proof[PROOF_SIZE],
     passkey_item_data *out)
 {
-    if (n < BODY_FIXED || (body[0] != 1 && body[0] != 2) || (body[1] & ~(FLAG_BE | FLAG_BS | FLAG_LARGE | FLAG_HMAC)) ||
+    if (n < BODY_FIXED || !passkey_from_tag(body[0]) || (body[1] & ~(FLAG_BE | FLAG_BS | FLAG_LARGE | FLAG_HMAC)) ||
         !valid_lengths(body[2], body[3], body[4]) || body[5] > PASSKEY_CRED_BLOB_MAX ||
         n != BODY_FIXED + (size_t)body[2] + body[3] + body[4] + body[5])
         return BLUEKEY_ERR_RECORD_FORMAT_INVALID;
     if (mbedtls_ct_memcmp(body + 6, proof, ID_BYTES)) return BLUEKEY_ERR_RECORD_BINDING_MISMATCH;
-    *out = (passkey_item_data){.algorithm = body[0] == 2 ? PASSKEY_EDDSA : PASSKEY_ES256,
+    *out = (passkey_item_data){.algorithm = passkey_from_tag(body[0]),
         .uv_policy = (passkey_uv_policy)proof[PROOF_UV],
         .rp_id_length = body[2], .user_id_length = body[3], .user_name_length = body[4],
         .cred_blob_length = body[5], .backup_eligible = (body[1] & FLAG_BE) != 0,
@@ -214,9 +214,15 @@ bluekey_result passkey_probe_item(const passkey_record_context *storage,
     return rc;
 }
 
+/* Internal summary tags distinguish the two COSE names per curve. Restore
+ * the canonical public point prefix before handing it to any caller. */
+enum { SUMMARY_ESP256 = 0x05, SUMMARY_ED25519 = 0x02 };
+
 static passkey_algorithm summary_algorithm(const uint8_t bytes[65])
 {
     static const uint8_t zero[32] = {0};
+    if (bytes[0] == SUMMARY_ESP256) return PASSKEY_ESP256;
+    if (bytes[0] == SUMMARY_ED25519 && !memcmp(bytes + 33, zero, sizeof(zero))) return PASSKEY_ED25519;
     if (bytes[0] == 0x04) return PASSKEY_ES256;
     if (bytes[0] == PASSKEY_EDDSA_PUBKEY_TAG && !memcmp(bytes + 33, zero, sizeof(zero))) return PASSKEY_EDDSA;
     return 0;
@@ -225,11 +231,13 @@ static passkey_algorithm summary_algorithm(const uint8_t bytes[65])
 static bluekey_result store_summary(const passkey_record_context *storage, const uint8_t proof[PROOF_SIZE], const passkey_item_data *data,
     const passkey_public_key *public_key)
 {
-    if (summary_algorithm(public_key->bytes) != data->algorithm) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (summary_algorithm(public_key->bytes) != (passkey_is_ed25519(data->algorithm) ? PASSKEY_EDDSA : PASSKEY_ES256)) return BLUEKEY_ERR_INVALID_ARGUMENT;
     char path[PATH_BYTES];
     uint8_t record[META_MAX];
     memcpy(record, proof, PROOF_SIZE);
     memcpy(record + PROOF_SIZE, public_key->bytes, sizeof(public_key->bytes));
+    if (data->algorithm == PASSKEY_ESP256) record[PROOF_SIZE] = SUMMARY_ESP256;
+    if (data->algorithm == PASSKEY_ED25519) record[PROOF_SIZE] = SUMMARY_ED25519;
     record[PROOF_SIZE + 65] = (uint8_t)data->rp_id_length;
     record[PROOF_SIZE + 66] = data->user_id_length;
     record[PROOF_SIZE + 67] = data->user_name_length;
@@ -266,6 +274,7 @@ static bluekey_result load_summary(const passkey_record_context *storage, const 
     memcpy(out->account.id.bytes, proof, ID_BYTES);
     memcpy(out->account.rp_hash.bytes, proof + PROOF_RP, RP_BYTES);
     memcpy(out->public_key.bytes, record + PROOF_SIZE, sizeof(out->public_key.bytes));
+    out->public_key.bytes[0] = passkey_is_ed25519(alg) ? PASSKEY_EDDSA_PUBKEY_TAG : 0x04;
     memcpy(out->account.rp, record + META_FIXED, rp);
     memcpy(out->account.user, record + META_FIXED + rp, user);
     memcpy(out->account.name, record + META_FIXED + rp + user, name);

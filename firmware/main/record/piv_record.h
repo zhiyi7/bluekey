@@ -1,6 +1,7 @@
 #pragma once
 
 #include "types_record.h"
+#include "common/card_key.h"
 
 typedef struct {
     uint8_t pin[8], puk[8], pin_retries, puk_retries;
@@ -8,7 +9,7 @@ typedef struct {
     uint8_t management_algorithm, management_key_length, management_key[32];
     bool pin_default, puk_default, management_default;
 } piv_storage_state;
-typedef struct { uint8_t algorithm, length, bytes[32]; } piv_slot_key;
+typedef struct { uint8_t algorithm; uint16_t length; uint8_t bytes[CARD_KEY_MAX]; } piv_slot_key;
 typedef struct { uint8_t origin, pin_policy, touch_policy; } piv_slot_policy;
 
 bluekey_result piv_state_find_unique(piv_storage_state *out);

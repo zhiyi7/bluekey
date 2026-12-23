@@ -1,5 +1,6 @@
 /* Exercise the real APDU adapter, business, permission state and native Record codec.
- * The host substitutes flash and the crypto provider; this is not a crypto known-answer test. */
+ * Flash and the original EC providers are substituted. RSA uses the production provider. */
+#include "card_vectors.h"
 #include "auth/card_pin_sessions.h"
 #include "hal/random.h"
 #include "protocol/openpgp_apdu.h"
@@ -19,13 +20,11 @@ uint16_t usb_device_write_config(const uint8_t *data, size_t length) { (void)dat
 #include <stdio.h>
 #include <string.h>
 
-int mbedtls_ct_memcmp(const void *a, const void *b, size_t n) { return memcmp(a, b, n); }
-void mbedtls_platform_zeroize(void *data, size_t n) { memset(data, 0, n); }
 bool bluekey_runtime_read_only(void) { return false; }
 bool bluekey_device_backup_active(int64_t now) { (void)now; return false; }
 int64_t platform_time_us(void) { return 0; }
 
-static struct { uint8_t data[768]; size_t length; } vault;
+static struct { uint8_t data[7600]; size_t length; } vault;
 static bool fail_write, fail_next_read;
 static unsigned reads, writes;
 
@@ -199,7 +198,7 @@ bluekey_result bluekey_aes_block(const uint8_t *key, size_t key_length,
     return BLUEKEY_ERR_CRYPTO_OPERATION_FAILED;
 }
 
-static uint8_t reply[512];
+static uint8_t reply[600];
 static size_t checked(uint8_t ins, uint8_t p1, uint8_t p2,
     const void *data, size_t length, uint16_t expected)
 {
@@ -212,7 +211,7 @@ static size_t checked(uint8_t ins, uint8_t p1, uint8_t p2,
     return n - 2;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     const uint8_t aid[] = {0xd2, 0x76, 0, 1, 0x24, 1};
     assert(usb_ccid_openpgp_matches(aid, sizeof(aid)));
@@ -330,8 +329,8 @@ int main(void)
     checked(0x20, 0, 0x83, "12345678", 8, 0x9000);
     checked(0x20, 0, 0x81, "123456", 6, 0x9000);
     checked(0x20, 0, 0x82, "123456", 6, 0x9000);
-    assert(checked(0xca, 0, 0xfa, NULL, 0, 0x9000) == 72 && reply[0] == 0xfa && reply[1] == 70);
-    size_t pos = 2;
+    assert(checked(0xca, 0, 0xfa, NULL, 0, 0x9000) == 145 && reply[0] == 0xfa && reply[1] == 0x81 && reply[2] == 142);
+    size_t pos = 3;
     for (uint8_t tag = 0xc1; tag <= 0xc3; ++tag) {
         assert(reply[pos] == tag && reply[pos + 1] == 9 && reply[pos + 2] == (tag == 0xc2 ? 0x12 : 0x13));
         pos += 11;
@@ -339,7 +338,13 @@ int main(void)
                reply[pos + 2] == (tag == 0xc2 ? 0x12 : 0x16));
         pos += 2 + reply[pos + 1];
     }
-    assert(pos == 72);
+    for (uint8_t tag = 0xc1; tag <= 0xc3; ++tag) {
+        for (unsigned bits = 8; bits <= 16; bits += 4) {
+            assert(!memcmp(reply + pos, (uint8_t[]){tag, 6, 1, bits, 0, 0, 17, 0}, 8));
+            pos += 8;
+        }
+    }
+    assert(pos == 145);
     const uint8_t ed25519_attr[] = {0x16, 0x2b, 0x06, 0x01, 0x04, 0x01, 0xda, 0x47, 0x0f, 0x01};
     const uint8_t x25519_attr[] = {0x12, 0x2b, 0x06, 0x01, 0x04, 0x01, 0x97, 0x55, 0x01, 0x05, 0x01};
     checked(0xda, 0, 0xc1, ed25519_attr, sizeof(ed25519_attr), 0x9000);
@@ -393,10 +398,15 @@ int main(void)
     assert(touch_calls == 2);
     checked(0xda, 0, 0xd6, uif_fixed, 2, 0x9000);
     checked(0xda, 0, 0xd6, uif_off, 2, 0x6985);
-    /* Verify 0x6E reports Extended Capabilities byte 0 = 0x74. */
+    /* Verify 0x6E reports Extended Capabilities byte 0 = 0x75. */
     const size_t n = checked(0xca, 0, 0x6e, NULL, 0, 0x9000);
     assert(n > 40 && reply[0] == 0x6e && reply[1] == 0x81 && reply[2] == n - 3);
-    assert(!memcmp(reply + 35, (uint8_t[]){0xc0, 10, 0x74}, 3));
+    assert(!memcmp(reply + 35, (uint8_t[]){0xc0, 10, 0x75}, 3));
     assert(!memcmp(reply + n - 8, (uint8_t[]){0xde, 6, 1, 1, 2, 2, 3, 2}, 8));
+    if (argc == 2 && !strcmp(argv[1], "--vectors")) {
+        assert(!bluekey_openpgp_clear_records());
+        usb_ccid_openpgp_reset();
+        card_vectors(usb_ccid_openpgp_apdu);
+    }
     puts("PASS OpenPGP native APDU dispatch, role grants, retries, PIN change/reset, Ed25519/X25519, 0xDB import, UIF 0xD6..0xD8, count, reset isolation");
 }

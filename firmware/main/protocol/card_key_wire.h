@@ -1,4 +1,5 @@
 #pragma once
+#include "common/card_key.h"
 #include "bluekey_errors.h"
 #include "protocol/smartcard_apdu.h"
 
@@ -16,6 +17,8 @@ typedef enum { CARD_PGP_SIGNATURE, CARD_PGP_DECRYPTION, CARD_PGP_AUTHENTICATION,
 /* Borrowed APDU slices. These codecs never read card state or authorize an operation. */
 const uint8_t *piv_wire_decode_sign(const smartcard_apdu *apdu);
 const uint8_t *piv_wire_decode_sign_any(const smartcard_apdu *apdu, size_t *length);
+size_t card_wire_rsa_public(uint8_t *out, const uint8_t *modulus, size_t bytes, bool metadata);
+size_t piv_wire_p384_signature(uint8_t *out, const uint8_t raw[96]);
 const uint8_t *piv_wire_decode_agree(const smartcard_apdu *apdu);
 const uint8_t *piv_wire_decode_agree_x25519(const smartcard_apdu *apdu);
 piv_wire_witness piv_wire_decode_witness(const smartcard_apdu *apdu,
@@ -38,7 +41,7 @@ void pgp_wire_write_aid(uint8_t out[16], uint32_t serial);
 bool pgp_wire_match_aid(const uint8_t *data, size_t length, uint32_t serial);
 
 /* PIV scalar format, not key validity. Caller clears the scalar on every exit. */
-bool piv_wire_decode_import(const smartcard_apdu *apdu, uint8_t scalar[32],
+bool piv_wire_decode_import(const smartcard_apdu *apdu, uint8_t *scalar,
     uint8_t *pin_policy, uint8_t *touch_policy);
 uint16_t pgp_wire_data_tag(const smartcard_apdu *apdu);
 size_t pgp_wire_write_tlv(uint8_t *output, uint8_t tag, const uint8_t *value, size_t length);
@@ -63,6 +66,8 @@ bool pgp_wire_decode_verify(const smartcard_apdu *apdu, pgp_wire_pin_reference *
 bool pgp_wire_decode_change(const smartcard_apdu *apdu, bool *admin);
 bool pgp_wire_decode_reset(const smartcard_apdu *apdu, bool *admin);
 typedef struct {
+    const uint8_t *kdf;
+    size_t kdf_length;
     const uint8_t *url, *login, *name, *language;
     size_t url_length, login_length, name_length, language_length;
     uint8_t sex, pw1_valid_once, pw1_retries, rc_retries, pw3_retries;
@@ -84,9 +89,9 @@ size_t piv_wire_finish_slot_metadata(uint8_t *out, uint8_t algorithm, uint8_t ke
 typedef enum {
     PGP_WRITE_NAME, PGP_WRITE_LANGUAGE, PGP_WRITE_SEX, PGP_WRITE_URL, PGP_WRITE_LOGIN,
     PGP_WRITE_PIN_STATUS, PGP_WRITE_FINGERPRINT, PGP_WRITE_TIMESTAMP, PGP_WRITE_RESET_CODE,
-    PGP_WRITE_ALGORITHM, PGP_WRITE_UIF
+    PGP_WRITE_ALGORITHM, PGP_WRITE_UIF, PGP_WRITE_KDF
 } pgp_wire_write_kind;
-typedef struct { pgp_wire_write_kind kind; unsigned role; uint8_t alg; const uint8_t *data; size_t length; } pgp_wire_write;
+typedef struct { pgp_kdf_initial kdf; pgp_wire_write_kind kind; unsigned role; uint8_t alg; const uint8_t *data; size_t length; } pgp_wire_write;
 enum { PGP_WIRE_NAME_MAX = 40, PGP_WIRE_LANGUAGE_MAX = 8, PGP_WIRE_URL_MAX = 64,
        PGP_WIRE_LOGIN_MAX = 40, PGP_WIRE_RESET_CODE_MAX = 64 };
 uint16_t pgp_wire_decode_data_write(const smartcard_apdu *apdu, pgp_wire_write *out);

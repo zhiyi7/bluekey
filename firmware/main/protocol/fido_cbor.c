@@ -469,7 +469,7 @@ static uint8_t write_assertion(assertion_row *entry, const uint8_t *cred_id, siz
     uint8_t status = BLUEKEY_CTAP_STATUS_OK;
     if (bluekey_runtime_read_only()) status = BLUEKEY_CTAP_STATUS_NOT_ALLOWED;
     if (ui->cancelled(ui->context)) status = BLUEKEY_CTAP_STATUS_CANCELLED;
-    if (entry->data.algorithm != PASSKEY_ES256 && entry->data.algorithm != PASSKEY_EDDSA)
+    if (!passkey_algorithm_tag(entry->data.algorithm))
         status = BLUEKEY_CTAP_STATUS_OTHER;
     uint8_t message[37 + 160 + 32], signature[BLUEKEY_ES256_DER_MAX], lb_key[32];
     size_t signature_length = 0;
@@ -499,7 +499,7 @@ static uint8_t write_assertion(assertion_row *entry, const uint8_t *cred_id, siz
             status = BLUEKEY_CTAP_STATUS_OTHER;
         memcpy(message + data.length, hash, 32);
         if (status == BLUEKEY_CTAP_STATUS_OK) {
-            if (entry->data.algorithm == PASSKEY_EDDSA) {
+            if (passkey_is_ed25519(entry->data.algorithm)) {
                 if (fido_sign_eddsa(entry->data.key_material, message, data.length + 32, signature) != BLUEKEY_OK)
                     status = BLUEKEY_CTAP_STATUS_OTHER;
                 else

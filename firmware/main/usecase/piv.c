@@ -1,4 +1,5 @@
 #include "usecase/piv.h"
+#include "hal/card_crypto.h"
 #include "common/piv_certificate.h"
 #include "hal/random.h"
 #include "hal/crypto.h"
@@ -14,16 +15,11 @@ enum { PIV_GENERATED = 1, PIV_IMPORTED = 2 };
 enum { SLOT_SIGN = 0x9c, SLOT_KEY = 0x9d, SLOT_CARD = 0x9e, RETIRED_FIRST = 0x82,
     RETIRED_LAST = 0x95, AES192 = 0x0a };
 
-static bool piv_alg_valid(uint8_t alg)
-{
-    return alg == BLUEKEY_PIV_P256 || alg == BLUEKEY_PIV_ED25519 || alg == BLUEKEY_PIV_X25519;
-}
-
 bool bluekey_piv_import_allowed(uint8_t slot, uint8_t algorithm)
 {
     if (slot == BLUEKEY_PIV_ATTESTATION)
-        return algorithm == BLUEKEY_PIV_P256 || algorithm == BLUEKEY_PIV_ED25519;
-    return piv_slot_id_valid(slot) && piv_alg_valid(algorithm);
+        return piv_algorithm_allowed(algorithm) && algorithm != BLUEKEY_PIV_X25519;
+    return piv_slot_id_valid(slot) && piv_algorithm_allowed(algorithm);
 }
 
 bool bluekey_piv_application_slot(uint8_t slot)
@@ -165,7 +161,7 @@ static bluekey_result read_slot_blob(uint8_t slot, piv_slot_key *blob, piv_slot_
     const vault_record_context ctx = {.record_key = &record_key};
     bluekey_result rc = piv_record_open(&record_key);
     if (rc == BLUEKEY_OK) rc = piv_slot_key_find_unique(&ctx, slot, blob, policy);
-    if (rc == BLUEKEY_OK && (!piv_alg_valid(blob->algorithm) || blob->length != 32 ||
+    if (rc == BLUEKEY_OK && (!piv_algorithm_allowed(blob->algorithm) || blob->length != piv_private_bytes(blob->algorithm) ||
         (policy->origin != PIV_GENERATED && policy->origin != PIV_IMPORTED) ||
         policy->pin_policy > BLUEKEY_PIV_PIN_ALWAYS || policy->touch_policy > BLUEKEY_PIV_TOUCH_CACHED))
         rc = BLUEKEY_ERR_RECORD_FORMAT_INVALID;
@@ -173,8 +169,17 @@ static bluekey_result read_slot_blob(uint8_t slot, piv_slot_key *blob, piv_slot_
     return rc;
 }
 
-static bluekey_result slot_public_key(const piv_slot_key *blob, uint8_t out[65], uint8_t *out_len)
+static bluekey_result slot_public_key(const piv_slot_key *blob, uint8_t *out, size_t *out_len)
 {
+    if (piv_rsa_bytes(blob->algorithm)) {
+        *out_len = piv_rsa_bytes(blob->algorithm);
+        memcpy(out, blob->bytes, *out_len);
+        return BLUEKEY_OK;
+    }
+    if (blob->algorithm == BLUEKEY_PIV_P384) {
+        *out_len = 97;
+        return bluekey_p384_public(blob->bytes, NULL, out);
+    }
     if (blob->algorithm == BLUEKEY_PIV_ED25519) {
         *out_len = 32;
         return bluekey_crypto_result(bluekey_ed25519_public_key(blob->bytes, out));
@@ -185,7 +190,7 @@ static bluekey_result slot_public_key(const piv_slot_key *blob, uint8_t out[65],
     }
     bluekey_p256_key key = {0};
     bluekey_result rc = bluekey_crypto_result(bluekey_p256_key_import(&key, BK_P256_EXPORT,
-        blob->bytes, sizeof(blob->bytes)));
+        blob->bytes, blob->length));
     if (rc == BLUEKEY_OK) rc = bluekey_crypto_result(bluekey_p256_key_public(&key, out));
     bluekey_p256_key_clear(&key);
     if (rc == BLUEKEY_OK) *out_len = 65;
@@ -276,16 +281,25 @@ static bluekey_result write_key(uint8_t slot, const piv_slot_key *key, const piv
 }
 
 bluekey_result bluekey_piv_generate(uint8_t slot, uint8_t algorithm, uint8_t pin, uint8_t touch_value,
-    uint8_t public_key[65], size_t *public_key_length)
+    uint8_t *public_key, size_t capacity, size_t *public_key_length)
 {
-    if (!bluekey_piv_application_slot(slot) || !piv_alg_valid(algorithm) ||
+    if (!bluekey_piv_application_slot(slot) || !piv_algorithm_allowed(algorithm) ||
         pin > BLUEKEY_PIV_PIN_ALWAYS || touch_value > BLUEKEY_PIV_TOUCH_CACHED ||
         !public_key || !public_key_length)
         return BLUEKEY_ERR_INVALID_ARGUMENT;
-    piv_slot_key key = {.algorithm = algorithm, .length = 32};
+    piv_slot_key key = {.algorithm = algorithm, .length = piv_private_bytes(algorithm)};
+    const size_t required = piv_rsa_bytes(algorithm) ? piv_rsa_bytes(algorithm) :
+        algorithm == BLUEKEY_PIV_P384 ? 97 : algorithm == BLUEKEY_PIV_P256 ? 65 : 32;
+    if (capacity < required) return BLUEKEY_ERR_BUFFER_TOO_SMALL;
     const piv_slot_policy policy = {.origin = PIV_GENERATED, .pin_policy = pin, .touch_policy = touch_value};
     bluekey_result rc;
-    if (algorithm == BLUEKEY_PIV_ED25519) {
+    if (piv_rsa_bytes(algorithm)) {
+        rc = bluekey_rsa_generate(piv_rsa_bytes(algorithm), key.bytes);
+        if (rc == BLUEKEY_OK) rc = slot_public_key(&key, public_key, public_key_length);
+    } else if (algorithm == BLUEKEY_PIV_P384) {
+        rc = bluekey_p384_public(NULL, key.bytes, public_key);
+        *public_key_length = 97;
+    } else if (algorithm == BLUEKEY_PIV_ED25519) {
         rc = bluekey_crypto_result(bluekey_ed25519_generate(key.bytes, public_key));
         *public_key_length = 32;
     } else if (algorithm == BLUEKEY_PIV_X25519) {
@@ -301,9 +315,11 @@ bluekey_result bluekey_piv_generate(uint8_t slot, uint8_t algorithm, uint8_t pin
 }
 
 bluekey_result bluekey_piv_import(uint8_t slot, uint8_t algorithm, uint8_t pin, uint8_t touch_value,
-    const uint8_t scalar[32])
+    const uint8_t *scalar, size_t length)
 {
-    if (!bluekey_piv_import_allowed(slot, algorithm) ||
+    const size_t rsa = piv_rsa_bytes(algorithm);
+    if (length != (rsa ? 5 * rsa / 2 : piv_private_bytes(algorithm)) ||
+        !bluekey_piv_import_allowed(slot, algorithm) ||
         pin > BLUEKEY_PIV_PIN_ALWAYS || touch_value > BLUEKEY_PIV_TOUCH_CACHED || !scalar)
         return BLUEKEY_ERR_INVALID_ARGUMENT;
     if (algorithm == BLUEKEY_PIV_P256) {
@@ -313,8 +329,14 @@ bluekey_result bluekey_piv_import(uint8_t slot, uint8_t algorithm, uint8_t pin, 
         bluekey_p256_key_clear(&test);
         if (!valid) return BLUEKEY_ERR_INVALID_ARGUMENT;
     }
-    piv_slot_key key = {.algorithm = algorithm, .length = 32};
-    memcpy(key.bytes, scalar, 32);
+    piv_slot_key key = {.algorithm = algorithm, .length = piv_private_bytes(algorithm)};
+    if (algorithm == BLUEKEY_PIV_P384 && bluekey_p384_public(scalar, NULL, NULL))
+        return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (rsa) {
+        if (bluekey_rsa_import(rsa, scalar, length, key.bytes)) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    } else {
+        memcpy(key.bytes, scalar, key.length);
+    }
     const piv_slot_policy policy = {.origin = PIV_IMPORTED, .pin_policy = pin, .touch_policy = touch_value};
     const bluekey_result rc = write_key(slot, &key, &policy, slot == BLUEKEY_PIV_ATTESTATION);
     mbedtls_platform_zeroize(&key, sizeof(key));
@@ -330,10 +352,10 @@ void bluekey_piv_clear_key_use(bluekey_piv_key_use *use)
 
 bluekey_result bluekey_piv_prepare_key_use(uint8_t slot, uint8_t algorithm, bool agreement, bluekey_piv_key_use *use)
 {
-    if (!use || !bluekey_piv_application_slot(slot) || !piv_alg_valid(algorithm) ||
+    if (!use || !bluekey_piv_application_slot(slot) || !piv_algorithm_allowed(algorithm) ||
         (agreement && !bluekey_piv_key_management_slot(slot)))
         return BLUEKEY_ERR_INVALID_ARGUMENT;
-    if ((algorithm == BLUEKEY_PIV_ED25519 && agreement) || (algorithm == BLUEKEY_PIV_X25519 && !agreement))
+    if (((algorithm == BLUEKEY_PIV_ED25519 || piv_rsa_bytes(algorithm)) && agreement) || (algorithm == BLUEKEY_PIV_X25519 && !agreement))
         return BLUEKEY_ERR_INVALID_ARGUMENT;
     *use = (bluekey_piv_key_use){.algorithm = algorithm, .agreement = agreement};
     piv_slot_key blob = {0};
@@ -346,9 +368,9 @@ bluekey_result bluekey_piv_prepare_key_use(uint8_t slot, uint8_t algorithm, bool
     if (rc == BLUEKEY_OK) {
         if (algorithm == BLUEKEY_PIV_P256) {
             rc = bluekey_crypto_result(bluekey_p256_key_import(&use->key,
-                agreement ? BK_P256_DERIVE : BK_P256_SIGN_HASH, blob.bytes, sizeof(blob.bytes)));
+                agreement ? BK_P256_DERIVE : BK_P256_SIGN_HASH, blob.bytes, blob.length));
         } else {
-            memcpy(use->raw_key, blob.bytes, sizeof(use->raw_key));
+            memcpy(use->raw_key, blob.bytes, blob.length);
         }
     }
     mbedtls_platform_zeroize(&blob, sizeof(blob));
@@ -367,7 +389,12 @@ bluekey_result bluekey_piv_finish_key_use(bluekey_piv_key_use *use, const uint8_
     bluekey_result rc = BLUEKEY_ERR_INVALID_ARGUMENT;
     if (output && (input || (!use->agreement && use->algorithm == BLUEKEY_PIV_ED25519))) {
         bluekey_result result;
-        if (use->algorithm == BLUEKEY_PIV_ED25519) {
+        if (piv_rsa_bytes(use->algorithm)) {
+            result = bluekey_rsa_use(BK_RSA_RAW, piv_rsa_bytes(use->algorithm), use->raw_key,
+                input, input_length, output, NULL);
+        } else if (use->algorithm == BLUEKEY_PIV_P384) {
+            result = bluekey_p384_use(use->raw_key, use->agreement, input, input_length, output);
+        } else if (use->algorithm == BLUEKEY_PIV_ED25519) {
             result = bluekey_ed25519_sign(use->raw_key, input, input_length, output);
         } else if (use->algorithm == BLUEKEY_PIV_X25519) {
             result = input_length == 32 ? bluekey_x25519_agree(use->raw_key, input, output) :
@@ -385,21 +412,25 @@ bluekey_result bluekey_piv_finish_key_use(bluekey_piv_key_use *use, const uint8_
 }
 
 static bluekey_result sign_certificate(const void *context, const uint8_t *message, size_t length,
-    uint8_t raw[64])
+    uint8_t raw[512])
 {
     const piv_slot_key *key = context;
+    if (piv_rsa_bytes(key->algorithm))
+        return bluekey_rsa_use(BK_RSA_SIGN_CERT, piv_rsa_bytes(key->algorithm), key->bytes, message, length, raw, NULL);
+    if (key->algorithm == BLUEKEY_PIV_P384)
+        return bluekey_p384_sign_cert(key->bytes, message, length, raw);
     if (key->algorithm == BLUEKEY_PIV_ED25519)
         return bluekey_crypto_result(bluekey_ed25519_sign(key->bytes, message, length, raw));
     bluekey_p256_key signer = {0};
     bluekey_result rc = bluekey_crypto_result(bluekey_p256_key_import(&signer, BK_P256_SIGN_MESSAGE,
-        key->bytes, sizeof(key->bytes)));
+        key->bytes, key->length));
     if (rc == BLUEKEY_OK) rc = bluekey_crypto_result(bluekey_p256_key_sign_message(&signer, message, length, raw));
     bluekey_p256_key_clear(&signer);
     return rc;
 }
 
 static bluekey_result issue_certificate(const piv_slot_key *issuer, uint8_t slot, uint8_t algorithm,
-    const uint8_t *pub, uint8_t pub_len, const piv_slot_policy *policy, uint32_t serial,
+    const uint8_t *pub, size_t pub_len, const piv_slot_policy *policy, uint32_t serial,
     uint8_t *out, size_t capacity, size_t *length)
 {
     uint8_t number[16];
@@ -417,7 +448,8 @@ static bluekey_result ensure_issuer(piv_slot_key *key, uint32_t serial, bool wri
 {
     const uint8_t slot = BLUEKEY_PIV_ATTESTATION;
     piv_slot_policy policy;
-    uint8_t pub[65], pub_len;
+    uint8_t pub[512];
+    size_t pub_len;
     bluekey_result rc = read_slot_blob(slot, key, &policy);
     if (rc == BLUEKEY_ERR_PIV_SLOT_KEY_NOT_FOUND) {
         if (!writable) return BLUEKEY_ERR_IO_FAILURE;
@@ -450,7 +482,8 @@ bluekey_result bluekey_piv_attest(uint8_t slot, uint32_t serial, bool writable,
     if (!out || !length || !bluekey_piv_application_slot(slot)) return BLUEKEY_ERR_INVALID_ARGUMENT;
     piv_slot_key target = {0}, issuer = {0};
     piv_slot_policy policy;
-    uint8_t pub[65], pub_len = 0;
+    uint8_t pub[512];
+    size_t pub_len = 0;
     bluekey_result rc = read_slot_blob(slot, &target, &policy);
     if (rc == BLUEKEY_OK && policy.origin != PIV_GENERATED) rc = BLUEKEY_ERR_ACCESS_DENIED;
     if (rc == BLUEKEY_OK) rc = slot_public_key(&target, pub, &pub_len);

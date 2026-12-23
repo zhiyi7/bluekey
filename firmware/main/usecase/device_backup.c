@@ -156,7 +156,7 @@ static bluekey_result read_passkey(vault_item_cursor *cursor, cbor_writer *out)
         cbor_head(out, 0, row.uv_policy);
         uint8_t flags = row.backup_eligible | (row.backed_up << 1) |
             (row.has_large_blob_key << 2) | (row.has_hmac_secret << 3) |
-            ((row.algorithm == PASSKEY_EDDSA) << 4);
+            ((passkey_algorithm_tag(row.algorithm) - 1) << 4);
         cbor_head(out, 0, flags);
     }
     mbedtls_platform_zeroize(&row, sizeof(row));
@@ -223,10 +223,10 @@ static bluekey_result create_passkey(const cbor_item v[8])
     if (!binary(v[0], 32, 32) || !binary(v[1], 1, PASSKEY_RP_ID_MAX) ||
         !binary(v[2], 0, PASSKEY_USER_ID_MAX) || !binary(v[3], 0, PASSKEY_USER_NAME_MAX) ||
         !binary(v[4], 32, 32) || !binary(v[5], 0, PASSKEY_CRED_BLOB_MAX) ||
-        !number(v[6], PASSKEY_UV_REQUIRED) || !number(v[7], 31))
+        !number(v[6], PASSKEY_UV_REQUIRED) || !number(v[7], 63))
         return BLUEKEY_ERR_RECORD_FORMAT_INVALID;
     passkey_credential_id id;
-    passkey_item_data row = {.algorithm = (v[7].value & 16) ? PASSKEY_EDDSA : PASSKEY_ES256,
+    passkey_item_data row = {.algorithm = passkey_from_tag(1 + (v[7].value >> 4)),
         .rp_id_length = v[1].length,
         .user_id_length = v[2].length, .user_name_length = v[3].length, .cred_blob_length = v[5].length,
         .uv_policy = v[6].value,

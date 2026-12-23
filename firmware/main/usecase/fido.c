@@ -52,8 +52,7 @@ static bluekey_result open_records(bool need_pin, fido_records *out)
 }
 
 enum { NR_HEADER = 5, NR_NONCE = 12, NR_TAG = 16, NR_BODY = 33 };
-static const uint8_t nr_magic[NR_HEADER] = {'B', 'K', 'N', 'R', 1};
-static const uint8_t nr_magic_eddsa[NR_HEADER] = {'B', 'K', 'N', 'R', 2};
+static const uint8_t nr_magic[] = {'B', 'K', 'N', 'R'};
 _Static_assert(FIDO_SEALED_ID_MIN == NR_HEADER + NR_NONCE + NR_BODY + NR_TAG, "sealed ID minimum");
 _Static_assert(FIDO_SEALED_ID_MAX == FIDO_SEALED_ID_MIN + PASSKEY_CRED_BLOB_MAX, "sealed ID maximum");
 
@@ -76,9 +75,9 @@ static bluekey_result seal_credential(const passkey_item_data *row, uint8_t *id,
     if (rc == BLUEKEY_OK && random_bytes(id + NR_HEADER, NR_NONCE) != BLUEKEY_OK)
         rc = BLUEKEY_ERR_RANDOM_GENERATION_FAILED;
     if (rc == BLUEKEY_OK) {
-        const uint8_t *magic = row->algorithm == PASSKEY_EDDSA ? nr_magic_eddsa : nr_magic;
-        memcpy(id, magic, NR_HEADER);
-        memcpy(aad, magic, NR_HEADER);
+        memcpy(id, nr_magic, sizeof(nr_magic));
+        id[NR_HEADER - 1] = passkey_algorithm_tag(row->algorithm);
+        memcpy(aad, id, NR_HEADER);
         plain[0] = (row->has_hmac_secret ? 0x80 : 0) | (row->has_large_blob_key ? 4 : 0) |
             (row->backup_eligible ? 8 : 0) | (row->backed_up ? 16 : 0) |
             ((uint8_t)row->uv_policy << 5);
@@ -98,9 +97,9 @@ static bluekey_result unseal_credential(const uint8_t *id, size_t length, const 
     passkey_item_data *out)
 {
     if (!rp || length < FIDO_SEALED_ID_MIN || length > FIDO_SEALED_ID_MAX ||
-        (memcmp(id, nr_magic, NR_HEADER) && memcmp(id, nr_magic_eddsa, NR_HEADER)))
+        memcmp(id, nr_magic, sizeof(nr_magic)) || !passkey_from_tag(id[NR_HEADER - 1]))
         return BLUEKEY_ERR_RECORD_NOT_FOUND;
-    const passkey_algorithm alg = id[NR_HEADER - 1] == 2 ? PASSKEY_EDDSA : PASSKEY_ES256;
+    const passkey_algorithm alg = passkey_from_tag(id[NR_HEADER - 1]);
     uint8_t plain[NR_BODY + PASSKEY_CRED_BLOB_MAX] = {0}, aad[NR_HEADER + 32];
     vault_item_key key = {0};
     bluekey_result rc = nr_key(false, &key);
@@ -175,7 +174,7 @@ static uint8_t *prepare_ed25519_public(passkey_public_key *key)
 
 static bluekey_result passkey_public_from_row(const passkey_item_data *row, passkey_public_key *out)
 {
-    if (row->algorithm == PASSKEY_EDDSA) {
+    if (passkey_is_ed25519(row->algorithm)) {
         const bluekey_result rc = bluekey_ed25519_public_key(row->key_material, prepare_ed25519_public(out));
         if (rc != BLUEKEY_OK) mbedtls_platform_zeroize(out, sizeof(*out));
         return rc;
@@ -190,13 +189,13 @@ bluekey_result fido_register_with_hmac(const passkey_item_data *attributes, cons
 {
     if (!attributes || !id || !id_length || !public_key || !attributes->rp_id_length ||
         attributes->rp_id_length > sizeof(attributes->rp_id) ||
-        (attributes->algorithm != PASSKEY_ES256 && attributes->algorithm != PASSKEY_EDDSA) ||
+        !passkey_algorithm_tag(attributes->algorithm) ||
         attributes->cred_blob_length > PASSKEY_CRED_BLOB_MAX || attributes->uv_policy > PASSKEY_UV_REQUIRED)
         return BLUEKEY_ERR_INVALID_ARGUMENT;
     if (!pin_vault_is_unlocked()) return BLUEKEY_ERR_ACCESS_DENIED;
     passkey_item_data row = *attributes;
     bluekey_result rc;
-    if (row.algorithm == PASSKEY_EDDSA) {
+    if (passkey_is_ed25519(row.algorithm)) {
         rc = bluekey_ed25519_generate(row.key_material, prepare_ed25519_public(public_key));
     } else {
         rc = bluekey_crypto_result(bluekey_p256_generate(row.key_material, public_key->bytes));
@@ -243,7 +242,7 @@ bluekey_result fido_register(const passkey_item_data *attributes, const uint8_t 
  * registration, the RP already knows its full ID and public key. */
 bluekey_result fido_create_resident(const passkey_credential_id *id, const passkey_item_data *row)
 {
-    if (!id || !row || (row->algorithm != PASSKEY_ES256 && row->algorithm != PASSKEY_EDDSA) ||
+    if (!id || !row || !passkey_algorithm_tag(row->algorithm) ||
         row->uv_policy > PASSKEY_UV_REQUIRED ||
         !row->rp_id_length || row->rp_id_length > PASSKEY_RP_ID_MAX ||
         row->user_id_length > PASSKEY_USER_ID_MAX || row->user_name_length > PASSKEY_USER_NAME_MAX ||

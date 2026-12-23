@@ -51,10 +51,10 @@ uint8_t ctap_wire_decode_mac_catalog(cbor_item args, size_t rp_max, uint16_t cap
 
 void ctap_wire_cose_key(cbor_writer *writer, int algorithm, const uint8_t public_key[65])
 {
-    if (algorithm == -8) {
+    if (algorithm == -8 || algorithm == -19) {
         cbor_head(writer, 5, 4);
         cbor_int(writer, 1); cbor_int(writer, 1);
-        cbor_int(writer, 3); cbor_int(writer, -8);
+        cbor_int(writer, 3); cbor_int(writer, algorithm);
         cbor_int(writer, -1); cbor_int(writer, 6);
         cbor_int(writer, -2); cbor_bytes(writer, public_key + 1, 32);
         return;
@@ -67,6 +67,9 @@ void ctap_wire_cose_key(cbor_writer *writer, int algorithm, const uint8_t public
     cbor_int(writer, -3); cbor_bytes(writer, public_key + 33, 32);
 }
 
+static const int cose_algorithms[] = {-7, -8, -9, -19};
+enum { ALGORITHM_COUNT = sizeof(cose_algorithms) / sizeof(cose_algorithms[0]) };
+
 static int ctap_wire_select_algorithm(cbor_item parameters)
 {
     cbor_reader reader = cbor_children(parameters);
@@ -74,8 +77,8 @@ static int ctap_wire_select_algorithm(cbor_item parameters)
     while (cbor_read(&reader, &parameter)) {
         if (!cbor_text_is(cbor_field(parameter, "type"), "public-key")) continue;
         const cbor_item alg = cbor_field(parameter, "alg");
-        if (cbor_int_is(alg, -7)) return -7;
-        if (cbor_int_is(alg, -8)) return -8;
+        for (size_t i = 0; i < ALGORITHM_COUNT; ++i)
+            if (cbor_int_is(alg, cose_algorithms[i])) return cose_algorithms[i];
     }
     return 0;
 }
@@ -198,13 +201,12 @@ void ctap_wire_write_info(cbor_writer *writer, const ctap_wire_info *info)
         cbor_int(writer, 8); cbor_int(writer, 128);
     }
     cbor_int(writer, 9); cbor_head(writer, 4, 1); cbor_text(writer, info->usb ? "usb" : "ble");
-    cbor_int(writer, 10); cbor_head(writer, 4, 2);
-    cbor_head(writer, 5, 2);
-    cbor_text(writer, "alg"); cbor_int(writer, -7);
-    cbor_text(writer, "type"); cbor_text(writer, "public-key");
-    cbor_head(writer, 5, 2);
-    cbor_text(writer, "alg"); cbor_int(writer, -8);
-    cbor_text(writer, "type"); cbor_text(writer, "public-key");
+    cbor_int(writer, 10); cbor_head(writer, 4, ALGORITHM_COUNT);
+    for (size_t i = 0; i < ALGORITHM_COUNT; ++i) {
+        cbor_head(writer, 5, 2);
+        cbor_text(writer, "alg"); cbor_int(writer, cose_algorithms[i]);
+        cbor_text(writer, "type"); cbor_text(writer, "public-key");
+    }
     if (info->usb) {
         cbor_int(writer, 11); cbor_int(writer, info->large_blob_max);
         cbor_int(writer, 12); cbor_bool(writer, info->force_pin_change);

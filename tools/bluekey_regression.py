@@ -73,7 +73,7 @@ def run_group(group, extra):
         execute(*docker_args(ROOT), "env", "PYTHONPATH=/project/tools", "python", "-B", "tools/regression/bluekey_regression_host.py",
             *(["--rp2350-oath"] if group == "rp-oath-host" else []), timeout=420)
     elif group in ("rp-security-host", "rp-ccid-host"):
-        args = SimpleNamespace(psa_crypto=ROOT / "firmware/build/rp2350-deps/tf-psa-crypto",
+        args = SimpleNamespace(psa_crypto=ROOT / "firmware/build/rp2350-deps/tf-psa-crypto-1.3.0",
                                pico_sdk=ROOT / "firmware/build/rp2350-deps/pico-sdk", cc="cc")
         (rp.check_security_host if group == "rp-security-host" else rp.check_ccid_host)(args)
     elif group == "s3-profiles":

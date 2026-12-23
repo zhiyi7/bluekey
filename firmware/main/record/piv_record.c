@@ -7,7 +7,7 @@
 
 
 enum {
-    STATE_SIZE_V1 = 54, STATE_SIZE_V2 = 56, KEY_SIZE_BYTES = 38, OBJECT_MAX = 256,
+    STATE_SIZE_V1 = 54, STATE_SIZE_V2 = 56, KEY_HEADER = 5, KEY_SIZE_BYTES = KEY_HEADER + CARD_KEY_MAX, OBJECT_MAX = 256,
     PIV_PATH_SIZE = sizeof(BLUEKEY_RECORD_NS_PIV "/certXX")
 };
 static const char state_path[] = BLUEKEY_RECORD_NS_STATE "/piv_state";
@@ -156,13 +156,12 @@ bluekey_result piv_slot_key_upsert(const vault_record_context *storage, uint8_t 
     const piv_slot_key *key, const piv_slot_policy *policy)
 {
     if (!storage || !storage->record_key || !piv_slot_id_valid(slot) || !key || !policy ||
-        !key->length || key->length > sizeof(key->bytes)) return BLUEKEY_ERR_INVALID_ARGUMENT;
+        !piv_algorithm_allowed(key->algorithm) || key->length != piv_private_bytes(key->algorithm)) return BLUEKEY_ERR_INVALID_ARGUMENT;
     char path[PIV_PATH_SIZE];
     slot_path(BLUEKEY_RECORD_NS_PIV "/key", slot, path);
-    uint8_t wire[KEY_SIZE_BYTES] = {1, key->algorithm, key->length, policy->origin,
-        policy->pin_policy, policy->touch_policy};
-    memcpy(wire + 6, key->bytes, key->length);
-    const bluekey_result rc = vault_write_item(path, storage->record_key, wire, sizeof(wire));
+    uint8_t wire[KEY_SIZE_BYTES] = {2, key->algorithm, policy->origin, policy->pin_policy, policy->touch_policy};
+    memcpy(wire + KEY_HEADER, key->bytes, key->length);
+    const bluekey_result rc = vault_write_item(path, storage->record_key, wire, KEY_HEADER + key->length);
     mbedtls_platform_zeroize(wire, sizeof(wire));
     return rc;
 }
@@ -172,7 +171,8 @@ static bluekey_result read_slot_key(const vault_record_context *s, const char *p
     size_t length;
     const bluekey_result rc = vault_read_item(path, s->record_key, key, KEY_SIZE_BYTES, &length);
     if (rc == BLUEKEY_ERR_BUFFER_TOO_SMALL ||
-        (rc == BLUEKEY_OK && (length != KEY_SIZE_BYTES || key[0] != 1 || !key[2] || key[2] > 32)))
+        (rc == BLUEKEY_OK && (length < KEY_HEADER || key[0] != 2 || !piv_algorithm_allowed(key[1]) ||
+         length != KEY_HEADER + piv_private_bytes(key[1]))))
         return BLUEKEY_ERR_RECORD_FORMAT_INVALID;
     return rc == BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND ? BLUEKEY_ERR_PIV_SLOT_KEY_NOT_FOUND : rc;
 }
@@ -238,7 +238,7 @@ bluekey_result piv_slot_key_copy(const vault_record_context *storage, uint8_t fr
     if (rc != BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND) return rc == BLUEKEY_OK ? BLUEKEY_ERR_ALREADY_EXISTS : rc;
     uint8_t key[KEY_SIZE_BYTES];
     rc = read_slot_key(storage, source, key);
-    if (rc == BLUEKEY_OK) rc = vault_write_item(target, storage->record_key, key, sizeof(key));
+    if (rc == BLUEKEY_OK) rc = vault_write_item(target, storage->record_key, key, KEY_HEADER + piv_private_bytes(key[1]));
     mbedtls_platform_zeroize(key, sizeof(key));
     return rc;
 }
@@ -307,9 +307,9 @@ bluekey_result piv_slot_key_find_unique(const vault_record_context *storage, uin
     uint8_t wire[KEY_SIZE_BYTES];
     const bluekey_result rc = read_slot_key(storage, path, wire);
     if (rc == BLUEKEY_OK) {
-        *key = (piv_slot_key){.algorithm = wire[1], .length = wire[2]};
-        *policy = (piv_slot_policy){wire[3], wire[4], wire[5]};
-        memcpy(key->bytes, wire + 6, key->length);
+        *key = (piv_slot_key){.algorithm = wire[1], .length = piv_private_bytes(wire[1])};
+        *policy = (piv_slot_policy){wire[2], wire[3], wire[4]};
+        memcpy(key->bytes, wire + KEY_HEADER, key->length);
     }
     mbedtls_platform_zeroize(wire, sizeof(wire));
     return rc;

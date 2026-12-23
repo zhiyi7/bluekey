@@ -15,7 +15,27 @@ typedef struct {
 } passkey_rp_query;
 
 enum { PASSKEY_EDDSA_PUBKEY_TAG = 0x01 };
-typedef enum { PASSKEY_ES256 = -7, PASSKEY_EDDSA = -8 } passkey_algorithm;
+typedef enum { PASSKEY_ES256 = -7, PASSKEY_EDDSA = -8,
+    PASSKEY_ESP256 = -9, PASSKEY_ED25519 = -19 } passkey_algorithm;
+
+static inline bool passkey_is_ed25519(passkey_algorithm alg)
+{
+    return alg == PASSKEY_EDDSA || alg == PASSKEY_ED25519;
+}
+
+/* Shared by resident records, sealed IDs and backup flags. */
+static inline passkey_algorithm passkey_from_tag(uint8_t tag)
+{
+    static const passkey_algorithm algorithms[] = {0, PASSKEY_ES256, PASSKEY_EDDSA, PASSKEY_ESP256, PASSKEY_ED25519};
+    return tag <= 4 ? algorithms[tag] : 0;
+}
+
+static inline uint8_t passkey_algorithm_tag(passkey_algorithm alg)
+{
+    for (uint8_t i = 1; i <= 4; ++i)
+        if (passkey_from_tag(i) == alg) return i;
+    return 0;
+}
 typedef enum { PASSKEY_UV_OPTIONAL = 0, PASSKEY_UV_WITH_LIST = 1,
                PASSKEY_UV_REQUIRED = 2 } passkey_uv_policy;
 typedef struct {
