@@ -56,13 +56,15 @@ typedef struct {
 void ctap_wire_write_info(cbor_writer *writer, const ctap_wire_info *info);
 
 typedef struct {
-    cbor_item hash, rp, user, name, exclude, auth, protocol, protection, cred_blob;
+    cbor_item hash, rp, user, name, exclude, auth, protocol, protection, cred_blob, hmac_mc;
+    int algorithm;
     bool resident, hmac_secret, large_blob_key, cred_blob_ok, min_pin_requested;
 } ctap_wire_make_request;
 uint8_t ctap_wire_decode_make_credential(cbor_item args, size_t rp_max, size_t blob_max, ctap_wire_make_request *out);
 void ctap_wire_write_make_response(cbor_writer *writer, const ctap_wire_make_request *request,
     const uint8_t rp_hash[32], uint8_t backup_flags, const uint8_t *id, size_t id_length,
-    const uint8_t public_key[65], uint8_t min_pin, const uint8_t *large_blob_key);
+    const uint8_t public_key[65], uint8_t min_pin, const uint8_t *large_blob_key,
+    const uint8_t *hmac_mc, size_t hmac_mc_length);
 
 typedef struct {
     cbor_item rp, hash, allow, hmac_input, auth, protocol;

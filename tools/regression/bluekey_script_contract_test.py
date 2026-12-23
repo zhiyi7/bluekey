@@ -235,7 +235,7 @@ class BleContractTests(unittest.TestCase):
         board = ble.Board(SimpleNamespace(), ble.ManualButtons(input_fn=lambda _: ""))
         responses = {
             "fido": {
-                1: ["FIDO_2_0", "FIDO_2_1"], 2: ["credProtect", "hmac-secret"], 3: b"a" * 16,
+                1: ["FIDO_2_0", "FIDO_2_1"], 2: ["credProtect", "hmac-secret", "hmac-secret-mc"], 3: b"a" * 16,
                 4: {"rk": True, "up": True, "alwaysUv": True, "credMgmt": True, "clientPin": True},
                 5: 2048, 6: [2, 1], 9: ["ble"], 10: [{"alg": -7, "type": "public-key"}],
             },

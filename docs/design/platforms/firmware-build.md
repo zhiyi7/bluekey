@@ -57,7 +57,7 @@ python3 tools/bluekey_device.py --board esp32-s3 --flash-mib 4 --profile product
 python3 tools/bluekey_device.py --board esp32-s3 --flash-mib 4 --profile production --unsigned --only sdk-check,build,verify
 ```
 
-**RP2350-Zero** 使用宿主机工具链。默认 4 MiB，2 MiB 板在构建、签名、验签和设备操作时均加 `--flash-mib 2`，默认输出到 `firmware/build/rp2350-zero-2m`。安装含 C/C++ 标准库的 Arm GNU Toolchain（arm-none-eabi）、CMake 和 Ninja，加入 PATH。准备带 Mbed TLS 的 [picotool](https://github.com/raspberrypi/picotool)，`picotool help seal` 应能显示签名子命令。SDK 安装步骤只下载源码和子模块。
+**RP2350-Zero** 使用宿主机工具链。默认 4 MiB，2 MiB 板在构建、签名、验签和设备操作时均加 `--flash-mib 2`，默认输出到 `firmware/build/rp2350-zero-2m`。安装含 C/C++ 标准库的 Arm GNU Toolchain（arm-none-eabi）、CMake 和 Ninja，加入 PATH。准备带 Mbed TLS 的 [picotool](https://github.com/raspberrypi/picotool)，`picotool help seal` 应能显示签名子命令；Pico SDK 查找 picotool 时还需要完整的 CMake 导出配置。SDK 安装步骤只下载源码和子模块。macOS 已有本地工具链时，优先使用 [RP2350 环境准备与无板验收](rp2350/bluekey-production-protection-design.md#macos-已有本地工具链构建和无板验收)，避免重复排查 CMake、picotool、SDKROOT 和 Python。
 
 ```sh
 arm-none-eabi-gcc --version

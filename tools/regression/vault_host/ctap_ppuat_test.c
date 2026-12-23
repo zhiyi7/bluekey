@@ -8,9 +8,11 @@ void platform_private_link_lock(void) {}
 void platform_private_link_unlock(void) {}
 #include "protocol/cbor.h"
 #include "hal/crypto_backend.h"
+#include "hal/curve25519.h"
 #include "hal/random.h"
 #include "usecase/settings.h"
 #include "usecase/fido.h"
+#include "usecase/piv.h"
 #include "usecase/card.h"
 #include "usecase/item_access.h"
 #include "usecase/login.h"
@@ -36,9 +38,15 @@ void platform_private_link_unlock(void) {}
 enum { RESIDENT_ID_BYTES = sizeof(((passkey_credential_id *)0)->bytes) };
 
 /* Host fixture entropy only; firmware crypto and persisted records are real. */
+static bool fail_entropy;
+
 bluekey_result random_bytes(void *out, size_t length)
 {
     if (!out || !length || length > RANDOM_BYTES_MAX) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (fail_entropy) {
+        memset(out, 0xa5, length);
+        return BLUEKEY_ERR_RANDOM_GENERATION_FAILED;
+    }
 #if defined(__linux__)
     if (getrandom(out, length, 0) != (ssize_t)length) {
         memset(out, 0, length);
@@ -937,6 +945,131 @@ static void test_projected_replacement(const ctap_ui *ui)
     ctap_new_session();
 }
 
+/* RFC 8032 section 7.1 (empty message), RFC 7748 section 6.1. */
+static void test_curve25519_vectors(void)
+{
+    static const uint8_t seed[32] =
+        "\x9d\x61\xb1\x9d\xef\xfd\x5a\x60\xba\x84\x4a\xf4\x92\xec\x2c\xc4"
+        "\x44\x49\xc5\x69\x7b\x32\x69\x19\x70\x3b\xac\x03\x1c\xae\x7f\x60";
+    static const uint8_t public_key[32] =
+        "\xd7\x5a\x98\x01\x82\xb1\x0a\xb7\xd5\x4b\xfe\xd3\xc9\x64\x07\x3a"
+        "\x0e\xe1\x72\xf3\xda\xa6\x23\x25\xaf\x02\x1a\x68\xf7\x07\x51\x1a";
+    static const uint8_t signature[64] =
+        "\xe5\x56\x43\x00\xc3\x60\xac\x72\x90\x86\xe2\xcc\x80\x6e\x82\x8a"
+        "\x84\x87\x7f\x1e\xb8\xe5\xd9\x74\xd8\x73\xe0\x65\x22\x49\x01\x55"
+        "\x5f\xb8\x82\x15\x90\xa3\x3b\xac\xc6\x1e\x39\x70\x1c\xf9\xb4\x6b"
+        "\xd2\x5b\xf5\xf0\x59\x5b\xbe\x24\x65\x51\x41\x43\x8e\x7a\x10\x0b";
+    static const uint8_t alice[32] =
+        "\x77\x07\x6d\x0a\x73\x18\xa5\x7d\x3c\x16\xc1\x72\x51\xb2\x66\x45"
+        "\xdf\x4c\x2f\x87\xeb\xc0\x99\x2a\xb1\x77\xfb\xa5\x1d\xb9\x2c\x2a";
+    static const uint8_t alice_pub[32] =
+        "\x85\x20\xf0\x09\x89\x30\xa7\x54\x74\x8b\x7d\xdc\xb4\x3e\xf7\x5a"
+        "\x0d\xbf\x3a\x0d\x26\x38\x1a\xf4\xeb\xa4\xa9\x8e\xaa\x9b\x4e\x6a";
+    static const uint8_t bob_pub[32] =
+        "\xde\x9e\xdb\x7d\x7b\x7d\xc1\xb4\xd3\x5b\x61\xc2\xec\xe4\x35\x37"
+        "\x3f\x83\x43\xc8\x5b\x78\x67\x4d\xad\xfc\x7e\x14\x6f\x88\x2b\x4f";
+    static const uint8_t secret[32] =
+        "\x4a\x5d\x9d\x5b\xa4\xce\x2d\xe1\x72\x8e\x3b\xf4\x80\x35\x0f\x25"
+        "\xe0\x7e\x21\xc9\x47\xd1\x9e\x33\x76\xf0\x9b\x3c\x1e\x16\x17\x42";
+    uint8_t out[64];
+    assert(!bluekey_ed25519_public_key(seed, out) && !memcmp(out, public_key, 32));
+    assert(!bluekey_ed25519_sign(seed, NULL, 0, out) && !memcmp(out, signature, 64));
+    assert(!bluekey_x25519_public_key(alice, out) && !memcmp(out, alice_pub, 32));
+    assert(!bluekey_x25519_agree(alice, bob_pub, out) && !memcmp(out, secret, 32));
+    assert(bluekey_x25519_agree(alice, (uint8_t[32]){0}, out) == BLUEKEY_ERR_CRYPTO_DATA_INVALID);
+    assert(!memcmp(out, (uint8_t[32]){0}, 32));
+}
+
+static void write_fixture(const char *name, const uint8_t *data, size_t n)
+{
+    FILE *f = fopen(name, "wb");
+    assert(f && fwrite(data, 1, n, f) == n && !fclose(f));
+}
+
+static void test_curve25519_adapter(void)
+{
+    uint8_t seed[32], pub[32], copy[32], sig[64], repeated[64];
+    static const uint8_t zero[32] = {0};
+    fail_entropy = true;
+    memset(pub, 0xa5, sizeof(pub));
+    assert(bluekey_ed25519_generate(seed, pub) == BLUEKEY_ERR_RANDOM_GENERATION_FAILED);
+    assert(!memcmp(seed, zero, 32) && !memcmp(pub, zero, 32));
+    memset(pub, 0xa5, sizeof(pub));
+    assert(bluekey_x25519_generate(seed, pub) == BLUEKEY_ERR_RANDOM_GENERATION_FAILED);
+    assert(!memcmp(seed, zero, 32) && !memcmp(pub, zero, 32));
+    fail_entropy = false;
+
+    /* Monocypher wipes the seed argument. Repeated derivations must preserve our record. */
+    assert(!bluekey_ed25519_generate(seed, pub));
+    memcpy(copy, seed, 32);
+    assert(!bluekey_ed25519_public_key(seed, repeated) && !memcmp(repeated, pub, 32));
+    assert(!memcmp(copy, seed, 32));
+    assert(bluekey_ed25519_sign(seed, NULL, 1, sig) == BLUEKEY_ERR_INVALID_ARGUMENT);
+    uint8_t message[1024];
+    for (size_t i = 0; i < sizeof(message); ++i) message[i] = (uint8_t)i;
+    const size_t lengths[] = {0, 1, 31, 32, 48, 64, 111, 112, 127, 128, 129, 255, 1024};
+    FILE *vectors = fopen("ed25519-vectors.bin", "wb");
+    assert(vectors && fwrite(pub, 1, 32, vectors) == 32);
+    for (size_t i = 0; i < sizeof(lengths) / sizeof(lengths[0]); ++i) {
+        const size_t n = lengths[i];
+        assert(!bluekey_ed25519_sign(seed, message, n, sig));
+        assert(!bluekey_ed25519_sign(seed, message, n, repeated));
+        assert(!memcmp(sig, repeated, 64) && !memcmp(seed, copy, 32));
+        assert(fwrite(sig, 1, 64, vectors) == 64);
+    }
+    assert(!fclose(vectors));
+    mbedtls_platform_zeroize(copy, sizeof(copy));
+    mbedtls_platform_zeroize(seed, sizeof(seed));
+
+    uint8_t scalar[32], peer[32], peer_pub[32], shared[32];
+    assert(!bluekey_x25519_generate(scalar, pub));
+    assert(!(scalar[0] & 7) && (scalar[31] & 0xc0) == 0x40);
+    assert(!bluekey_x25519_public_key(scalar, copy) && !memcmp(copy, pub, 32));
+    assert(!bluekey_x25519_generate(peer, peer_pub));
+    assert(!bluekey_x25519_agree(scalar, peer_pub, shared));
+    assert(!bluekey_x25519_agree(peer, pub, copy) && !memcmp(copy, shared, 32));
+    mbedtls_platform_zeroize(scalar, sizeof(scalar));
+    mbedtls_platform_zeroize(peer, sizeof(peer));
+    mbedtls_platform_zeroize(shared, sizeof(shared));
+    mbedtls_platform_zeroize(copy, sizeof(copy));
+}
+
+static void test_attestation(void)
+{
+    uint8_t key[65], output[1536];
+    size_t key_len, n;
+    const uint8_t algs[] = {BLUEKEY_PIV_P256, BLUEKEY_PIV_ED25519, BLUEKEY_PIV_X25519};
+    const char *cert[] = {"p256.der", "ed.der", "x.der"};
+    const char *pub[] = {"p256.pub", "ed.pub", "x.pub"};
+    for (unsigned i = 0; i < 3; ++i) {
+        assert(!bluekey_piv_generate(0x9d, algs[i], 2, 1, key, &key_len));
+        assert(!bluekey_piv_attest(0x9d, 0x12345678, true, output, sizeof(output), &n));
+        write_fixture(cert[i], output, n);
+        write_fixture(pub[i], key, key_len);
+    }
+    assert(!bluekey_piv_read_object(true, BLUEKEY_PIV_ATTESTATION, output, sizeof(output), &n));
+    write_fixture("issuer.tlv", output, n);
+}
+
+static void test_ed25519_nonresident(void)
+{
+    passkey_item_data row = {.algorithm = PASSKEY_EDDSA, .rp_id = "nr.example", .rp_id_length = 10};
+    passkey_rp_id_hash rp;
+    assert(!bluekey_sha256((const uint8_t *)row.rp_id, row.rp_id_length, rp.bytes));
+    uint8_t id[FIDO_SEALED_ID_MAX], sig[64];
+    size_t length;
+    passkey_public_key key;
+    assert(!fido_register(&row, rp.bytes, false, id, &length, &key, NULL));
+    assert(length == 66 && !memcmp(id, "BKNR\x02", 5));
+    assert(!fido_find(id, length, &rp, true, &row) && row.algorithm == PASSKEY_EDDSA);
+    assert(!fido_sign_eddsa(row.key_material, id, length, sig));
+    write_fixture("nonresident.pub", key.bytes + 1, 32);
+    write_fixture("nonresident.msg", id, length);
+    write_fixture("nonresident.sig", sig, sizeof(sig));
+    id[4] = 1;
+    assert(fido_find(id, length, &rp, true, &row) != BLUEKEY_OK);
+}
+
 static void run_ctap_ppuat_test(void)
 {
     ctap_new_session();
@@ -1188,6 +1321,7 @@ static void run_ctap_ppuat_test(void)
     uint8_t nr_id[128], nr_pub[64], nr_prot_id[128], nr_prot_pub[64];
     size_t nr_len = 0, nr_prot_len = 0;
     assert(register_non_resident(&usb, "1111", "nr.example", NULL, 0, 0, NULL, nr_id, &nr_len, nr_pub) == 0x00);
+    test_ed25519_nonresident();
     assert(nr_len == 66 && memcmp(nr_id, "BKNR\x01", 5) == 0);
     assert(register_non_resident(&usb, "1111", "nr.example", NULL, 0, 3, "nr-blob",
                                  nr_prot_id, &nr_prot_len, nr_prot_pub) == 0x00);
@@ -1309,6 +1443,132 @@ static void run_ctap_ppuat_test(void)
     test_fido_config(&usb, cred_alice);
     test_fido_reset_guards(&usb);
 
+    /* 7b. CTAP2 EdDSA (-8) + CTAP 2.2 hmac-secret-mc end-to-end verification (with real Ed25519 verify). */
+    {
+        uint8_t info_req[1] = {0x04};
+        n = bluekey_fido_cbor_request(info_req, 1, rsp, &usb);
+        assert(n > 1 && rsp[0] == 0x00 && cbor_parse(rsp + 1, n - 1, &info));
+        bool saw_mc = false, saw_eddsa = false;
+        cbor_reader er = cbor_children(cbor_key(info, 2));
+        cbor_item e;
+        while (cbor_read(&er, &e)) if (cbor_text_is(e, "hmac-secret-mc")) saw_mc = true;
+        cbor_reader ar = cbor_children(cbor_key(info, 10));
+        cbor_item a;
+        while (cbor_read(&ar, &a)) if (cbor_int_is(cbor_field(a, "alg"), -8)) saw_eddsa = true;
+        assert(saw_mc && saw_eddsa);
+
+        uint8_t tok[32], pub[65], secret[64], salt[32], salt_enc[48], salt_auth[32];
+        assert(pin_v2_get_token(&usb, "123456", 1, "eddsa.example", tok) == 0x00);
+        establish_pin_v2_secret(&usb, pub, secret);
+        memset(salt, 0x5a, sizeof(salt));
+        assert(random_bytes(salt_enc, 16) == BLUEKEY_OK);
+        aes_cbc_op(true, secret + 32, 32, salt_enc, salt, salt_enc + 16, 32);
+        assert(!bluekey_hmac(BK_HASH_SHA256, secret, 32, salt_enc, sizeof(salt_enc), salt_auth));
+
+        uint8_t cdh[32] = {0x22}, mac[32];
+        assert(!bluekey_hmac(BK_HASH_SHA256, tok, 32, cdh, 32, mac));
+        uint8_t mc_req[512];
+        mc_req[0] = 0x01;
+        cbor_writer w = {.data = mc_req + 1, .capacity = sizeof(mc_req) - 1};
+        cbor_head(&w, 5, 8);
+        cbor_int(&w, 1); cbor_bytes(&w, cdh, 32);
+        cbor_int(&w, 2); cbor_head(&w, 5, 1); cbor_text(&w, "id"); cbor_text(&w, "eddsa.example");
+        cbor_int(&w, 3); cbor_head(&w, 5, 2); cbor_text(&w, "id"); cbor_bytes(&w, (const uint8_t *)"u1", 2);
+            cbor_text(&w, "name"); cbor_text(&w, "ed");
+        cbor_int(&w, 4); cbor_head(&w, 4, 1); cbor_head(&w, 5, 2);
+            cbor_text(&w, "alg"); cbor_int(&w, -8); cbor_text(&w, "type"); cbor_text(&w, "public-key");
+        cbor_int(&w, 6); cbor_head(&w, 5, 2);
+            cbor_text(&w, "hmac-secret"); cbor_bool(&w, true);
+            cbor_text(&w, "hmac-secret-mc"); cbor_head(&w, 5, 4);
+                cbor_int(&w, 1); write_cose_ecdh(&w, pub);
+                cbor_int(&w, 2); cbor_bytes(&w, salt_enc, sizeof(salt_enc));
+                cbor_int(&w, 3); cbor_bytes(&w, salt_auth, sizeof(salt_auth));
+                cbor_int(&w, 4); cbor_int(&w, 2);
+        cbor_int(&w, 7); cbor_head(&w, 5, 1); cbor_text(&w, "rk"); cbor_bool(&w, true);
+        cbor_int(&w, 8); cbor_bytes(&w, mac, 32);
+        cbor_int(&w, 9); cbor_int(&w, 2);
+        assert(!w.bad);
+        n = bluekey_fido_cbor_request(mc_req, 1 + w.length, rsp, &usb);
+        assert(n > 1 && rsp[0] == 0x00);
+        cbor_item mc_rsp = {0};
+        assert(cbor_parse(rsp + 1, n - 1, &mc_rsp));
+        cbor_item ad = cbor_key(mc_rsp, 2);
+        assert(ad.type == 2 && ad.length > 55 + 32);
+        uint16_t cid_len = (uint16_t)((ad.data[53] << 8) | ad.data[54]);
+        assert(cid_len == 32);
+        uint8_t ed_id[32];
+        memcpy(ed_id, ad.data + 55, 32);
+        cbor_item cose = {0}, mc_exts = {0};
+        cbor_reader ad_tail = {.next = ad.data + 55 + 32, .end = ad.data + ad.length};
+        assert(cbor_read(&ad_tail, &cose) && cbor_read(&ad_tail, &mc_exts) && ad_tail.next == ad_tail.end);
+        assert(cbor_int_is(cbor_key(cose, 1), 1) && cbor_int_is(cbor_key(cose, 3), -8) &&
+               cbor_int_is(cbor_key(cose, -1), 6));
+        cbor_item ed_x = cbor_key(cose, -2);
+        assert(ed_x.type == 2 && ed_x.length == 32);
+        uint8_t ed_pub[32];
+        memcpy(ed_pub, ed_x.data, 32);
+        cbor_item hs_mc = cbor_field(mc_exts, "hmac-secret-mc");
+        assert(hs_mc.type == 2 && hs_mc.length == 48);
+        uint8_t mc_plain[32];
+        aes_cbc_op(false, secret + 32, 32, hs_mc.data, hs_mc.data + 16, mc_plain, 32);
+
+        /* GetAssertion on the Ed25519 credential with hmac-secret; verify sig AND matching secret output. */
+        assert(pin_v2_get_token(&usb, "123456", 2, "eddsa.example", tok) == 0x00);
+        uint8_t ga_cdh[32] = {0x33}, ga_mac[32];
+        assert(!bluekey_hmac(BK_HASH_SHA256, tok, 32, ga_cdh, 32, ga_mac));
+        uint8_t ga_req[512];
+        ga_req[0] = 0x02;
+        w = (cbor_writer){.data = ga_req + 1, .capacity = sizeof(ga_req) - 1};
+        cbor_head(&w, 5, 6);
+        cbor_int(&w, 1); cbor_text(&w, "eddsa.example");
+        cbor_int(&w, 2); cbor_bytes(&w, ga_cdh, 32);
+        cbor_int(&w, 3); cbor_head(&w, 4, 1); cbor_head(&w, 5, 2);
+            cbor_text(&w, "id"); cbor_bytes(&w, ed_id, 32); cbor_text(&w, "type"); cbor_text(&w, "public-key");
+        cbor_int(&w, 4); cbor_head(&w, 5, 1);
+            cbor_text(&w, "hmac-secret"); cbor_head(&w, 5, 4);
+                cbor_int(&w, 1); write_cose_ecdh(&w, pub);
+                cbor_int(&w, 2); cbor_bytes(&w, salt_enc, sizeof(salt_enc));
+                cbor_int(&w, 3); cbor_bytes(&w, salt_auth, sizeof(salt_auth));
+                cbor_int(&w, 4); cbor_int(&w, 2);
+        cbor_int(&w, 6); cbor_bytes(&w, ga_mac, 32);
+        cbor_int(&w, 7); cbor_int(&w, 2);
+        n = bluekey_fido_cbor_request(ga_req, 1 + w.length, rsp, &usb);
+        assert(n > 1 && rsp[0] == 0x00);
+        cbor_item ga_rsp = {0}, ga_exts = {0};
+        assert(cbor_parse(rsp + 1, n - 1, &ga_rsp));
+        cbor_item ga_ad = cbor_key(ga_rsp, 2), ga_sig = cbor_key(ga_rsp, 3);
+        assert(ga_sig.type == 2 && ga_sig.length == 64);
+        assert(cbor_parse(ga_ad.data + 37, ga_ad.length - 37, &ga_exts));
+        cbor_item hs_ga = cbor_field(ga_exts, "hmac-secret");
+        assert(hs_ga.type == 2 && hs_ga.length == 48);
+        uint8_t ga_plain[32];
+        aes_cbc_op(false, secret + 32, 32, hs_ga.data, hs_ga.data + 16, ga_plain, 32);
+        assert(memcmp(mc_plain, ga_plain, 32) == 0);
+        uint8_t signed_msg[300];
+        memcpy(signed_msg, ga_ad.data, ga_ad.length);
+        memcpy(signed_msg + ga_ad.length, ga_cdh, 32);
+        write_fixture("resident.pub", ed_pub, sizeof(ed_pub));
+        write_fixture("resident.msg", signed_msg, ga_ad.length + 32);
+        write_fixture("resident.sig", ga_sig.data, ga_sig.length);
+        /* Recreate through the same API used by restore, preserving the original RP public key. */
+        passkey_item_data restored;
+        passkey_credential_id resident;
+        memcpy(resident.bytes, ed_id, sizeof(resident.bytes));
+        assert(!fido_find(ed_id, sizeof(ed_id), NULL, true, &restored));
+        assert(restored.algorithm == PASSKEY_EDDSA);
+        assert(!fido_delete_credential(&resident));
+        assert(!fido_create_resident(&resident, &restored));
+        mbedtls_platform_zeroize(&restored, sizeof(restored));
+        assert(!fido_find(ed_id, sizeof(ed_id), NULL, true, &restored));
+        uint8_t restored_sig[64];
+        assert(restored.algorithm == PASSKEY_EDDSA && !fido_sign_eddsa(restored.key_material,
+            signed_msg, ga_ad.length + 32, restored_sig));
+        assert(!memcmp(restored_sig, ga_sig.data, sizeof(restored_sig)));
+        write_fixture("restored.sig", restored_sig, sizeof(restored_sig));
+        mbedtls_platform_zeroize(&restored, sizeof(restored));
+        puts("PASS CTAP2 Ed25519 (EdDSA -8) + CTAP 2.2 hmac-secret-mc round-trip and deterministic signing");
+    }
+
     /* 8. FIDO Reset wipes PPUAT, identifier, and credentials; persist id1 + nr_id for cold post-reset check. */
     FILE *f = fopen("ppuat_id1.bin", "wb");
     assert(f && fwrite(id1, 1, sizeof(id1), f) == sizeof(id1) && fclose(f) == 0);
@@ -1380,6 +1640,9 @@ int main(int argc, char **argv)
     assert(bluekey_runtime_initialize() == BLUEKEY_OK);
     bluekey_load_settings();
     if (!strcmp(argv[1], "ctap-ppuat")) {
+        test_curve25519_vectors();
+        test_curve25519_adapter();
+        test_attestation();
         test_resident_rp_prefix();
         run_ctap_ppuat_test();
     } else run_ctap_ppuat_post_reset_test();

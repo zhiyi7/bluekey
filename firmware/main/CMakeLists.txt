@@ -7,6 +7,9 @@ idf_component_register(
     PRIV_REQUIRES app_update bootloader_support bt efuse esp_driver_gpio esp_hw_support esp_pm esp_timer mbedtls
                   nvs_flash esp_partition spi_flash esp_driver_rmt esp_driver_touch_sens
 )
+include("../cmake/curve25519.cmake")
+bluekey_add_curve25519(${COMPONENT_LIB} "${CMAKE_CURRENT_LIST_DIR}")
+
 if(CONFIG_BLUEKEY_RESET_KEEP_BONDS_FIXTURE)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE BLUEKEY_RESET_KEEP_BONDS_FIXTURE=1)
 endif()

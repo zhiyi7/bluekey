@@ -2,8 +2,12 @@
 
 #include "types_record.h"
 
+#include "common/card_key.h"
+
 typedef struct {
-    bool present;
+    pgp_key_origin origin;
+    uint8_t algorithm;
+    uint8_t uif;
     uint8_t scalar[32], fingerprint[20], timestamp[4];
 } pgp_key_role_state;
 typedef struct {

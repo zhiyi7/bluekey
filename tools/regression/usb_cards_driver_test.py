@@ -116,6 +116,32 @@ class CardDriverTest(unittest.TestCase):
         password.assert_not_called()
         proto.send_apdu.assert_called_once_with(0, 0x47, 0x81, 0, b"\xb6\x00")
 
+    def test_occupied_new_piv_and_openpgp_slots_do_not_prompt_or_write(self):
+        piv = Mock()
+        with (patch.object(cards, "PivSession", return_value=piv), patch.object(cards, "getpass") as secret):
+            for fn in (cards.exercise_piv_25519, cards.exercise_piv_touch):
+                with self.subTest(fn=fn.__name__), self.assertRaisesRegex(AssertionError, "APDU succeeded"):
+                    fn(None, 44)
+            secret.assert_not_called()
+            piv.authenticate.assert_not_called()
+            piv.generate_key.assert_not_called()
+
+        proto = Mock()
+        with (patch.object(cards, "openpgp", return_value=proto), patch.object(cards, "getpass") as secret):
+            for fn in (cards.exercise_openpgp_25519, cards.exercise_openpgp_touch):
+                with self.subTest(fn=fn.__name__), self.assertRaisesRegex(AssertionError, "APDU succeeded"):
+                    fn(None, 44)
+            secret.assert_not_called()
+
+    def test_ykman_cli_requires_openpgp_enabled(self):
+        info = SimpleNamespace(config=SimpleNamespace(
+            enabled_capabilities={cards.TRANSPORT.USB: cards.CAPABILITY.PIV}))
+        with (patch.object(cards, "usb_info", return_value=info),
+              patch.object(cards, "getpass") as secret,
+              self.assertRaisesRegex(AssertionError, "openpgp is not enabled")):
+            cards.exercise_ykman_cli(None, 44)
+        secret.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

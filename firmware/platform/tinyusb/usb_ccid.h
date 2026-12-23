@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stdint.h>
 #include "tusb.h"
 #include "hal/usb_platform.h"
 
@@ -44,6 +45,7 @@ typedef struct {
 } usb_ccid_frame;
 bool usb_ccid_take(usb_ccid_frame *frame);
 void usb_ccid_complete(const usb_ccid_frame *frame, size_t length);
+void usb_ccid_service_time_extension(int64_t now);
 bool usb_ccid_take_link_loss(void);
 void usb_ccid_suspend(void);
 void usb_ccid_resume(void);

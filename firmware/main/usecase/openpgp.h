@@ -8,7 +8,7 @@
 typedef enum {
     OPENPGP_SELECT, OPENPGP_READ_VERSION, OPENPGP_VERIFY, OPENPGP_CHANGE_PIN,
     OPENPGP_RESET_PIN, OPENPGP_READ_OBJECTS, OPENPGP_WRITE_OBJECT, OPENPGP_READ_PUBLIC_KEY,
-    OPENPGP_GENERATE_KEY, OPENPGP_SIGN, OPENPGP_AGREE, OPENPGP_AUTHENTICATE,
+    OPENPGP_GENERATE_KEY, OPENPGP_IMPORT_KEY, OPENPGP_SIGN, OPENPGP_AGREE, OPENPGP_AUTHENTICATE,
     OPENPGP_TERMINATE, OPENPGP_ACTIVATE, OPENPGP_UNKNOWN_OPERATION
 } openpgp_operation;
 
@@ -18,7 +18,8 @@ typedef enum { OPENPGP_PIN_SIGN, OPENPGP_PIN_USER, OPENPGP_PIN_ADMIN } openpgp_p
 typedef enum {
     OPENPGP_FIELD_NAME, OPENPGP_FIELD_LANGUAGE, OPENPGP_FIELD_SEX, OPENPGP_FIELD_URL,
     OPENPGP_FIELD_LOGIN, OPENPGP_FIELD_PIN_STATUS, OPENPGP_FIELD_FINGERPRINT,
-    OPENPGP_FIELD_TIMESTAMP, OPENPGP_FIELD_RESET_CODE, OPENPGP_FIELD_CURRENT_ALGORITHM
+    OPENPGP_FIELD_TIMESTAMP, OPENPGP_FIELD_RESET_CODE, OPENPGP_FIELD_ALGORITHM,
+    OPENPGP_FIELD_UIF
 } openpgp_field;
 typedef enum {
     OPENPGP_OK, OPENPGP_RETRY, OPENPGP_STORAGE_FAILURE, OPENPGP_PIN_BLOCKED, OPENPGP_PIN_REQUIRED,
@@ -34,6 +35,8 @@ typedef struct {
     const uint8_t *value;
     size_t length;
     bool revoke;
+    uint8_t mode;
+    size_t public_key_capacity;
 } openpgp_request;
 
 typedef struct {
@@ -42,11 +45,16 @@ typedef struct {
     bool pw1_valid_once;
     uint8_t pw1_retries, reset_code_retries, pw3_retries;
     uint32_t signatures;
-    uint8_t has_key[OPENPGP_ROLE_COUNT], fingerprint[OPENPGP_ROLE_COUNT][20],
-        timestamp[OPENPGP_ROLE_COUNT][4];
+    uint8_t key_origin[OPENPGP_ROLE_COUNT], algorithm[OPENPGP_ROLE_COUNT], uif[OPENPGP_ROLE_COUNT],
+        fingerprint[OPENPGP_ROLE_COUNT][20], timestamp[OPENPGP_ROLE_COUNT][4];
 } openpgp_public_state;
 
-typedef struct { bool signing, user, admin; } openpgp_grant_snapshot;
+typedef struct {
+    bool signing, user, admin;
+    /* Called only after input and slot validation, on the same record snapshot. */
+    bool (*authorize)(uint8_t uif, uint32_t epoch);
+    uint32_t epoch;
+} openpgp_grant_snapshot;
 typedef enum {
     OPENPGP_SESSION_KEEP, OPENPGP_SESSION_SET_PIN, OPENPGP_SESSION_REVOKE_PIN,
     OPENPGP_SESSION_INVALIDATE_PIN, OPENPGP_SESSION_RESET
@@ -54,6 +62,7 @@ typedef enum {
 
 typedef struct {
     uint8_t retries;
+    uint8_t key_length;
     openpgp_session_action session_action;
     openpgp_pin_reference session_pin;
     union {

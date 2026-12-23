@@ -7,7 +7,7 @@
 
 enum {
     GET_PARAMETERS = 0x6c, POWER_ON = 0x62, POWER_OFF = 0x63, SLOT_STATUS = 0x65,
-    XFR_BLOCK = 0x6f, RESET_PARAMETERS = 0x6d, SET_PARAMETERS = 0x61,
+    XFR_BLOCK = CCID_CMD_XFR_BLOCK, RESET_PARAMETERS = 0x6d, SET_PARAMETERS = 0x61,
     DATA_BLOCK = 0x80, SLOT_RESPONSE = 0x81, PARAMETERS = 0x82,
     ACTIVE = 0, INACTIVE = 1, MISSING = 2
 };
@@ -84,6 +84,18 @@ size_t bluekey_ccid_abort_reply(const uint8_t *input, bool malformed, bool power
                 (match ? 0 : BLUEKEY_CCID_STATUS_COMMAND_FAILED_FLAG);
     output[8] = input[5] ? BLUEKEY_CCID_ERR_INVALID_SLOT : match ? 0 : 0xff; /* CMD_ABORTED */
     if (output[0] == SLOT_RESPONSE && !powered) output[9] = 1;
+    return CCID_HEADER_BYTES;
+}
+
+size_t bluekey_ccid_time_extension(uint8_t slot, uint8_t sequence, uint8_t *output, size_t capacity)
+{
+    if (capacity < CCID_HEADER_BYTES) return 0;
+    mbedtls_platform_zeroize(output, CCID_HEADER_BYTES);
+    output[0] = DATA_BLOCK;
+    output[5] = slot;
+    output[6] = sequence;
+    output[7] = 0x80; /* bmICCStatus=0 (active), bmCommandStatus=2 (time extension) */
+    output[8] = 0x01; /* bError=1 (1x BWT) */
     return CCID_HEADER_BYTES;
 }
 

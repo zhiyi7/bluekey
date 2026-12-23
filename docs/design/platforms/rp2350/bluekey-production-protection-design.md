@@ -44,13 +44,45 @@ PIV、OpenPGP、U2F 和 YubiOTP 的敏感对象使用各自范围的认证加密
 入口总表见 [固件构建与 SDK 配置](../firmware-build.md)。本板使用 Pico SDK 的 Release 配置，不加载 ESP-IDF 的 `sdkconfig.defaults`；所有带夹具的构建必须用不同的输出目录。
 
 - 签名使用项目的 secp256k1 密钥；验签公钥和签名私钥分别通过 `BLUEKEY_RP2350_SIGNING_PUBKEY`、`BLUEKEY_RP2350_SIGNING_KEY` 指定（私钥支持文件路径或 `-` 走 `stdin` 管道，详见[签名密钥配置](../firmware-build.md#签名密钥配置)），私钥不进入固件也不提交到仓库。
-- 日常入口是 `tools/bluekey_device.py --board rp2350`。无默认步骤。若要依次检查 SDK、读配置、编译、签名和验签，显式传 `--only sdk-check,config,build,sign,verify`，该序列不接板。[命令与参数快查](../firmware-build.md#命令与参数快查)列出所有日常步骤。默认使用 `firmware/build/rp2350-deps/` 下已准备的 SDK 和工具；如 CMake/Ninja 在已有 venv 内，先把其 `bin` 加到 `PATH`。
+- 日常入口是 `tools/bluekey_device.py --board rp2350`。无默认步骤。若要依次检查 SDK、读配置、编译、签名和验签，显式传 `--only sdk-check,config,build,sign,verify`，该序列不接板。[命令与参数快查](../firmware-build.md#命令与参数快查)列出所有日常步骤。默认使用 `firmware/build/rp2350-deps/` 下已准备的 SDK 和工具；macOS 使用既有本地工具链时见下方环境准备。
   - **只编译**：`--only build`。夹具用对应的 `--ccid-fixture`、`--oath-fixture`、`--piv-fixture` 或 `--openpgp-fixture`，并指定单独的 `--build-dir`。追加 `--disable-usb-bootsel` 可移除应用内切 BOOTSEL 命令。
   - **签名和验签**：`--only sign,verify`。重编后旧签名清单失效；签名工具生成的临时摘要描述文件只在宿主机校验，不发送给板子。
   - **只读板信息**：`--only device-info --serial <16位ROM序列号>`，验证 ROM 身份和 Flash 容量。
   - **刷写并重启**：`--only flash,reboot --serial <16位ROM序列号> --application-serial <8位应用序列号>`。已在 BOOTSEL 时省略应用序列号。刷写会核对签名产物、前后只读 OTP 和 Flash 写入，保留后 1 或 3 MiB Vault；省略 `reboot` 则留在 BOOTSEL；可以单独 `--only reboot --serial <16位ROM序列号>` 用 PICOBOOT 重启，`--application-serial` 可验证启动。确认仍留在 BOOTSEL 时才松开 BOOT 并按 RESET。
   - **单独清库**：`--only erase-data --serial <16位ROM序列号> --confirm-erase-user-data`，只擦后 1 或 3 MiB，核对读回，不改应用或 OTP，不重启。
-- **回归**：`python3 tools/bluekey_regression.py --only rp-security-host,rp-ccid-host`；PIV、OpenPGP、OTP 槽和 U2F 报文用 `--only host`。实机 U2F 注册与签名用 `--only usb-fido -- --serial <应用序列号> --u2f-touch`。
+- **回归**：`python3 tools/bluekey_regression.py --only rp-oath-host,rp-ccid-host,rp-security-host`；PIV、OpenPGP、OTP 槽和 U2F 报文用 `--only host`。实机 U2F 注册与签名用 `--only usb-fido -- --serial <应用序列号> --u2f-touch`。
+
+### macOS 已有本地工具链：构建和无板验收
+
+从仓库根目录执行。首次安装 SDK 源码及子模块仍使用 `--only sdk-install`；工具链已准备好时不必重新安装。RP2350 构建同时涉及 ARM 目标编译及宿主机工具的编译，宿主机的 CMake、Ninja、Python 和 macOS SDK 也必须可用。下面是使用既有 `firmware/build/rp2350-deps/` 布局的命令；系统安装的工具可按总表使用，无须建立相同目录。
+
+```sh
+deps="$PWD/firmware/build/rp2350-deps"
+py="$deps/venv/bin/python3"
+export PATH="$deps/arm/bin:$deps/venv/bin:$deps/picotool-build/picotool:$PATH"
+# 仅在宿主机默认 SDK 与当前链接器不兼容时选择已安装的兼容 SDK。
+# macOS 27.3 / CLT 26.5 的已验证组合：
+export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk
+test -d "$SDKROOT"
+cmake --version
+ninja --version
+"$py" -c 'import jsonschema'
+"$deps/picotool-native/picotool" help seal
+"$py" tools/bluekey_device.py --board rp2350 --flash-mib 4 \
+  --picotool "$deps/picotool-native/picotool" --only sdk-check,build
+"$py" tools/bluekey_regression.py \
+  --only boundaries,bindings,python,web,host,rp-oath-host,rp-ccid-host,rp-security-host
+```
+
+只验收编译而不发布产物时，给构建入口加 `--build-dir <独立输出目录>`；2 MiB 板改用 `--flash-mib 2`。上面的步骤不签名、不刷写、不接触设备或 OTP。需要签名及验签时才另外按前文选择步骤。
+
+常见本机环境问题的固定处理：
+
+- 仓库重命名或移动后，venv 的 CMake 等启动脚本可能还引用旧路径（bad interpreter）。修复或重新生成 venv 的入口脚本，再用 `cmake --version` 验证；仅需临时绕过 CMake 启动脚本时，也可把 `$("$py" -c 'import cmake; print(cmake.CMAKE_BIN_DIR)')` 放在 PATH 前面。不必重建整个 SDK 或试多个 Python 路径。
+- `picotoolConfig.cmake` 引用的 `picotoolTargets.cmake` 缺失时，Pico SDK 的 CMake 查找不能使用只有 CLI 的目录。让包含完整 CMake 导出配置的 `picotool-build/picotool` 优先于 CLI 目录；保留支持签名和 USB 的 `picotool-native/picotool` 给设备脚本的 `--picotool`，两者用途不同。
+- 宿主机编译 pioasm 等工具出现 `tapi error: malformed file` 时，检查选用的 macOS SDK 与链接器是否匹配。只为此次命令指定兼容的 `SDKROOT`，不要改变系统默认 SDK。上面的 26.5 路径是已验证的 CLT SDK；若本机未安装，应选实际存在的兼容 SDK。
+- TF-PSA-Crypto 的安全专项需要 `jsonschema`；用同一个已装依赖的 venv Python 启动脚本（CMake 由脚本显式收到该 Python 路径），不要用其他 Python 路径反复重试。缺依赖则在该环境安装，再跑失败组。
+- 正常成功只核对步骤退出码和必要产物；失败时阅读对应失败日志的首个根因，修正后只重跑失败步骤。完整构建由脚本负责，每次从新临时目录开始。
 
 ## 6. 实机开通门槛
 

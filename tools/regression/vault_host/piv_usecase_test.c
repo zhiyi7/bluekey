@@ -6,6 +6,7 @@
 #include "hal/vault_storage_private.h"
 #include "hal/random.h"
 #include "record/record_utils.h"
+#include "record/piv_record.h"
 #include "usecase/piv.h"
 #include <assert.h>
 #include <stdio.h>
@@ -72,9 +73,13 @@ bluekey_result record_read_exact(const char *p, const vault_item_key *k, uint8_t
 }
 bluekey_result record_next_filename(const char *path, vault_namespace_cursor *cursor, vault_item_filename *out)
 {
-    assert(!strcmp(path,"piv")); (void)cursor;
-    for (int i = 0; i < 16; ++i)
-        if (!strncmp(rows[i].name,"piv/",4)) { strcpy(out->text, rows[i].name+4); return BLUEKEY_OK; }
+    assert(!strcmp(path,"piv"));
+    for (int i = cursor->batch_at; i < 16; ++i)
+        if (!strncmp(rows[i].name,"piv/",4)) {
+            cursor->batch_at = i + 1;
+            strcpy(out->text, rows[i].name+4);
+            return BLUEKEY_OK;
+        }
     return BLUEKEY_CURSOR_END;
 }
 bluekey_result random_bytes(void *out, size_t n) { memset(out, 0x55, n); return BLUEKEY_OK; }
@@ -94,11 +99,25 @@ bluekey_result bluekey_p256_key_public(const bluekey_p256_key *key, uint8_t out[
 void bluekey_p256_key_clear(bluekey_p256_key *k) { k->opaque = 0; }
 bluekey_result bluekey_p256_key_sign_hash(const bluekey_p256_key *key, const uint8_t d[32], uint8_t out[64])
 { assert(key->opaque && d); memset(out,1,64); return BLUEKEY_OK; }
+bluekey_result bluekey_p256_key_sign_message(const bluekey_p256_key *key, const uint8_t *m, size_t n, uint8_t out[64])
+{ assert(key->opaque && m && n); memset(out,3,64); return BLUEKEY_OK; }
 bluekey_result bluekey_p256_key_agree(const bluekey_p256_key *key, const uint8_t p[65], uint8_t out[32])
 { assert(key->opaque && p[0] == 4); memset(out,2,32); return BLUEKEY_OK; }
+bluekey_result bluekey_ed25519_generate(uint8_t seed[32], uint8_t pub[32])
+{ memset(seed, 0x11, 32); memset(pub, 0x22, 32); return BLUEKEY_OK; }
+bluekey_result bluekey_ed25519_public_key(const uint8_t seed[32], uint8_t pub[32])
+{ (void)seed; memset(pub, 0x22, 32); return BLUEKEY_OK; }
+bluekey_result bluekey_ed25519_sign(const uint8_t seed[32], const uint8_t *m, size_t n, uint8_t sig[64])
+{ (void)seed; (void)m; (void)n; memset(sig, 0x33, 64); return BLUEKEY_OK; }
+bluekey_result bluekey_x25519_generate(uint8_t scalar[32], uint8_t pub[32])
+{ memset(scalar, 0x44, 32); memset(pub, 0x55, 32); return BLUEKEY_OK; }
+bluekey_result bluekey_x25519_public_key(const uint8_t scalar[32], uint8_t pub[32])
+{ (void)scalar; memset(pub, 0x55, 32); return BLUEKEY_OK; }
+bluekey_result bluekey_x25519_agree(const uint8_t scalar[32], const uint8_t peer[32], uint8_t out[32])
+{ (void)scalar; (void)peer; memset(out, 0x66, 32); return BLUEKEY_OK; }
 int mbedtls_ct_memcmp(const void *a, const void *b, size_t n) { return memcmp(a,b,n); }
 void mbedtls_platform_zeroize(void *data, size_t n) { memset(data,0,n); }
-static uint8_t buffer[256];
+static uint8_t buffer[1024];
 static unsigned command(uint8_t ins,uint8_t p1,uint8_t p2,const uint8_t *data,size_t length)
 {
     const smartcard_apdu req = {.command=ins,.p1=p1,.p2=p2,.data=data,.length=length};
@@ -112,6 +131,13 @@ int main(void)
     assert(command(0xcb,0x3f,0xff,printed,sizeof(printed))==0x6982);
     assert(command(0x20,0,0x80,NULL,0)==0x63c3);
     assert(command(0x20,0,0x80,bad,8)==0x63c2);
+    int state = locate("state/piv_state");
+    assert(state >= 0 && rows[state].size == 56);
+    rows[state].size = 54;
+    rows[state].data[0] = 1;
+    piv_storage_state migrated;
+    assert(piv_state_find_unique(&migrated) == BLUEKEY_OK && migrated.pin_retries == 2 &&
+           migrated.pin_max_retries == 3 && migrated.puk_max_retries == 3 && !memcmp(migrated.pin, pin, 8));
     usb_ccid_piv_reset();
     assert(command(0x20,0,0x80,NULL,0)==0x63c2);
     assert(command(0x20,0,0x80,pin,8)==0x9000);
@@ -167,5 +193,83 @@ int main(void)
     assert(command(0xfb,0,0,NULL,0)==0x9000);
     assert(command(0xf7,0,0x9c,NULL,0)==0x6a88);
     assert(command(0x20,0,0x80,pin,8)==0x9000);
-    puts("PASS PIV APDU, typed Record, independent durable retries, one-use management witness, PIN policy, move/delete and reset");
+
+    /* Ed25519 / X25519 generation, auth, metadata, attestation 0xF9, SET PIN RETRIES 0xFA. */
+    assert(command(0x87,0x0a,0x9b,begin,sizeof(begin))==0x9000);
+    memcpy(finish+4, buffer+4, 16);
+    assert(command(0x87,0x0a,0x9b,finish,sizeof(finish))==0x9000);
+    const uint8_t gen_ed[] = {0xac, 3, 0x80, 1, 0xe0};
+    const uint8_t gen_x[] = {0xac, 3, 0x80, 1, 0xe1};
+    assert(command(0x47,0,0x9a,gen_ed,sizeof(gen_ed))==0x9000 && buffer[4]==32 && buffer[5]==0x22);
+    assert(command(0xf7,0,0x9a,NULL,0)==0x9000 && buffer[2]==0xe0 && buffer[13]==32);
+    const uint8_t sign_ed[10] = {0x7c, 8, 0x82, 0, 0x81, 4, 't','e','s','t'};
+    assert(command(0x87,0xe0,0x9a,sign_ed,sizeof(sign_ed))==0x9000 && buffer[3]==64 && buffer[4]==0x33);
+    assert(command(0x47,0,0x9d,gen_x,sizeof(gen_x))==0x9000 && buffer[4]==32 && buffer[5]==0x55);
+    assert(command(0xf7,0,0x9d,NULL,0)==0x9000 && buffer[2]==0xe1 && buffer[13]==32);
+    const uint8_t agree_x[38] = {0x7c, 36, 0x82, 0, 0x85, 32, 9};
+    assert(command(0x87,0xe1,0x9d,agree_x,sizeof(agree_x))==0x9000 && buffer[3]==32 && buffer[4]==0x66);
+    assert(command(0x87,0x11,0x9d,agree_x,sizeof(agree_x))==0x6a80);
+    uint8_t imported[34] = {7, 32, 1};
+    assert(command(0xfe,0xe0,0x9c,imported,sizeof(imported)) == 0x9000);
+    assert(command(0xf9,0x9c,0,NULL,0) == 0x6982 && locate("piv/keyf9") < 0);
+    assert(command(0xfe,0xe1,0x82,imported,sizeof(imported)) == 0x6a80);
+    imported[0] = 8;
+    assert(command(0xfe,0xe1,0x82,imported,sizeof(imported)) == 0x9000);
+    assert(command(0xf9,0x82,0,NULL,0) == 0x6982);
+    imported[1] = 31;
+    assert(command(0xfe,0xe1,0x82,imported,33) == 0x6a80);
+    imported[0] = 6;
+    assert(command(0xfe,0xe0,0x9c,imported,33) == 0x6a80);
+    assert(command(0xfe,0x11,0x9c,imported,33) == 0x9000);
+    assert(command(0xf9,0x9c,0,NULL,0) == 0x6982);
+    fail_write = "piv/certf9";
+    assert(command(0xf9,0x9a,0,NULL,0) == 0x6581);
+    fail_write = NULL;
+    assert(locate("piv/keyf9") >= 0 && vault_delete_item("piv/certf9") == BLUEKEY_OK);
+    /* PIV Attestation (0xF9) generates 0xF9 cert lazily and returns a DER X.509 certificate. */
+    assert(command(0xf9,0x9a,0,NULL,0)==0x9000 && buffer[0]==0x30);
+    const uint8_t att_obj[] = {0x5c, 3, 0x5f, 0xff, 1};
+    assert(command(0xcb,0x3f,0xff,att_obj,sizeof(att_obj))==0x9000 && buffer[0]==0x53);
+    /* Reject a non-signing issuer before decoding the payload or replacing the identity. */
+    const uint8_t x_import[34] = {8, 32, 1};
+    const int issuer = locate("piv/keyf9"), cert_f9 = locate("piv/certf9");
+    assert(issuer >= 0 && cert_f9 >= 0);
+    uint8_t old_key[sizeof(rows[0].data)], old_cert[sizeof(rows[0].data)];
+    const size_t key_len = rows[issuer].size, cert_len = rows[cert_f9].size;
+    memcpy(old_key, rows[issuer].data, key_len);
+    memcpy(old_cert, rows[cert_f9].data, cert_len);
+    assert(command(0xfe,0xe1,0xf9,x_import,sizeof(x_import)) == 0x6a86);
+    assert(command(0xfe,0xe1,0xf9,NULL,0) == 0x6a86);
+    assert(bluekey_piv_import(0xf9,0xe1,0,0,x_import + 2) == BLUEKEY_ERR_INVALID_ARGUMENT);
+    assert(rows[issuer].size == key_len && !memcmp(old_key, rows[issuer].data, key_len));
+    assert(rows[cert_f9].size == cert_len && !memcmp(old_cert, rows[cert_f9].data, cert_len));
+    assert(command(0x87,0x11,0xf9,sign,sizeof(sign)) == 0x6a86);
+    assert(command(0x87,0xe1,0xf9,agree_x,sizeof(agree_x)) == 0x6a86);
+    assert(command(0xf6,0xff,0xf9,NULL,0) == 0x6a86);
+    assert(command(0x47,0,0xf9,gen,sizeof(gen)) == 0x6a86);
+    bluekey_piv_key_use denied;
+    assert(bluekey_piv_prepare_key_use(0xf9,0x11,false,&denied) == BLUEKEY_ERR_INVALID_ARGUMENT);
+    assert(bluekey_piv_prepare_key_use(0xf9,0x11,true,&denied) == BLUEKEY_ERR_INVALID_ARGUMENT);
+    /* SET PIN RETRIES (0xFA): requires admin + PIN, updates max retries and resets PIN/PUK to defaults. */
+    assert(command(0xfa,20,255,NULL,0) == 0x9000);
+    assert(command(0x20,0,0x80,NULL,0) == 0x63cf);
+    for (unsigned left = 19; left >= 15; --left)
+        assert(command(0x20,0,0x80,bad,8) == 0x63cf);
+    assert(command(0x20,0,0x80,bad,8) == 0x63ce);
+    assert(command(0xf7,0,0x80,NULL,0) == 0x9000 && buffer[5] == 20 && buffer[6] == 14);
+    assert(command(0x24,0,0x81,bad,16) == 0x63cf);
+    assert(command(0xf7,0,0x81,NULL,0) == 0x9000 && buffer[5] == 255 && buffer[6] == 254);
+    assert(command(0x20,0,0x80,pin,8) == 0x9000);
+    assert(command(0xf7,0,0x80,NULL,0) == 0x9000 && buffer[5] == 20 && buffer[6] == 20);
+    assert(command(0xfa,5,7,NULL,0)==0x9000);
+    assert(command(0xf7,0,0x80,NULL,0)==0x9000 && buffer[5]==5 && buffer[6]==5);
+    assert(command(0xf7,0,0x81,NULL,0)==0x9000 && buffer[5]==7 && buffer[6]==7);
+    assert(command(0x20,0,0x80,bad,8)==0x63c4);
+    assert(command(0x20,0,0x80,pin,8)==0x9000);
+    for (unsigned i = 0; i < 5; ++i) assert(command(0x20,0,0x80,bad,8) == 0x63c4 - i);
+    for (unsigned i = 0; i < 7; ++i) assert(command(0x24,0,0x81,bad,16) == 0x63c6 - i);
+    assert(command(0xfb,0,0,NULL,0) == 0x9000);
+    assert(locate("piv/keyf9") >= 0 && locate("piv/certf9") >= 0 && locate("piv/key9a") < 0);
+    assert(piv_records_clear() == BLUEKEY_OK && locate("piv/keyf9") < 0 && locate("piv/certf9") < 0);
+    puts("PASS PIV APDU, typed Record, independent durable retries, Ed25519/X25519, attestation 0xF9, SET PIN RETRIES 0xFA, move/delete and reset");
 }

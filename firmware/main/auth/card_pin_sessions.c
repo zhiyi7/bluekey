@@ -12,6 +12,8 @@ static struct {
 } piv;
 
 static unsigned openpgp_grants;
+static uint32_t openpgp_epoch;
+static int64_t openpgp_touch_cached_until;
 
 void bluekey_piv_session_reset(void)
 {
@@ -59,7 +61,16 @@ bluekey_piv_witness_result bluekey_piv_finish_witness(const uint8_t *proof, cons
     return BLUEKEY_OK;
 }
 
-void bluekey_openpgp_session_reset(void) { openpgp_grants = 0; }
+void bluekey_openpgp_session_reset(void)
+{
+    openpgp_grants = 0;
+    openpgp_touch_cached_until = 0;
+    ++openpgp_epoch;
+}
+
+uint32_t bluekey_openpgp_session_epoch(void) { return openpgp_epoch; }
+bool bluekey_openpgp_touch_cached(int64_t now) { return openpgp_touch_cached_until && now < openpgp_touch_cached_until; }
+void bluekey_openpgp_cache_touch(int64_t now) { openpgp_touch_cached_until = now + INT64_C(15000000); }
 
 bool bluekey_openpgp_pin_granted(bluekey_openpgp_grant grant)
 {

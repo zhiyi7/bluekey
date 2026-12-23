@@ -9,7 +9,7 @@ set(ppuat_sources
     auth/autofill_selection.c auth/item_view_grants.c auth/oath_session.c
     auth/private_session.c auth/private_management.c
     protocol/private_record.c protocol/private_fragments.c
-    common/public_suffix.c
+    common/public_suffix.c common/piv_certificate.c usecase/piv.c
     protocol/fido_cbor.c protocol/client_pin.c protocol/ctap_wire.c
     protocol/cbor.c protocol/private_autofill.c protocol/private_message.c
     usecase/fido.c usecase/pin_vault.c usecase/device_reset.c
@@ -27,6 +27,8 @@ add_executable(bluekey_ctap_ppuat_host
     "${ppuat_main}/../platform/common/crypto_psa.c"
     "${ppuat_main}/../platform/esp-idf/protection_bonds_nvs.c"
     ${BLUEKEY_HOST_BOARD_GPIO} ${BLUEKEY_HOST_BOARD_STORAGE} ${BLUEKEY_HOST_BOARD_SECURITY})
+include("${ppuat_main}/../cmake/curve25519.cmake")
+bluekey_add_curve25519(bluekey_ctap_ppuat_host "${ppuat_main}")
 target_include_directories(bluekey_ctap_ppuat_host PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/include" "${ppuat_main}" "${ppuat_main}/../boards"
     "${BLUEKEY_HOST_BOARD_DIR}"

@@ -1,5 +1,6 @@
 #include "usecase/openpgp.h"
 #include "hal/crypto.h"
+#include "hal/curve25519.h"
 #include "record/pgp_record.h"
 #include "mbedtls/constant_time.h"
 #include "mbedtls/platform_util.h"
@@ -168,10 +169,23 @@ static void read_objects(pgp_storage_state *state, openpgp_public_state *out)
     memcpy(out->login, state->login, state->login_length);
     for (unsigned role = 0; role < OPENPGP_ROLE_COUNT; ++role) {
         const pgp_key_role_state *key = role_state(state, role);
-        out->has_key[role] = key->present;
+        out->key_origin[role] = key->origin;
+        out->algorithm[role] = key->algorithm;
+        out->uif[role] = key->uif;
         memcpy(out->fingerprint[role], key->fingerprint, sizeof(key->fingerprint));
         memcpy(out->timestamp[role], key->timestamp, sizeof(key->timestamp));
     }
+}
+
+static openpgp_outcome replace_key(pgp_storage_state *state, openpgp_role role,
+    pgp_key_role_state *slot, pgp_key_origin origin)
+{
+    slot->origin = origin;
+    if (origin == PGP_KEY_ABSENT) mbedtls_platform_zeroize(slot->scalar, sizeof(slot->scalar));
+    memset(slot->fingerprint, 0, sizeof(slot->fingerprint));
+    memset(slot->timestamp, 0, sizeof(slot->timestamp));
+    if (role == OPENPGP_SIGNATURE) state->signatures = 0;
+    return save(state);
 }
 
 static openpgp_outcome write_objects(pgp_storage_state *state, const openpgp_request *request, bool admin_granted)
@@ -212,7 +226,22 @@ static openpgp_outcome write_objects(pgp_storage_state *state, const openpgp_req
         target = state->reset_code; target_length = &state->reset_code_length; capacity = sizeof(state->reset_code);
         state->reset_code_retries = length ? 3 : 0;
         break;
-    case OPENPGP_FIELD_CURRENT_ALGORITHM: return OPENPGP_OK;
+    case OPENPGP_FIELD_ALGORITHM: {
+        pgp_key_role_state *key = role_state(state, request->role);
+        if (!key || length != 1) return OPENPGP_BAD_DATA;
+        const uint8_t next_alg = *value;
+        if (!pgp_algorithm_allowed(next_alg, request->role == OPENPGP_DECRYPTION)) return OPENPGP_BAD_DATA;
+        if (key->algorithm == next_alg) return OPENPGP_OK;
+        key->algorithm = next_alg;
+        return replace_key(state, request->role, key, PGP_KEY_ABSENT);
+    }
+    case OPENPGP_FIELD_UIF: {
+        pgp_key_role_state *key = role_state(state, request->role);
+        if (!key || length != 1 || *value > 4) return OPENPGP_BAD_DATA;
+        if (key->uif == 2 || key->uif == 4) return OPENPGP_WRONG_STATE;
+        key->uif = *value;
+        return save(state);
+    }
     default: return OPENPGP_NOT_FOUND;
     }
     if (length > capacity) return OPENPGP_BAD_LENGTH;
@@ -223,25 +252,75 @@ static openpgp_outcome write_objects(pgp_storage_state *state, const openpgp_req
 }
 
 static openpgp_outcome public_key(pgp_storage_state *state, openpgp_role role, bool generate,
-    bool admin_granted, uint8_t output[65])
+    bool admin_granted, size_t capacity, openpgp_response *out)
 {
     pgp_key_role_state *slot = role_state(state, role);
     if (!slot) return OPENPGP_BAD_DATA;
+    if (generate && !admin_granted) return OPENPGP_PIN_REQUIRED;
+    if (capacity < (slot->algorithm == PGP_ALG_P256 ? 65u : 32u)) return OPENPGP_BAD_LENGTH;
     if (generate) {
-        if (!admin_granted) return OPENPGP_PIN_REQUIRED;
-        if (bluekey_p256_generate(slot->scalar, output) != BLUEKEY_OK) return OPENPGP_STORAGE_FAILURE;
-        slot->present = true;
-        memset(slot->fingerprint, 0, sizeof(slot->fingerprint));
-        memset(slot->timestamp, 0, sizeof(slot->timestamp));
-        if (role == OPENPGP_SIGNATURE) state->signatures = 0;
-        return save(state);
+        bluekey_result rc;
+        if (slot->algorithm == PGP_ALG_ED25519) {
+            rc = bluekey_ed25519_generate(slot->scalar, out->data.key);
+            out->key_length = 32;
+        } else if (slot->algorithm == PGP_ALG_X25519) {
+            rc = bluekey_x25519_generate(slot->scalar, out->data.key);
+            out->key_length = 32;
+        } else {
+            rc = bluekey_p256_generate(slot->scalar, out->data.key);
+            out->key_length = 65;
+        }
+        if (rc != BLUEKEY_OK) return OPENPGP_STORAGE_FAILURE;
+        return replace_key(state, role, slot, PGP_KEY_GENERATED);
     }
-    if (!slot->present) return OPENPGP_NOT_FOUND;
+    if (!slot->origin) return OPENPGP_NOT_FOUND;
+    if (slot->algorithm == PGP_ALG_ED25519) {
+        out->key_length = 32;
+        return bluekey_ed25519_public_key(slot->scalar, out->data.key) == BLUEKEY_OK ?
+            OPENPGP_OK : OPENPGP_STORAGE_FAILURE;
+    }
+    if (slot->algorithm == PGP_ALG_X25519) {
+        out->key_length = 32;
+        return bluekey_x25519_public_key(slot->scalar, out->data.key) == BLUEKEY_OK ?
+            OPENPGP_OK : OPENPGP_STORAGE_FAILURE;
+    }
+    out->key_length = 65;
     bluekey_p256_key key = {0};
     const bool okay = !bluekey_p256_key_import(&key, role == OPENPGP_DECRYPTION ? BK_P256_DERIVE : BK_P256_SIGN_HASH,
-        slot->scalar, sizeof(slot->scalar)) && !bluekey_p256_key_public(&key, output);
+        slot->scalar, sizeof(slot->scalar)) && !bluekey_p256_key_public(&key, out->data.key);
     bluekey_p256_key_clear(&key);
     return okay ? OPENPGP_OK : OPENPGP_STORAGE_FAILURE;
+}
+
+static openpgp_outcome import_key(pgp_storage_state *state, const openpgp_request *request, bool admin_granted)
+{
+    if (!admin_granted) return OPENPGP_PIN_REQUIRED;
+    pgp_key_role_state *slot = role_state(state, request->role);
+    if (!slot) return OPENPGP_BAD_DATA;
+    if (slot->algorithm == PGP_ALG_ED25519) {
+        if (request->length != 32) return OPENPGP_BAD_DATA;
+        memcpy(slot->scalar, request->value, 32);
+    } else if (slot->algorithm == PGP_ALG_X25519) {
+        if (request->length != 32) return OPENPGP_BAD_DATA;
+        /* OpenPGP Card 3.4 encodes Cv25519 private keys in big-endian; RFC 7748 uses little-endian. */
+        for (size_t i = 0; i < 32; ++i) slot->scalar[i] = request->value[31 - i];
+    } else {
+        if (!request->length || request->length > 32) return OPENPGP_BAD_DATA;
+        uint8_t scalar[32] = {0};
+        memcpy(scalar + 32 - request->length, request->value, request->length);
+        bluekey_p256_key test = {0};
+        const bool valid = !bluekey_p256_key_import(&test,
+            request->role == OPENPGP_DECRYPTION ? BK_P256_DERIVE : BK_P256_SIGN_HASH,
+            scalar, sizeof(scalar));
+        bluekey_p256_key_clear(&test);
+        if (!valid) {
+            mbedtls_platform_zeroize(scalar, sizeof(scalar));
+            return OPENPGP_BAD_DATA;
+        }
+        memcpy(slot->scalar, scalar, sizeof(scalar));
+        mbedtls_platform_zeroize(scalar, sizeof(scalar));
+    }
+    return replace_key(state, request->role, slot, PGP_KEY_IMPORTED);
 }
 
 static openpgp_outcome private_operation(pgp_storage_state *state, const openpgp_request *request,
@@ -252,19 +331,31 @@ static openpgp_outcome private_operation(pgp_storage_state *state, const openpgp
     if (sign ? !grants.signing : !grants.user) return OPENPGP_PIN_REQUIRED;
     pgp_key_role_state *slot = role_state(state, sign ? OPENPGP_SIGNATURE :
         agreement ? OPENPGP_DECRYPTION : OPENPGP_AUTHENTICATION);
-    if (!slot->present) return OPENPGP_NOT_FOUND;
-    if (request->length != (agreement ? 65u : 32u)) return agreement ? OPENPGP_BAD_DATA : OPENPGP_BAD_LENGTH;
-    if (sign && !state->pw1_valid_once) session_effect(out, OPENPGP_SESSION_REVOKE_PIN, OPENPGP_PIN_SIGN);
-    bluekey_p256_key key = {0};
-    if (bluekey_p256_key_import(&key, agreement ? BK_P256_DERIVE : BK_P256_SIGN_HASH,
-            slot->scalar, sizeof(slot->scalar))) {
+    if (!slot->origin) return OPENPGP_NOT_FOUND;
+    if (agreement && request->length != (slot->algorithm == PGP_ALG_X25519 ? 32u : 65u))
+        return OPENPGP_BAD_DATA;
+    if (!agreement && slot->algorithm == PGP_ALG_P256 && request->length != 32u)
+        return OPENPGP_BAD_LENGTH;
+    if (!grants.authorize || !grants.authorize(slot->uif, grants.epoch)) return OPENPGP_PIN_REQUIRED;
+
+    bool okay;
+    if (slot->algorithm == PGP_ALG_X25519) {
+        okay = bluekey_x25519_agree(slot->scalar, request->value, out->data.agreement) == BLUEKEY_OK;
+    } else if (slot->algorithm == PGP_ALG_ED25519) {
+        okay = bluekey_ed25519_sign(slot->scalar, request->value, request->length, out->data.signature) == BLUEKEY_OK;
+    } else {
+        bluekey_p256_key key = {0};
+        if (bluekey_p256_key_import(&key, agreement ? BK_P256_DERIVE : BK_P256_SIGN_HASH,
+                                    slot->scalar, sizeof(slot->scalar))) {
+            bluekey_p256_key_clear(&key);
+            return OPENPGP_NOT_FOUND;
+        }
+        okay = agreement ? !bluekey_p256_key_agree(&key, request->value, out->data.agreement) :
+                           !bluekey_p256_key_sign_hash(&key, request->value, out->data.signature);
         bluekey_p256_key_clear(&key);
-        return OPENPGP_NOT_FOUND;
     }
-    const bool okay = agreement ? !bluekey_p256_key_agree(&key, request->value, out->data.agreement) :
-        !bluekey_p256_key_sign_hash(&key, request->value, out->data.signature);
-    bluekey_p256_key_clear(&key);
     if (!okay) return agreement ? OPENPGP_BAD_DATA : OPENPGP_STORAGE_FAILURE;
+    if (sign && !state->pw1_valid_once) session_effect(out, OPENPGP_SESSION_REVOKE_PIN, OPENPGP_PIN_SIGN);
     if (sign && state->signatures < 0xffffff) {
         ++state->signatures;
         return save(state);
@@ -290,7 +381,9 @@ static openpgp_outcome run(pgp_storage_state *state, const openpgp_request *requ
     case OPENPGP_READ_OBJECTS: read_objects(state, &out->data.objects); return OPENPGP_OK;
     case OPENPGP_WRITE_OBJECT: return write_objects(state, request, grants.admin);
     case OPENPGP_READ_PUBLIC_KEY: case OPENPGP_GENERATE_KEY:
-        return public_key(state, request->role, request->operation == OPENPGP_GENERATE_KEY, grants.admin, out->data.key);
+        return public_key(state, request->role, request->operation == OPENPGP_GENERATE_KEY, grants.admin, request->public_key_capacity, out);
+    case OPENPGP_IMPORT_KEY:
+        return import_key(state, request, grants.admin);
     case OPENPGP_SIGN: case OPENPGP_AGREE: case OPENPGP_AUTHENTICATE: return private_operation(state, request, grants, out);
     case OPENPGP_TERMINATE:
         if (!grants.admin && (state->pw1_retries || state->pw3_retries))

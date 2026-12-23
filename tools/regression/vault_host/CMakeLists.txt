@@ -40,12 +40,14 @@ target_compile_definitions(bluekey_items_no_notes_host PRIVATE BLUEKEY_SECURE_NO
 add_executable(bluekey_piv_native_host piv_usecase_test.c
     ../../../firmware/main/protocol/piv_apdu.c ../../../firmware/main/protocol/card_key_wire.c
     ../../../firmware/main/protocol/ccid_apdu.c ../../../firmware/main/usecase/piv.c
+    ../../../firmware/main/common/piv_certificate.c
     ../../../firmware/main/record/piv_record.c ../../../firmware/main/auth/card_pin_sessions.c
     ../../../firmware/main/auth/piv_presence.c)
 add_executable(bluekey_openpgp_native_host openpgp_native_test.c
     ../../../firmware/main/protocol/ccid_apdu.c ../../../firmware/main/protocol/ccid_dispatch.c
     ../../../firmware/main/auth/ccid_access.c
     ../../../firmware/main/protocol/openpgp_apdu.c ../../../firmware/main/protocol/card_key_wire.c
+    ../../../firmware/main/auth/openpgp_presence.c
     ../../../firmware/main/usecase/openpgp.c ../../../firmware/main/record/pgp_record.c
     ../../../firmware/main/auth/card_pin_sessions.c)
 target_compile_definitions(bluekey_openpgp_native_host PRIVATE BLUEKEY_USB_OPENPGP=1)

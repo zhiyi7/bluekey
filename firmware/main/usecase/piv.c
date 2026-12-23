@@ -1,15 +1,35 @@
 #include "usecase/piv.h"
+#include "common/piv_certificate.h"
+#include "hal/random.h"
 #include "hal/crypto.h"
+#include "hal/curve25519.h"
 #include "record/piv_record.h"
 #include "mbedtls/constant_time.h"
 #include "mbedtls/platform_util.h"
 #include <stdlib.h>
 #include <string.h>
 
+enum { PIV_GENERATED = 1, PIV_IMPORTED = 2 };
+
 enum { SLOT_SIGN = 0x9c, SLOT_KEY = 0x9d, SLOT_CARD = 0x9e, RETIRED_FIRST = 0x82,
     RETIRED_LAST = 0x95, AES192 = 0x0a };
 
-bool bluekey_piv_slot_valid(uint8_t slot) { return piv_slot_id_valid(slot); }
+static bool piv_alg_valid(uint8_t alg)
+{
+    return alg == BLUEKEY_PIV_P256 || alg == BLUEKEY_PIV_ED25519 || alg == BLUEKEY_PIV_X25519;
+}
+
+bool bluekey_piv_import_allowed(uint8_t slot, uint8_t algorithm)
+{
+    if (slot == BLUEKEY_PIV_ATTESTATION)
+        return algorithm == BLUEKEY_PIV_P256 || algorithm == BLUEKEY_PIV_ED25519;
+    return piv_slot_id_valid(slot) && piv_alg_valid(algorithm);
+}
+
+bool bluekey_piv_application_slot(uint8_t slot)
+{
+    return slot != BLUEKEY_PIV_ATTESTATION && piv_slot_id_valid(slot);
+}
 
 bool bluekey_piv_key_management_slot(uint8_t slot)
 {
@@ -24,6 +44,7 @@ static bluekey_result state_read(piv_storage_state *out)
             .pin = {'1','2','3','4','5','6',0xff,0xff},
             .puk = {'1','2','3','4','5','6','7','8'},
             .pin_retries = BLUEKEY_PIV_MAX_RETRIES, .puk_retries = BLUEKEY_PIV_MAX_RETRIES,
+            .pin_max_retries = BLUEKEY_PIV_MAX_RETRIES, .puk_max_retries = BLUEKEY_PIV_MAX_RETRIES,
             .management_algorithm = AES192, .management_key_length = 24,
             .management_key = {1,2,3,4,5,6,7,8, 1,2,3,4,5,6,7,8, 1,2,3,4,5,6,7,8},
             .pin_default = true, .puk_default = true, .management_default = true
@@ -32,6 +53,8 @@ static bluekey_result state_read(piv_storage_state *out)
     }
     return rc;
 }
+
+static uint8_t max_retries(uint8_t value) { return value ? value : BLUEKEY_PIV_MAX_RETRIES; }
 
 static bluekey_piv_credential_result credential(bluekey_piv_credential_state state, uint8_t retries)
 {
@@ -43,6 +66,7 @@ bluekey_piv_credential_result bluekey_piv_verify(const uint8_t *pin, bool pin_gr
     piv_storage_state row = {0};
     bluekey_piv_credential_result result = credential(BLUEKEY_PIV_CREDENTIAL_STORAGE, 0);
     if (state_read(&row) != BLUEKEY_OK) goto done;
+    const uint8_t pin_max = max_retries(row.pin_max_retries);
     if (!pin) {
         result = credential(pin_granted ? BLUEKEY_PIV_CREDENTIAL_OK :
             BLUEKEY_PIV_CREDENTIAL_RETRY, row.pin_retries);
@@ -54,8 +78,8 @@ bluekey_piv_credential_result bluekey_piv_verify(const uint8_t *pin, bool pin_gr
             result = credential(BLUEKEY_PIV_CREDENTIAL_RETRY, row.pin_retries);
         result.pin_effect = BLUEKEY_PIV_PIN_GRANT_DROP;
     } else {
-        if (row.pin_retries != BLUEKEY_PIV_MAX_RETRIES) {
-            row.pin_retries = BLUEKEY_PIV_MAX_RETRIES;
+        if (row.pin_retries != pin_max) {
+            row.pin_retries = pin_max;
             if (piv_state_upsert(&row) != BLUEKEY_OK) goto done;
         }
         result = credential(BLUEKEY_PIV_CREDENTIAL_OK, row.pin_retries);
@@ -73,6 +97,7 @@ static bluekey_piv_credential_result change_credential(bool puk, bool unblock,
     bluekey_piv_credential_result result = credential(BLUEKEY_PIV_CREDENTIAL_STORAGE, 0);
     if (!old_value || !next || state_read(&row) != BLUEKEY_OK) goto done;
     uint8_t *retries = puk ? &row.puk_retries : &row.pin_retries;
+    const uint8_t limit = max_retries(puk ? row.puk_max_retries : row.pin_max_retries);
     uint8_t *value = puk ? row.puk : row.pin;
     if (!*retries) { result = credential(BLUEKEY_PIV_CREDENTIAL_BLOCKED, 0); goto done; }
     if (mbedtls_ct_memcmp(old_value, value, 8)) {
@@ -82,10 +107,10 @@ static bluekey_piv_credential_result change_credential(bool puk, bool unblock,
         if (!puk) result.pin_effect = BLUEKEY_PIV_PIN_GRANT_DROP;
         goto done;
     }
-    *retries = BLUEKEY_PIV_MAX_RETRIES;
+    *retries = limit;
     memcpy(unblock ? row.pin : value, next, 8);
     if (!puk || unblock) {
-        row.pin_retries = BLUEKEY_PIV_MAX_RETRIES;
+        row.pin_retries = max_retries(row.pin_max_retries);
         row.pin_default = false;
     } else row.puk_default = false;
     if (piv_state_upsert(&row) == BLUEKEY_OK) {
@@ -103,6 +128,28 @@ bluekey_piv_credential_result bluekey_piv_change(bool puk, const uint8_t old_val
 bluekey_piv_credential_result bluekey_piv_unblock(const uint8_t puk[8], const uint8_t pin[8])
 { return change_credential(true, true, puk, pin); }
 
+bluekey_result bluekey_piv_set_pin_retries(uint8_t pin_retries, uint8_t puk_retries)
+{
+    if (!pin_retries || !puk_retries) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    piv_storage_state row = {0};
+    bluekey_result rc = state_read(&row);
+    if (rc == BLUEKEY_OK) {
+        static const uint8_t default_pin[8] = {'1','2','3','4','5','6',0xff,0xff};
+        static const uint8_t default_puk[8] = {'1','2','3','4','5','6','7','8'};
+        memcpy(row.pin, default_pin, sizeof(row.pin));
+        memcpy(row.puk, default_puk, sizeof(row.puk));
+        row.pin_max_retries = pin_retries;
+        row.puk_max_retries = puk_retries;
+        row.pin_retries = pin_retries;
+        row.puk_retries = puk_retries;
+        row.pin_default = true;
+        row.puk_default = true;
+        rc = piv_state_upsert(&row);
+    }
+    mbedtls_platform_zeroize(&row, sizeof(row));
+    return rc;
+}
+
 static uint8_t pin_policy(uint8_t slot, uint8_t policy)
 {
     if (policy >= BLUEKEY_PIV_PIN_NEVER && policy <= BLUEKEY_PIV_PIN_ALWAYS) return policy;
@@ -112,21 +159,36 @@ static uint8_t pin_policy(uint8_t slot, uint8_t policy)
 static uint8_t touch_policy(uint8_t policy)
 { return policy >= BLUEKEY_PIV_TOUCH_NEVER && policy <= BLUEKEY_PIV_TOUCH_CACHED ? policy : BLUEKEY_PIV_TOUCH_NEVER; }
 
-static bluekey_result read_key(uint8_t slot, bool agreement, piv_slot_policy *policy, bluekey_p256_key *key)
+static bluekey_result read_slot_blob(uint8_t slot, piv_slot_key *blob, piv_slot_policy *policy)
 {
     vault_item_key record_key = {0};
     const vault_record_context ctx = {.record_key = &record_key};
-    piv_slot_key blob = {0};
     bluekey_result rc = piv_record_open(&record_key);
-    if (rc == BLUEKEY_OK) rc = piv_slot_key_find_unique(&ctx, slot, &blob, policy);
-    if (rc == BLUEKEY_OK) {
-        if (blob.algorithm != BLUEKEY_PIV_P256 || blob.length != sizeof(blob.bytes))
-            rc = BLUEKEY_ERR_RECORD_FORMAT_INVALID;
-        else rc = bluekey_crypto_result(bluekey_p256_key_import(key,
-            agreement ? BK_P256_DERIVE : BK_P256_SIGN_HASH, blob.bytes, sizeof(blob.bytes)));
-    }
-    mbedtls_platform_zeroize(&blob, sizeof(blob));
+    if (rc == BLUEKEY_OK) rc = piv_slot_key_find_unique(&ctx, slot, blob, policy);
+    if (rc == BLUEKEY_OK && (!piv_alg_valid(blob->algorithm) || blob->length != 32 ||
+        (policy->origin != PIV_GENERATED && policy->origin != PIV_IMPORTED) ||
+        policy->pin_policy > BLUEKEY_PIV_PIN_ALWAYS || policy->touch_policy > BLUEKEY_PIV_TOUCH_CACHED))
+        rc = BLUEKEY_ERR_RECORD_FORMAT_INVALID;
     mbedtls_platform_zeroize(&record_key, sizeof(record_key));
+    return rc;
+}
+
+static bluekey_result slot_public_key(const piv_slot_key *blob, uint8_t out[65], uint8_t *out_len)
+{
+    if (blob->algorithm == BLUEKEY_PIV_ED25519) {
+        *out_len = 32;
+        return bluekey_crypto_result(bluekey_ed25519_public_key(blob->bytes, out));
+    }
+    if (blob->algorithm == BLUEKEY_PIV_X25519) {
+        *out_len = 32;
+        return bluekey_crypto_result(bluekey_x25519_public_key(blob->bytes, out));
+    }
+    bluekey_p256_key key = {0};
+    bluekey_result rc = bluekey_crypto_result(bluekey_p256_key_import(&key, BK_P256_EXPORT,
+        blob->bytes, sizeof(blob->bytes)));
+    if (rc == BLUEKEY_OK) rc = bluekey_crypto_result(bluekey_p256_key_public(&key, out));
+    bluekey_p256_key_clear(&key);
+    if (rc == BLUEKEY_OK) *out_len = 65;
     return rc;
 }
 
@@ -142,6 +204,7 @@ bluekey_result bluekey_piv_get_metadata(uint8_t slot, bluekey_piv_metadata *out)
                 out->is_default = row.management_default;
             } else {
                 out->retries = slot == 0x80 ? row.pin_retries : row.puk_retries;
+                out->max_retries = max_retries(slot == 0x80 ? row.pin_max_retries : row.puk_max_retries);
                 out->is_default = slot == 0x80 ? row.pin_default : row.puk_default;
             }
         }
@@ -149,16 +212,17 @@ bluekey_result bluekey_piv_get_metadata(uint8_t slot, bluekey_piv_metadata *out)
         return rc;
     }
     if (!piv_slot_id_valid(slot)) return BLUEKEY_ERR_PIV_SLOT_NOT_FOUND;
-    bluekey_p256_key key = {0};
+    piv_slot_key blob = {0};
     piv_slot_policy policy;
-    bluekey_result rc = read_key(slot, false, &policy, &key);
+    bluekey_result rc = read_slot_blob(slot, &blob, &policy);
     if (rc == BLUEKEY_OK) {
+        out->algorithm = blob.algorithm;
         out->origin = policy.origin;
         out->pin_policy = pin_policy(slot, policy.pin_policy);
         out->touch_policy = touch_policy(policy.touch_policy);
-        rc = bluekey_crypto_result(bluekey_p256_key_public(&key, out->public_key));
+        rc = slot_public_key(&blob, out->public_key, &out->public_key_length);
     }
-    bluekey_p256_key_clear(&key);
+    mbedtls_platform_zeroize(&blob, sizeof(blob));
     return rc;
 }
 
@@ -211,47 +275,85 @@ static bluekey_result write_key(uint8_t slot, const piv_slot_key *key, const piv
     return rc;
 }
 
-bluekey_result bluekey_piv_generate(uint8_t slot, uint8_t pin, uint8_t touch_value, uint8_t public_key[65])
+bluekey_result bluekey_piv_generate(uint8_t slot, uint8_t algorithm, uint8_t pin, uint8_t touch_value,
+    uint8_t public_key[65], size_t *public_key_length)
 {
-    if (!piv_slot_id_valid(slot) || pin > BLUEKEY_PIV_PIN_ALWAYS || touch_value > BLUEKEY_PIV_TOUCH_CACHED || !public_key)
+    if (!bluekey_piv_application_slot(slot) || !piv_alg_valid(algorithm) ||
+        pin > BLUEKEY_PIV_PIN_ALWAYS || touch_value > BLUEKEY_PIV_TOUCH_CACHED ||
+        !public_key || !public_key_length)
         return BLUEKEY_ERR_INVALID_ARGUMENT;
-    piv_slot_key key = {.algorithm = BLUEKEY_PIV_P256, .length = 32};
-    const piv_slot_policy policy = {.origin = 1, .pin_policy = pin, .touch_policy = touch_value};
-    bluekey_result rc = bluekey_crypto_result(bluekey_p256_generate(key.bytes, public_key));
+    piv_slot_key key = {.algorithm = algorithm, .length = 32};
+    const piv_slot_policy policy = {.origin = PIV_GENERATED, .pin_policy = pin, .touch_policy = touch_value};
+    bluekey_result rc;
+    if (algorithm == BLUEKEY_PIV_ED25519) {
+        rc = bluekey_crypto_result(bluekey_ed25519_generate(key.bytes, public_key));
+        *public_key_length = 32;
+    } else if (algorithm == BLUEKEY_PIV_X25519) {
+        rc = bluekey_crypto_result(bluekey_x25519_generate(key.bytes, public_key));
+        *public_key_length = 32;
+    } else {
+        rc = bluekey_crypto_result(bluekey_p256_generate(key.bytes, public_key));
+        *public_key_length = 65;
+    }
     if (rc == BLUEKEY_OK) rc = write_key(slot, &key, &policy, true);
     mbedtls_platform_zeroize(&key, sizeof(key));
     return rc;
 }
 
-bluekey_result bluekey_piv_import(uint8_t slot, uint8_t pin, uint8_t touch_value, const uint8_t scalar[32])
+bluekey_result bluekey_piv_import(uint8_t slot, uint8_t algorithm, uint8_t pin, uint8_t touch_value,
+    const uint8_t scalar[32])
 {
-    if (!piv_slot_id_valid(slot) || pin > BLUEKEY_PIV_PIN_ALWAYS || touch_value > BLUEKEY_PIV_TOUCH_CACHED || !scalar)
+    if (!bluekey_piv_import_allowed(slot, algorithm) ||
+        pin > BLUEKEY_PIV_PIN_ALWAYS || touch_value > BLUEKEY_PIV_TOUCH_CACHED || !scalar)
         return BLUEKEY_ERR_INVALID_ARGUMENT;
-    bluekey_p256_key test = {0};
-    bool valid = !bluekey_p256_key_import(&test,
-        bluekey_piv_key_management_slot(slot) ? BK_P256_DERIVE : BK_P256_SIGN_HASH, scalar, 32);
-    bluekey_p256_key_clear(&test);
-    if (!valid) return BLUEKEY_ERR_INVALID_ARGUMENT;
-    piv_slot_key key = {.algorithm = BLUEKEY_PIV_P256, .length = 32};
+    if (algorithm == BLUEKEY_PIV_P256) {
+        bluekey_p256_key test = {0};
+        bool valid = !bluekey_p256_key_import(&test,
+            bluekey_piv_key_management_slot(slot) ? BK_P256_DERIVE : BK_P256_SIGN_HASH, scalar, 32);
+        bluekey_p256_key_clear(&test);
+        if (!valid) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    }
+    piv_slot_key key = {.algorithm = algorithm, .length = 32};
     memcpy(key.bytes, scalar, 32);
-    const piv_slot_policy policy = {.origin = 2, .pin_policy = pin, .touch_policy = touch_value};
-    const bluekey_result rc = write_key(slot, &key, &policy, false);
+    const piv_slot_policy policy = {.origin = PIV_IMPORTED, .pin_policy = pin, .touch_policy = touch_value};
+    const bluekey_result rc = write_key(slot, &key, &policy, slot == BLUEKEY_PIV_ATTESTATION);
     mbedtls_platform_zeroize(&key, sizeof(key));
     return rc;
 }
 
-bluekey_result bluekey_piv_prepare_key_use(uint8_t slot, bool agreement, bluekey_piv_key_use *use)
+void bluekey_piv_clear_key_use(bluekey_piv_key_use *use)
 {
-    if (!use || !piv_slot_id_valid(slot) || (agreement && !bluekey_piv_key_management_slot(slot)))
+    if (!use) return;
+    bluekey_p256_key_clear(&use->key);
+    mbedtls_platform_zeroize(use->raw_key, sizeof(use->raw_key));
+}
+
+bluekey_result bluekey_piv_prepare_key_use(uint8_t slot, uint8_t algorithm, bool agreement, bluekey_piv_key_use *use)
+{
+    if (!use || !bluekey_piv_application_slot(slot) || !piv_alg_valid(algorithm) ||
+        (agreement && !bluekey_piv_key_management_slot(slot)))
         return BLUEKEY_ERR_INVALID_ARGUMENT;
-    *use = (bluekey_piv_key_use){.agreement = agreement};
+    if ((algorithm == BLUEKEY_PIV_ED25519 && agreement) || (algorithm == BLUEKEY_PIV_X25519 && !agreement))
+        return BLUEKEY_ERR_INVALID_ARGUMENT;
+    *use = (bluekey_piv_key_use){.algorithm = algorithm, .agreement = agreement};
+    piv_slot_key blob = {0};
     piv_slot_policy policy;
     piv_storage_state state = {0};
     bluekey_result rc = state_read(&state);
     mbedtls_platform_zeroize(&state, sizeof(state));
-    if (rc == BLUEKEY_OK) rc = read_key(slot, agreement, &policy, &use->key);
+    if (rc == BLUEKEY_OK) rc = read_slot_blob(slot, &blob, &policy);
+    if (rc == BLUEKEY_OK && blob.algorithm != algorithm) rc = BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (rc == BLUEKEY_OK) {
+        if (algorithm == BLUEKEY_PIV_P256) {
+            rc = bluekey_crypto_result(bluekey_p256_key_import(&use->key,
+                agreement ? BK_P256_DERIVE : BK_P256_SIGN_HASH, blob.bytes, sizeof(blob.bytes)));
+        } else {
+            memcpy(use->raw_key, blob.bytes, sizeof(use->raw_key));
+        }
+    }
+    mbedtls_platform_zeroize(&blob, sizeof(blob));
     if (rc != BLUEKEY_OK) {
-        bluekey_p256_key_clear(&use->key);
+        bluekey_piv_clear_key_use(use);
         return rc;
     }
     use->pin_policy = pin_policy(slot, policy.pin_policy);
@@ -259,17 +361,105 @@ bluekey_result bluekey_piv_prepare_key_use(uint8_t slot, bool agreement, bluekey
     return BLUEKEY_OK;
 }
 
-bluekey_result bluekey_piv_finish_key_use(bluekey_piv_key_use *use, const uint8_t *input, uint8_t *output)
+bluekey_result bluekey_piv_finish_key_use(bluekey_piv_key_use *use, const uint8_t *input, size_t input_length, uint8_t *output)
 {
     if (!use) return BLUEKEY_ERR_INVALID_ARGUMENT;
     bluekey_result rc = BLUEKEY_ERR_INVALID_ARGUMENT;
-    if (input && output) {
-        const bluekey_result result = use->agreement ? bluekey_p256_key_agree(&use->key, input, output) :
-            bluekey_p256_key_sign_hash(&use->key, input, output);
+    if (output && (input || (!use->agreement && use->algorithm == BLUEKEY_PIV_ED25519))) {
+        bluekey_result result;
+        if (use->algorithm == BLUEKEY_PIV_ED25519) {
+            result = bluekey_ed25519_sign(use->raw_key, input, input_length, output);
+        } else if (use->algorithm == BLUEKEY_PIV_X25519) {
+            result = input_length == 32 ? bluekey_x25519_agree(use->raw_key, input, output) :
+                BLUEKEY_ERR_INVALID_ARGUMENT;
+        } else {
+            result = use->agreement ?
+                (input_length == 65 ? bluekey_p256_key_agree(&use->key, input, output) : BLUEKEY_ERR_INVALID_ARGUMENT) :
+                (input_length == 32 ? bluekey_p256_key_sign_hash(&use->key, input, output) : BLUEKEY_ERR_INVALID_ARGUMENT);
+        }
         rc = result == BLUEKEY_OK ? BLUEKEY_OK :
             use->agreement ? BLUEKEY_ERR_INVALID_ARGUMENT : bluekey_crypto_result(result);
     }
-    bluekey_p256_key_clear(&use->key);
+    bluekey_piv_clear_key_use(use);
+    return rc;
+}
+
+static bluekey_result sign_certificate(const void *context, const uint8_t *message, size_t length,
+    uint8_t raw[64])
+{
+    const piv_slot_key *key = context;
+    if (key->algorithm == BLUEKEY_PIV_ED25519)
+        return bluekey_crypto_result(bluekey_ed25519_sign(key->bytes, message, length, raw));
+    bluekey_p256_key signer = {0};
+    bluekey_result rc = bluekey_crypto_result(bluekey_p256_key_import(&signer, BK_P256_SIGN_MESSAGE,
+        key->bytes, sizeof(key->bytes)));
+    if (rc == BLUEKEY_OK) rc = bluekey_crypto_result(bluekey_p256_key_sign_message(&signer, message, length, raw));
+    bluekey_p256_key_clear(&signer);
+    return rc;
+}
+
+static bluekey_result issue_certificate(const piv_slot_key *issuer, uint8_t slot, uint8_t algorithm,
+    const uint8_t *pub, uint8_t pub_len, const piv_slot_policy *policy, uint32_t serial,
+    uint8_t *out, size_t capacity, size_t *length)
+{
+    uint8_t number[16];
+    bluekey_result rc = random_bytes(number, sizeof(number));
+    if (rc != BLUEKEY_OK) return rc;
+    number[0] = (number[0] & 0x7f) | 0x40;
+    return piv_certificate_encode(issuer->algorithm, sign_certificate, issuer,
+        slot == BLUEKEY_PIV_ATTESTATION, slot, algorithm, pub, pub_len,
+        pin_policy(slot, policy->pin_policy), touch_policy(policy->touch_policy),
+        serial, number, out, capacity, length);
+}
+
+/* A missing certificate after interrupted provisioning is repaired using the same key. */
+static bluekey_result ensure_issuer(piv_slot_key *key, uint32_t serial, bool writable)
+{
+    const uint8_t slot = BLUEKEY_PIV_ATTESTATION;
+    piv_slot_policy policy;
+    uint8_t pub[65], pub_len;
+    bluekey_result rc = read_slot_blob(slot, key, &policy);
+    if (rc == BLUEKEY_ERR_PIV_SLOT_KEY_NOT_FOUND) {
+        if (!writable) return BLUEKEY_ERR_IO_FAILURE;
+        *key = (piv_slot_key){.algorithm = BLUEKEY_PIV_P256, .length = 32};
+        policy = (piv_slot_policy){.origin = PIV_GENERATED, .pin_policy = BLUEKEY_PIV_PIN_NEVER,
+                                  .touch_policy = BLUEKEY_PIV_TOUCH_NEVER};
+        rc = bluekey_crypto_result(bluekey_p256_generate(key->bytes, pub));
+        if (rc == BLUEKEY_OK) rc = write_key(slot, key, &policy, true);
+        pub_len = 65;
+    } else if (rc == BLUEKEY_OK) {
+        if (key->algorithm == BLUEKEY_PIV_X25519) return BLUEKEY_ERR_INVALID_ARGUMENT;
+        rc = piv_certificate_exists(slot);
+        if (rc == BLUEKEY_OK) return rc;
+        if (rc != BLUEKEY_ERR_PIV_CERTIFICATE_NOT_FOUND || policy.origin != PIV_GENERATED || !writable)
+            return rc;
+        rc = slot_public_key(key, pub, &pub_len);
+    }
+    if (rc != BLUEKEY_OK) return rc;
+    uint8_t der[512], object[540];
+    size_t length = 0;
+    rc = issue_certificate(key, slot, key->algorithm, pub, pub_len, &policy, serial, der, sizeof(der), &length);
+    if (rc == BLUEKEY_OK) rc = piv_certificate_object(der, length, object, sizeof(object), &length);
+    if (rc == BLUEKEY_OK) rc = bluekey_piv_write_object(true, slot, object, length);
+    return rc;
+}
+
+bluekey_result bluekey_piv_attest(uint8_t slot, uint32_t serial, bool writable,
+    uint8_t *out, size_t capacity, size_t *length)
+{
+    if (!out || !length || !bluekey_piv_application_slot(slot)) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    piv_slot_key target = {0}, issuer = {0};
+    piv_slot_policy policy;
+    uint8_t pub[65], pub_len = 0;
+    bluekey_result rc = read_slot_blob(slot, &target, &policy);
+    if (rc == BLUEKEY_OK && policy.origin != PIV_GENERATED) rc = BLUEKEY_ERR_ACCESS_DENIED;
+    if (rc == BLUEKEY_OK) rc = slot_public_key(&target, pub, &pub_len);
+    const uint8_t algorithm = target.algorithm;
+    mbedtls_platform_zeroize(&target, sizeof(target));
+    if (rc == BLUEKEY_OK) rc = ensure_issuer(&issuer, serial, writable);
+    if (rc == BLUEKEY_OK)
+        rc = issue_certificate(&issuer, slot, algorithm, pub, pub_len, &policy, serial, out, capacity, length);
+    mbedtls_platform_zeroize(&issuer, sizeof(issuer));
     return rc;
 }
 
@@ -318,6 +508,7 @@ bluekey_result bluekey_piv_move(uint8_t from, uint8_t to)
 
 bluekey_result bluekey_piv_delete(uint8_t slot)
 {
+    if (!bluekey_piv_application_slot(slot)) return BLUEKEY_ERR_INVALID_ARGUMENT;
     vault_item_key key = {0};
     const vault_record_context ctx = {.record_key = &key};
     bluekey_result rc = piv_record_open(&key);
@@ -359,5 +550,5 @@ bluekey_result bluekey_piv_reset(bool *clear_started)
     mbedtls_platform_zeroize(&row, sizeof(row));
     if (rc != BLUEKEY_OK) return rc;
     *clear_started = true;
-    return piv_records_clear();
+    return piv_records_reset_application();
 }

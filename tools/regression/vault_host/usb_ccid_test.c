@@ -1,5 +1,6 @@
 #include "usb_ccid.h"
 #include "protocol/usb_ccid_service.h"
+#include "protocol/ccid_wire.h"
 #include "device/usbd_pvt.h"
 
 #include <assert.h>
@@ -167,5 +168,72 @@ int main(void)
     status[5] = 0;
     send(status, sizeof(status));
     expect(0x81, 1, 1, 0, NULL, 0);
-    puts("PASS CCID descriptor, slot, power, fragmented APDU, malformed length and suspend/reset host fixture");
+
+    /* TIME_EXTENSION during a slow XFR_BLOCK touch wait, including deferred completion and ABORT. */
+    send(power, sizeof(power));
+    expect(0x80, 2, 0, 0, atr, sizeof(atr));
+    uint8_t slow_xfr[14] = {0x6f, 4, 0, 0, 0, 0, 0x0b, 0, 0, 0, 0, 0x87, 0, 0};
+    deliver(slow_xfr, sizeof(slow_xfr));
+    usb_ccid_frame frame;
+    assert(usb_ccid_take(&frame));
+    reply_length = 0;
+    usb_ccid_service_time_extension(1000);
+    assert(reply_length == 0);
+    usb_ccid_service_time_extension(500999);
+    assert(reply_length == 0);
+    usb_ccid_service_time_extension(501000);
+    assert(reply_length == CCID_USB_HEADER_BYTES && reply[0] == 0x80 && reply[1] == 0 &&
+           reply[5] == 0 && reply[6] == 0x0b && reply[7] == 0x80 && reply[8] == 0x01);
+    /* A second tick while extension is still on the wire must not double-submit. */
+    reply_length = 0;
+    usb_ccid_service_time_extension(1200000);
+    assert(reply_length == 0);
+    /* Finishing the extension during an active command must NOT re-arm CCID_OUT yet. */
+    assert(driver->xfer_cb(0, CCID_IN, XFER_RESULT_SUCCESS, CCID_USB_HEADER_BYTES));
+    assert(!receive);
+    /* Second extension fires after interval, and completion during flight is deferred cleanly. */
+    usb_ccid_service_time_extension(1200000);
+    assert(reply_length == CCID_USB_HEADER_BYTES && reply[7] == 0x80 && reply[8] == 0x01);
+    frame.output[0] = 0x80; frame.output[1] = 2; frame.output[6] = 0x0b;
+    frame.output[10] = 0x69; frame.output[11] = 0x82;
+    usb_ccid_complete(&frame, 12);
+    assert(reply_length == CCID_USB_HEADER_BYTES); /* Still waiting on extension IN completion. */
+    reply_length = 0;
+    assert(driver->xfer_cb(0, CCID_IN, XFER_RESULT_SUCCESS, CCID_USB_HEADER_BYTES));
+    assert(reply_length == 12 && reply[10] == 0x69 && reply[11] == 0x82 && !receive);
+    assert(driver->xfer_cb(0, CCID_IN, XFER_RESULT_SUCCESS, 12));
+    assert(receive != NULL);
+
+    /* Non-XFR_BLOCK commands must never emit TIME_EXTENSION. */
+    deliver(status, sizeof(status));
+    assert(usb_ccid_take(&frame));
+    reply_length = 0;
+    usb_ccid_service_time_extension(1000);
+    usb_ccid_service_time_extension(2000000);
+    assert(reply_length == 0);
+    usb_ccid_complete(&frame, 0);
+
+    /* ABORT during an in-flight TIME_EXTENSION still completes cleanly and recovers on 0x72. */
+    slow_xfr[6] = 0x0c;
+    deliver(slow_xfr, sizeof(slow_xfr));
+    assert(usb_ccid_take(&frame));
+    reply_length = 0;
+    usb_ccid_service_time_extension(3000000);
+    usb_ccid_service_time_extension(3500000);
+    assert(reply_length == CCID_USB_HEADER_BYTES && reply[6] == 0x0c && reply[7] == 0x80);
+    const tusb_control_request_t abort_wtx = {.bmRequestType = 0x21, .bRequest = 1,
+        .wIndex = CCID_INTERFACE, .wValue = 0x4500};
+    assert(driver->control_xfer_cb(0, CONTROL_STAGE_SETUP, &abort_wtx));
+    assert(!usb_ccid_card_active());
+    usb_ccid_complete(&frame, bluekey_ccid_abort_reply(frame.input, false, *frame.powered,
+                                                       frame.abort_sequence, frame.output, CCID_MESSAGE_BYTES));
+    reply_length = 0;
+    assert(driver->xfer_cb(0, CCID_IN, XFER_RESULT_SUCCESS, CCID_USB_HEADER_BYTES));
+    assert(usb_ccid_take_link_loss());
+    expect(0x80, 0x0c, 0x40, 0xff, NULL, 0);
+    cancel[6] = 0x45;
+    send(cancel, sizeof(cancel));
+    expect(0x81, 0x45, 0x00, 0x00, NULL, 0);
+
+    puts("PASS CCID descriptor, slot, power, fragmented APDU, malformed length, TIME_EXTENSION, abort and suspend/reset host fixture");
 }

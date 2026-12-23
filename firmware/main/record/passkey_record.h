@@ -3,7 +3,7 @@
 #include <stdbool.h>
 
 enum { PASSKEY_USER_ID_MAX = 64, PASSKEY_USER_NAME_MAX = 64, PASSKEY_RP_ID_MAX = 253,
-       PASSKEY_CRED_BLOB_MAX = 32, PASSKEY_P256_SCALAR_BYTES = 32, PASSKEY_RECORD_PROOF_BYTES = 85 };
+       PASSKEY_CRED_BLOB_MAX = 32, PASSKEY_KEY_MATERIAL_BYTES = 32, PASSKEY_RECORD_PROOF_BYTES = 85 };
 
 typedef struct { uint8_t bytes[32]; } passkey_credential_id;
 typedef struct { uint8_t bytes[32]; } passkey_rp_id_hash;
@@ -14,14 +14,15 @@ typedef struct {
     size_t length;
 } passkey_rp_query;
 
-typedef enum { PASSKEY_ES256 = -7 } passkey_algorithm;
+enum { PASSKEY_EDDSA_PUBKEY_TAG = 0x01 };
+typedef enum { PASSKEY_ES256 = -7, PASSKEY_EDDSA = -8 } passkey_algorithm;
 typedef enum { PASSKEY_UV_OPTIONAL = 0, PASSKEY_UV_WITH_LIST = 1,
                PASSKEY_UV_REQUIRED = 2 } passkey_uv_policy;
 typedef struct {
     uint8_t rp_id[PASSKEY_RP_ID_MAX], user_id[PASSKEY_USER_ID_MAX], user_name[PASSKEY_USER_NAME_MAX];
     uint16_t rp_id_length;
     uint8_t user_id_length, user_name_length, cred_blob_length;
-    uint8_t p256_scalar[PASSKEY_P256_SCALAR_BYTES], cred_blob[PASSKEY_CRED_BLOB_MAX];
+    uint8_t key_material[PASSKEY_KEY_MATERIAL_BYTES], cred_blob[PASSKEY_CRED_BLOB_MAX];
     passkey_algorithm algorithm;
     passkey_uv_policy uv_policy;
     bool backup_eligible, backed_up, has_large_blob_key, has_hmac_secret;

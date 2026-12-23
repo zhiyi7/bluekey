@@ -26,13 +26,37 @@ bool bluekey_device_backup_active(int64_t now) { (void)now; return false; }
 int64_t platform_time_us(void) { return 0; }
 
 static struct { uint8_t data[768]; size_t length; } vault;
-static bool fail_write;
+static bool fail_write, fail_next_read;
+static unsigned reads, writes;
 
 bluekey_result record_prepare_root_key(bk_scope scope, const char *name, vault_item_key *key)
 {
     assert(scope == BK_SCOPE_OPENPGP && !name);
     memset(key, 0x29, sizeof(*key));
     return BLUEKEY_OK;
+}
+
+bluekey_result vault_read_item(const char *path, const vault_item_key *key, uint8_t *out, size_t capacity, size_t *length)
+{
+    assert(!strcmp(path, "state/pgp_state") && key->bytes[0] == 0x29);
+    ++reads;
+    if (fail_next_read) { fail_next_read = false; return BLUEKEY_ERR_IO_FAILURE; }
+    if (!vault.length) return BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND;
+    *length = vault.length;
+    if (capacity < vault.length) return BLUEKEY_ERR_BUFFER_TOO_SMALL;
+    memcpy(out, vault.data, vault.length);
+    return BLUEKEY_OK;
+}
+
+bluekey_result vault_read_item_limited(const char *path, const vault_item_key *key,
+    uint8_t *out, size_t capacity, size_t limit, size_t *length)
+{
+    const bluekey_result rc = vault_read_item(path, key, out, capacity, length);
+    if ((rc == BLUEKEY_OK || rc == BLUEKEY_ERR_BUFFER_TOO_SMALL) && *length > limit) {
+        *length = 0;
+        return BLUEKEY_ERR_RECORD_FORMAT_INVALID;
+    }
+    return rc;
 }
 
 bluekey_result record_read_exact(const char *path, const vault_item_key *key, uint8_t *wire,
@@ -48,6 +72,7 @@ bluekey_result record_read_exact(const char *path, const vault_item_key *key, ui
 bluekey_result vault_write_item(const char *path, const vault_item_key *key, const uint8_t *wire, size_t length)
 {
     assert(!strcmp(path, "state/pgp_state") && key->bytes[0] == 0x29 && length <= sizeof(vault.data));
+    ++writes;
     if (fail_write) return BLUEKEY_ERR_IO_FAILURE;
     memcpy(vault.data, wire, length);
     vault.length = length;
@@ -104,6 +129,55 @@ bluekey_result bluekey_p256_key_agree(const bluekey_p256_key *key,
 {
     assert(key->opaque == BK_P256_DERIVE + 1 && point[0] == 4);
     memset(output, 0x5b, 32);
+    return BLUEKEY_OK;
+}
+
+static uint8_t last_x25519_scalar[32];
+static unsigned touch_calls;
+static bool touch_allow = true;
+
+bool usb_ccid_card_active(void) { return true; }
+bool usb_card_confirm_touch(int64_t timeout, bool (*valid)(uint32_t), uint32_t epoch)
+{
+    (void)timeout;
+    ++touch_calls;
+    return touch_allow && valid(epoch);
+}
+
+bluekey_result bluekey_ed25519_generate(uint8_t seed[32], uint8_t pub[32])
+{
+    memset(seed, 0x61, 32);
+    memset(pub, 0x62, 32);
+    return BLUEKEY_OK;
+}
+bluekey_result bluekey_ed25519_public_key(const uint8_t seed[32], uint8_t pub[32])
+{
+    memset(pub, (uint8_t)(seed[0] + 1), 32);
+    return BLUEKEY_OK;
+}
+bluekey_result bluekey_ed25519_sign(const uint8_t seed[32], const uint8_t *msg, size_t len, uint8_t sig[64])
+{
+    (void)msg; (void)len;
+    memset(sig, seed[0], 64);
+    return BLUEKEY_OK;
+}
+bluekey_result bluekey_x25519_generate(uint8_t scalar[32], uint8_t pub[32])
+{
+    memset(scalar, 0x71, 32);
+    memset(pub, 0x72, 32);
+    return BLUEKEY_OK;
+}
+bluekey_result bluekey_x25519_public_key(const uint8_t scalar[32], uint8_t pub[32])
+{
+    memcpy(last_x25519_scalar, scalar, 32);
+    memset(pub, 0x72, 32);
+    return BLUEKEY_OK;
+}
+bluekey_result bluekey_x25519_agree(const uint8_t scalar[32], const uint8_t peer[32], uint8_t shared[32])
+{
+    memcpy(last_x25519_scalar, scalar, 32);
+    (void)peer;
+    memset(shared, 0x73, 32);
     return BLUEKEY_OK;
 }
 
@@ -191,11 +265,30 @@ int main(void)
     const uint8_t ts[] = {1, 2, 3, 4};
     checked(0xda, 0, 0xce, ts, sizeof(ts), 0x9000);
     pgp_storage_state saved;
-    assert(pgp_state_find_unique(&saved) == BLUEKEY_OK && !saved.signature.present &&
+    assert(pgp_state_find_unique(&saved) == BLUEKEY_OK && saved.signature.origin == PGP_KEY_ABSENT &&
         !memcmp(saved.signature.timestamp, ts, sizeof(ts)));
     checked(0xda, 0, 0xc4, (const uint8_t[]){0}, 1, 0x9000);
     checked(0xda, 0, 0xd3, "reset123", 8, 0x9000);
     assert(checked(0x47, 0x80, 0, sign_reference, sizeof(sign_reference), 0x9000) == 70 && reply[5] == 4);
+    const unsigned before_short = writes;
+    for (unsigned le = 37; le < 70; ++le) {
+        const smartcard_apdu short_request = {.command = 0x47, .p1 = 0x80,
+            .data = sign_reference, .length = 2, .le = le};
+        assert(usb_ccid_openpgp_apdu(&short_request, reply, sizeof(reply)) == 2);
+        assert(reply[0] == 0x67 && reply[1] == 0 && writes == before_short);
+    }
+    /* Convert the generated P-256 fixture into the old 57-byte per-role layout. */
+    assert(vault.data[0] == 2 && vault.length == 539);
+    vault.data[0] = 1;
+    for (size_t i = 0; i < 3; ++i) {
+        vault.data[11 + i * 57] = vault.data[11 + i * 59];
+        memmove(vault.data + 12 + i * 57, vault.data + 14 + i * 59, 56);
+    }
+    memmove(vault.data + 182, vault.data + 188, vault.length - 188);
+    vault.length -= 6;
+    assert(pgp_state_find_unique(&saved) == BLUEKEY_OK && saved.signature.origin == PGP_KEY_GENERATED &&
+           saved.signature.algorithm == PGP_ALG_P256 && saved.signature.scalar[0] == 0x33 &&
+           saved.signature.uif == 0 && saved.pw1_length == 6);
     checked(0x47, 0x80, 0, decrypt_reference, sizeof(decrypt_reference), 0x9000);
     checked(0x47, 0x80, 0, auth_reference, sizeof(auth_reference), 0x9000);
     usb_ccid_openpgp_reset();
@@ -232,5 +325,78 @@ int main(void)
     assert(!vault.length && bluekey_openpgp_clear_records() == BLUEKEY_OK);
     checked(0x20, 0, 0x81, "123456", 6, 0x9000);
     checked(0x47, 0x81, 0, sign_reference, sizeof(sign_reference), 0x6a88);
-    puts("PASS OpenPGP native APDU dispatch, role grants, retries, PIN change/reset, crypto outputs, count, reset isolation");
+
+    /* Ed25519 / X25519 algorithm switch, 0xDB import (including Cv25519 BE->LE), UIF 0xD6..0xD8, 0xFA, 0x6E. */
+    checked(0x20, 0, 0x83, "12345678", 8, 0x9000);
+    checked(0x20, 0, 0x81, "123456", 6, 0x9000);
+    checked(0x20, 0, 0x82, "123456", 6, 0x9000);
+    assert(checked(0xca, 0, 0xfa, NULL, 0, 0x9000) == 72 && reply[0] == 0xfa && reply[1] == 70);
+    size_t pos = 2;
+    for (uint8_t tag = 0xc1; tag <= 0xc3; ++tag) {
+        assert(reply[pos] == tag && reply[pos + 1] == 9 && reply[pos + 2] == (tag == 0xc2 ? 0x12 : 0x13));
+        pos += 11;
+        assert(reply[pos] == tag && reply[pos + 1] == (tag == 0xc2 ? 11 : 10) &&
+               reply[pos + 2] == (tag == 0xc2 ? 0x12 : 0x16));
+        pos += 2 + reply[pos + 1];
+    }
+    assert(pos == 72);
+    const uint8_t ed25519_attr[] = {0x16, 0x2b, 0x06, 0x01, 0x04, 0x01, 0xda, 0x47, 0x0f, 0x01};
+    const uint8_t x25519_attr[] = {0x12, 0x2b, 0x06, 0x01, 0x04, 0x01, 0x97, 0x55, 0x01, 0x05, 0x01};
+    checked(0xda, 0, 0xc1, ed25519_attr, sizeof(ed25519_attr), 0x9000);
+    checked(0xda, 0, 0xc2, x25519_attr, sizeof(x25519_attr), 0x9000);
+    checked(0xda, 0, 0xc3, ed25519_attr, sizeof(ed25519_attr), 0x9000);
+    checked(0xda, 0, 0xc2, ed25519_attr, sizeof(ed25519_attr), 0x6a80);
+    checked(0xda, 0, 0xc1, x25519_attr, sizeof(x25519_attr), 0x6a80);
+    assert(checked(0x47, 0x80, 0, sign_reference, sizeof(sign_reference), 0x9000) == 37 &&
+           reply[4] == 32 && reply[5] == 0x62);
+    /* Sign arbitrary-length Ed25519 message (e.g. 48 bytes). */
+    const uint8_t msg48[48] = {1, 2, 3};
+    assert(checked(0x2a, 0x9e, 0x9a, msg48, sizeof(msg48), 0x9000) == 64 && reply[0] == 0x61);
+    /* 0xDB import Cv25519 big-endian key; verify stored scalar is reversed to little-endian. */
+    uint8_t imp_x[44] = {0x4d, 42, 0xb8, 0x00, 0x7f, 0x48, 2, 0x92, 32, 0x5f, 0x48, 32};
+    for (unsigned i = 0; i < 32; ++i) imp_x[12 + i] = (uint8_t)i;
+    checked(0xdb, 0x3f, 0xff, imp_x, sizeof(imp_x), 0x9000);
+    assert(checked(0x47, 0x81, 0, decrypt_reference, sizeof(decrypt_reference), 0x9000) == 37 &&
+           last_x25519_scalar[0] == 31 && last_x25519_scalar[31] == 0);
+    const uint8_t agree_x[39] = {0xa6, 0x25, 0x7f, 0x49, 0x22, 0x86, 32, 9};
+    assert(checked(0x2a, 0x80, 0x86, agree_x, sizeof(agree_x), 0x9000) == 32 && reply[0] == 0x73);
+    /* 0xDB import Ed25519 key into AUT and authenticate. */
+    uint8_t imp_ed[44] = {0x4d, 42, 0xa4, 0x00, 0x7f, 0x48, 2, 0x92, 32, 0x5f, 0x48, 32};
+    memset(imp_ed + 12, 0x88, 32);
+    uint8_t fingerprint[20] = {1};
+    checked(0xda, 0, 0xc9, fingerprint, sizeof(fingerprint), 0x9000);
+    checked(0xda, 0, 0xd0, ts, sizeof(ts), 0x9000);
+    checked(0xdb, 0x3f, 0xff, imp_ed, sizeof(imp_ed), 0x9000);
+    assert(pgp_state_find_unique(&saved) == BLUEKEY_OK && saved.authentication.origin == PGP_KEY_IMPORTED &&
+           !memcmp(saved.authentication.fingerprint, (uint8_t[20]){0}, 20) &&
+           !memcmp(saved.authentication.timestamp, (uint8_t[4]){0}, 4));
+    assert(checked(0x88, 0, 0, msg48, sizeof(msg48), 0x9000) == 64 && reply[0] == 0x88);
+    /* UIF 0xD6..0xD8: off -> on (touch enforced) -> cached -> fixed (immutable). */
+    checked(0x20, 0, 0x81, "123456", 6, 0x9000);
+    const uint8_t uif_on[2] = {1, 0x20}, uif_off[2] = {0, 0x20}, uif_fixed[2] = {2, 0x20};
+    checked(0xda, 0, 0xd6, uif_on, 2, 0x9000);
+    assert(checked(0xca, 0, 0xd6, NULL, 0, 0x9000) == 2 && reply[0] == 1 && reply[1] == 0x20);
+    touch_calls = 0;
+    fail_next_read = true;
+    const unsigned before_error = reads;
+    checked(0x2a, 0x9e, 0x9a, msg48, sizeof(msg48), 0x6581);
+    assert(reads == before_error + 1 && touch_calls == 0);
+    checked(0x2a, 0x9e, 0x9a, msg48, sizeof(msg48), 0x6982);
+    assert(!touch_calls);
+    checked(0x20, 0, 0x83, "12345678", 8, 0x9000);
+    checked(0x20, 0, 0x81, "123456", 6, 0x9000);
+    touch_allow = false;
+    checked(0x2a, 0x9e, 0x9a, msg48, sizeof(msg48), 0x6982);
+    assert(touch_calls == 1);
+    touch_allow = true;
+    checked(0x2a, 0x9e, 0x9a, msg48, sizeof(msg48), 0x9000);
+    assert(touch_calls == 2);
+    checked(0xda, 0, 0xd6, uif_fixed, 2, 0x9000);
+    checked(0xda, 0, 0xd6, uif_off, 2, 0x6985);
+    /* Verify 0x6E reports Extended Capabilities byte 0 = 0x74. */
+    const size_t n = checked(0xca, 0, 0x6e, NULL, 0, 0x9000);
+    assert(n > 40 && reply[0] == 0x6e && reply[1] == 0x81 && reply[2] == n - 3);
+    assert(!memcmp(reply + 35, (uint8_t[]){0xc0, 10, 0x74}, 3));
+    assert(!memcmp(reply + n - 8, (uint8_t[]){0xde, 6, 1, 1, 2, 2, 3, 2}, 8));
+    puts("PASS OpenPGP native APDU dispatch, role grants, retries, PIN change/reset, Ed25519/X25519, 0xDB import, UIF 0xD6..0xD8, count, reset isolation");
 }

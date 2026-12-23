@@ -6,10 +6,22 @@
 
 #include <string.h>
 
+enum { CCID_TIME_EXTENSION_INTERVAL_US = 500000 };
+
+typedef enum { CCID_IN_IDLE, CCID_IN_EXTENSION, CCID_IN_REPLY } ccid_in_state;
+
 static uint8_t receive_packet[CCID_PACKET_BYTES], input[CCID_MESSAGE_BYTES], output[CCID_MESSAGE_BYTES];
+static uint8_t extension[CCID_USB_HEADER_BYTES];
 static uint8_t notification[] = {0x50, 0x03};
 static uint8_t port;
 static bool configured, powered, send_zlp, retry_out;
+static struct {
+    ccid_in_state in_state;
+    bool active, wait_started, reply_pending;
+    size_t reply_length;
+    uint8_t slot, seq;
+    int64_t next_at;
+} tx;
 static int abort_sequence = -1;
 static bluekey_ccid_ingress rx;
 static bool frame_pending, pending_malformed, link_loss_pending;
@@ -41,6 +53,7 @@ static void reset(uint8_t rhport)
 {
     (void)rhport;
     configured = send_zlp = retry_out = false;
+    memset(&tx, 0, sizeof(tx));
     abort_sequence = -1;
     frame_pending = false;
     ++link_epoch;
@@ -48,6 +61,7 @@ static void reset(uint8_t rhport)
     rx = (bluekey_ccid_ingress){0};
     mbedtls_platform_zeroize(input, sizeof(input));
     mbedtls_platform_zeroize(output, sizeof(output));
+    mbedtls_platform_zeroize(extension, sizeof(extension));
     mbedtls_platform_zeroize(receive_packet, sizeof(receive_packet));
 }
 
@@ -59,7 +73,14 @@ static void notify_slot(void)
         usb_endpoint_transfer(port, CCID_INTERRUPT, notification, sizeof(notification));
 }
 
-void usb_ccid_suspend(void) { abort_sequence = -1; power_off(); }
+void usb_ccid_suspend(void)
+{
+    abort_sequence = -1;
+    tx.active = tx.wait_started = tx.reply_pending = false;
+    tx.reply_length = 0;
+    tx.next_at = 0;
+    power_off();
+}
 void usb_ccid_resume(void) { notify_slot(); }
 
 static uint16_t open_interface(uint8_t rhport, const tusb_desc_interface_t *interface, uint16_t available)
@@ -120,26 +141,69 @@ bool usb_ccid_take(usb_ccid_frame *frame)
     if (!frame_pending) return false;
     frame_pending = false;
     rx.discard = false;
+    tx.active = !pending_malformed && powered && abort_sequence < 0 &&
+                input[0] == CCID_CMD_XFR_BLOCK && !input[5];
+    tx.wait_started = false;
+    tx.next_at = 0;
+    if (tx.active) {
+        tx.slot = input[5];
+        tx.seq = input[6];
+    }
     *frame = (usb_ccid_frame){.input = input, .output = output, .powered = &powered,
         .malformed = pending_malformed, .abort_sequence = &abort_sequence, .epoch = link_epoch};
     return true;
 }
 
+static bool send_reply(size_t length)
+{
+    if (length && length <= sizeof(output)) {
+        send_zlp = length % CCID_PACKET_BYTES == 0;
+        tx.in_state = CCID_IN_REPLY;
+        if (usb_endpoint_transfer(port, CCID_IN, output, length)) return true;
+        tx.in_state = CCID_IN_IDLE;
+    }
+    send_zlp = false;
+    mbedtls_platform_zeroize(output, sizeof(output));
+    return arm_out();
+}
+
+void usb_ccid_service_time_extension(int64_t now)
+{
+    if (!configured || !powered || abort_sequence >= 0 || !tx.active) return;
+    if (!tx.wait_started) {
+        tx.wait_started = true;
+        tx.next_at = now + CCID_TIME_EXTENSION_INTERVAL_US;
+        return;
+    }
+    if (now < tx.next_at || tx.in_state != CCID_IN_IDLE || !usb_endpoint_ready(port, CCID_IN)) return;
+    const size_t length = bluekey_ccid_time_extension(tx.slot, tx.seq, extension, sizeof(extension));
+    if (!length) return;
+    tx.next_at = now + CCID_TIME_EXTENSION_INTERVAL_US;
+    tx.in_state = CCID_IN_EXTENSION;
+    if (!usb_endpoint_transfer(port, CCID_IN, extension, (uint16_t)length)) {
+        tx.in_state = CCID_IN_IDLE;
+        mbedtls_platform_zeroize(extension, sizeof(extension));
+    }
+}
+
 void usb_ccid_complete(const usb_ccid_frame *frame, size_t length)
 {
+    tx.active = tx.wait_started = false;
+    tx.next_at = 0;
     if (!configured || frame->epoch != link_epoch) {
+        tx.reply_pending = false;
+        tx.reply_length = 0;
         if (!configured || !frame_pending) mbedtls_platform_zeroize(output, sizeof(output));
         return;
     }
     mbedtls_platform_zeroize(input, rx.used);
     rx = (bluekey_ccid_ingress){0};
-    if (length && length <= sizeof(output)) {
-        send_zlp = length % CCID_PACKET_BYTES == 0;
-        if (usb_endpoint_transfer(port, CCID_IN, output, length)) return;
+    if (tx.in_state == CCID_IN_EXTENSION) {
+        tx.reply_pending = true;
+        tx.reply_length = length;
+        return;
     }
-    send_zlp = false;
-    mbedtls_platform_zeroize(output, sizeof(output));
-    (void)arm_out();
+    (void)send_reply(length);
 }
 
 static bool transfer(uint8_t rhport, uint8_t endpoint, xfer_result_t result, uint32_t size)
@@ -147,10 +211,24 @@ static bool transfer(uint8_t rhport, uint8_t endpoint, xfer_result_t result, uin
     (void)rhport;
     if (endpoint == CCID_INTERRUPT) return true;
     if (endpoint == CCID_IN) {
+        if (tx.in_state == CCID_IN_EXTENSION) {
+            tx.in_state = CCID_IN_IDLE;
+            mbedtls_platform_zeroize(extension, sizeof(extension));
+            if (tx.reply_pending) {
+                const size_t length = tx.reply_length;
+                tx.reply_pending = false;
+                tx.reply_length = 0;
+                return send_reply(length);
+            }
+            if (tx.active) return true;
+            mbedtls_platform_zeroize(output, sizeof(output));
+            return arm_out();
+        }
         if (result == XFER_RESULT_SUCCESS && send_zlp) {
             send_zlp = false;
             if (usb_endpoint_transfer(port, CCID_IN, NULL, 0)) return true;
         }
+        tx.in_state = CCID_IN_IDLE;
         send_zlp = false;
         mbedtls_platform_zeroize(output, sizeof(output));
         return arm_out();

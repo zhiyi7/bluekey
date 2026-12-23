@@ -53,10 +53,10 @@ python3 tools/bluekey_regression.py --only usb-fido -- --serial '<测试板应�
 | `ble-items` | `--peer <BLE> --manual --quiet --all` | 条目 CRUD；`--only capacity\|note-count\|note-performance\|endurance` 各自另跑且必须加 `--disposable-fixture`。新配对或初始化 PIN 也必须加此标志。 |
 | `ble-reset` | `--peer <BLE> --port <夹具串口> --all` | 默认只测取消。实际清除用 `--only clear-bonds\|erase-data\|erase-device\|disconnect-erase-data`，必须再加 `--disposable-fixture`。 |
 | `backup-dual` | `--source-peer <源 BLE> --target-peer <目标 BLE> --target-usb-serial <目标 USB> --disposable-fixtures` | 两块独立测试板，实际进行备份和恢复；软件模拟用 `--only host`。 |
-| `usb-fido` | `--serial <USB> --touch`；另选 `--selection-only`、`--pin-cache-touch` 或独立的 `--u2f-touch` | USB CTAP2、PIN、签名及 U2F；注册和签名测试会改变测试数据。 |
+| `usb-fido` | `--serial <USB> --touch`；另选 `--selection-only`、`--pin-cache-touch`、`--ed25519-touch`、`--full-touch` 或独立的 `--u2f-touch` | USB CTAP2、PIN、签名（含 Ed25519 常驻/`hmac-secret-mc`/非驻留及负例）及 U2F；所有启用的按键项均**统一排在最前面**执行，无按键项随后自动完成；注册和签名测试会改变测试数据。 |
 | `usb-management` | `--serial <USB> --disposable-fixture`；可收窄到 `--only config\|otp` | 使用原版 YubiKit 验证应用开关、OTP 槽编程和交换；不重置应用。 |
 | `usb-cards` | `--serial <USB>`；可加 `--only ccid\|oath\|piv\|openpgp`（四选一） | S3 和 RP2350 共用；通过 PC/SC 和管理序列号定位，不比较板型、PID、固定 ATR 或预置账户。默认只读：CCID 通信及已启用的 OATH、PIV、OpenPGP；禁用项报告未覆盖。脚本自检用 `--self-test`（不接板，不传序列号）。 |
-| `usb-cards` 写入用例 | `--serial <USB> --only <用例> --apply` | 仅获准的隔离板。`oath-account` 临时账户新增、计算、改名、删除；`piv-key` 仅在无密钥和证书的 9E 生成、签名、删除；`openpgp-init-sign` 仅在空签名槽生成并验证签名，测试键保留。需要现有密码、PIN 或管理密钥时在终端输入；不重置应用。未加 `--apply` 只显示计划，不连接设备。 |
+| `usb-cards` 写入用例 | `--serial <USB> --only <用例> --apply` | 仅获准的隔离板。`oath-account` 临时账户新增、计算、改名、删除；`piv-key` 在空 9E 生成 P-256、签名、删除；`piv-25519` 在空 9E/9D/82 验证 Ed25519/X25519/P-256 生成、导入、签名/ECDH、移动、`0xF9` 证明及拒绝导入私钥；`piv-touch` 在空 9E 验证 Ed25519 `TOUCH_POLICY.ALWAYS`（1 次按键）；`piv-retries` 验证 `SET PIN RETRIES`（`0xFA`，注意会重置 PIN/PUK 为默认值）；`openpgp-init-sign` 在空签名槽生成并验证签名（保留测试键）；`openpgp-25519` 在空 AUT/DEC 槽验证 Ed25519/X25519 生成、导入（`0xDB`）、认证/ECDH 与 UIF 读写并恢复为空 P-256；`openpgp-touch` 在空 AUT 槽验证 Ed25519 `UIF=On/Cached`（2 次按键）并恢复；`ykman-cli` 调用 `ykman` 验证 PIV ED25519/X25519 与 OpenPGP `set-touch`。按键项（`piv-touch`、`openpgp-touch`）先跑。未加 `--apply` 只显示计划，不连接设备。 |
 
 ### 实体 BOOT / RESET 自动化
 

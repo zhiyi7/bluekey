@@ -146,7 +146,7 @@ bluekey_result passkey_find_unique(const passkey_record_context *access, const p
         .user_name = {(uint8_t)('k' + row)}, .user_name_length = 1,
         .algorithm = PASSKEY_ES256, .uv_policy = PASSKEY_UV_REQUIRED,
         .cred_blob_length = PASSKEY_CRED_BLOB_MAX};
-    memset(out->p256_scalar, 0xe1, sizeof(out->p256_scalar));
+    memset(out->key_material, 0xe1, sizeof(out->key_material));
     memset(out->cred_blob, 0xe2, sizeof(out->cred_blob));
     return BLUEKEY_OK;
 }
@@ -172,6 +172,13 @@ bluekey_result passkey_delete(const passkey_record_context *access, const passke
     removed[index_of(id)] = true;
     return BLUEKEY_OK;
 }
+
+bluekey_result bluekey_ed25519_public_key(const uint8_t seed[32], uint8_t pub[32])
+{ (void)seed; memset(pub, 0x22, 32); return BLUEKEY_OK; }
+bluekey_result bluekey_ed25519_generate(uint8_t seed[32], uint8_t pub[32])
+{ memset(seed, 0x11, 32); memset(pub, 0x22, 32); return BLUEKEY_OK; }
+bluekey_result bluekey_ed25519_sign(const uint8_t seed[32], const uint8_t *m, size_t n, uint8_t sig[64])
+{ (void)seed; (void)m; (void)n; memset(sig, 0x33, 64); return BLUEKEY_OK; }
 
 static void test_web_management(void)
 {

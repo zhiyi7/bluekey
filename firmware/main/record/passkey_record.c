@@ -55,10 +55,10 @@ static uint8_t credential_flags(const passkey_item_data *data)
         (data->has_large_blob_key ? FLAG_LARGE : 0) | (data->has_hmac_secret ? FLAG_HMAC : 0);
 }
 
-/* Check representability in this fixed ES256 layout, not credential semantics. */
+/* Check representability in this fixed 32-byte key layout, not credential semantics. */
 static bool fits_record(const passkey_item_data *data)
 {
-    return data && data->algorithm == PASSKEY_ES256 &&
+    return data && (data->algorithm == PASSKEY_ES256 || data->algorithm == PASSKEY_EDDSA) &&
         (unsigned)data->uv_policy <= UINT8_MAX &&
         valid_lengths(data->rp_id_length, data->user_id_length, data->user_name_length) &&
         data->cred_blob_length <= PASSKEY_CRED_BLOB_MAX;
@@ -98,14 +98,14 @@ static bluekey_result resolve_rp(const passkey_rp_query *query, passkey_rp_id_ha
 static size_t encode_body(const passkey_item_data *data, const passkey_credential_id *id,
     uint8_t body[BODY_MAX])
 {
-    body[0] = 1;
+    body[0] = data->algorithm == PASSKEY_EDDSA ? 2 : 1;
     body[1] = credential_flags(data);
     body[2] = (uint8_t)data->rp_id_length;
     body[3] = data->user_id_length;
     body[4] = data->user_name_length;
     body[5] = data->cred_blob_length;
     memcpy(body + 6, id->bytes, ID_BYTES);
-    memcpy(body + 6 + ID_BYTES, data->p256_scalar, sizeof(data->p256_scalar));
+    memcpy(body + 6 + ID_BYTES, data->key_material, sizeof(data->key_material));
     size_t n = BODY_FIXED;
     memcpy(body + n, data->rp_id, data->rp_id_length); n += data->rp_id_length;
     memcpy(body + n, data->user_id, data->user_id_length); n += data->user_id_length;
@@ -117,17 +117,18 @@ static size_t encode_body(const passkey_item_data *data, const passkey_credentia
 static bluekey_result decode_body(const uint8_t *body, size_t n, const uint8_t proof[PROOF_SIZE],
     passkey_item_data *out)
 {
-    if (n < BODY_FIXED || body[0] != 1 || (body[1] & ~(FLAG_BE | FLAG_BS | FLAG_LARGE | FLAG_HMAC)) ||
+    if (n < BODY_FIXED || (body[0] != 1 && body[0] != 2) || (body[1] & ~(FLAG_BE | FLAG_BS | FLAG_LARGE | FLAG_HMAC)) ||
         !valid_lengths(body[2], body[3], body[4]) || body[5] > PASSKEY_CRED_BLOB_MAX ||
         n != BODY_FIXED + (size_t)body[2] + body[3] + body[4] + body[5])
         return BLUEKEY_ERR_RECORD_FORMAT_INVALID;
     if (mbedtls_ct_memcmp(body + 6, proof, ID_BYTES)) return BLUEKEY_ERR_RECORD_BINDING_MISMATCH;
-    *out = (passkey_item_data){.algorithm = PASSKEY_ES256, .uv_policy = (passkey_uv_policy)proof[PROOF_UV],
+    *out = (passkey_item_data){.algorithm = body[0] == 2 ? PASSKEY_EDDSA : PASSKEY_ES256,
+        .uv_policy = (passkey_uv_policy)proof[PROOF_UV],
         .rp_id_length = body[2], .user_id_length = body[3], .user_name_length = body[4],
         .cred_blob_length = body[5], .backup_eligible = (body[1] & FLAG_BE) != 0,
         .backed_up = (body[1] & FLAG_BS) != 0, .has_large_blob_key = (body[1] & FLAG_LARGE) != 0,
         .has_hmac_secret = (body[1] & FLAG_HMAC) != 0};
-    memcpy(out->p256_scalar, body + 6 + ID_BYTES, sizeof(out->p256_scalar));
+    memcpy(out->key_material, body + 6 + ID_BYTES, sizeof(out->key_material));
     size_t i = BODY_FIXED;
     memcpy(out->rp_id, body + i, body[2]); i += body[2];
     memcpy(out->user_id, body + i, body[3]); i += body[3];
@@ -213,9 +214,18 @@ bluekey_result passkey_probe_item(const passkey_record_context *storage,
     return rc;
 }
 
+static passkey_algorithm summary_algorithm(const uint8_t bytes[65])
+{
+    static const uint8_t zero[32] = {0};
+    if (bytes[0] == 0x04) return PASSKEY_ES256;
+    if (bytes[0] == PASSKEY_EDDSA_PUBKEY_TAG && !memcmp(bytes + 33, zero, sizeof(zero))) return PASSKEY_EDDSA;
+    return 0;
+}
+
 static bluekey_result store_summary(const passkey_record_context *storage, const uint8_t proof[PROOF_SIZE], const passkey_item_data *data,
     const passkey_public_key *public_key)
 {
+    if (summary_algorithm(public_key->bytes) != data->algorithm) return BLUEKEY_ERR_INVALID_ARGUMENT;
     char path[PATH_BYTES];
     uint8_t record[META_MAX];
     memcpy(record, proof, PROOF_SIZE);
@@ -248,7 +258,9 @@ static bluekey_result load_summary(const passkey_record_context *storage, const 
     uint8_t hash[RP_BYTES];
     if (bluekey_sha256(record + META_FIXED, rp, hash) != BLUEKEY_OK) return BLUEKEY_ERR_CRYPTO_OPERATION_FAILED;
     if (mbedtls_ct_memcmp(hash, proof + PROOF_RP, RP_BYTES)) return BLUEKEY_ERR_RECORD_BINDING_MISMATCH;
-    *out = (passkey_readonly_summary){.algorithm = PASSKEY_ES256,
+    const passkey_algorithm alg = summary_algorithm(record + PROOF_SIZE);
+    if (!alg) return BLUEKEY_ERR_RECORD_FORMAT_INVALID;
+    *out = (passkey_readonly_summary){.algorithm = alg,
         .uv_policy = (passkey_uv_policy)proof[PROOF_UV],
         .account = {.rp_length = rp, .user_length = user, .name_length = name}};
     memcpy(out->account.id.bytes, proof, ID_BYTES);
@@ -454,7 +466,8 @@ static bluekey_result carry_summary(const passkey_record_context *storage, const
     passkey_item_data previous;
     rc = read_body(storage, proof, &previous);
     if (rc == BLUEKEY_OK &&
-        mbedtls_ct_memcmp(previous.p256_scalar, data->p256_scalar, sizeof(previous.p256_scalar)))
+        (previous.algorithm != data->algorithm ||
+         mbedtls_ct_memcmp(previous.key_material, data->key_material, sizeof(previous.key_material))))
         rc = BLUEKEY_ERR_PASSKEY_REPLACEMENT_PUBLIC_KEY_REQUIRED;
     mbedtls_platform_zeroize(&previous, sizeof(previous));
     if (rc != BLUEKEY_OK) return rc;

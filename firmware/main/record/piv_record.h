@@ -4,6 +4,7 @@
 
 typedef struct {
     uint8_t pin[8], puk[8], pin_retries, puk_retries;
+    uint8_t pin_max_retries, puk_max_retries;
     uint8_t management_algorithm, management_key_length, management_key[32];
     bool pin_default, puk_default, management_default;
 } piv_storage_state;
@@ -12,6 +13,7 @@ typedef struct { uint8_t origin, pin_policy, touch_policy; } piv_slot_policy;
 
 bluekey_result piv_state_find_unique(piv_storage_state *out);
 bluekey_result piv_state_upsert(const piv_storage_state *state);
+bluekey_result piv_certificate_exists(uint8_t slot);
 bluekey_result piv_certificate_find_unique(const vault_record_context *storage, uint8_t slot,
     uint8_t *out, size_t capacity, size_t *out_length);
 bluekey_result piv_certificate_upsert(const vault_record_context *storage, uint8_t slot,
@@ -36,4 +38,6 @@ bluekey_result piv_slot_delete(const vault_record_context *storage, uint8_t slot
 bluekey_result piv_record_open(vault_item_key *key);
 bluekey_result piv_slot_key_find_unique(const vault_record_context *storage, uint8_t slot,
     piv_slot_key *key, piv_slot_policy *policy);
+/* Only application reset preserves the attestation identity. */
+bluekey_result piv_records_reset_application(void);
 bluekey_result piv_records_clear(void);

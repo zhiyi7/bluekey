@@ -144,6 +144,9 @@ void usb_platform_service_wait(void)
     const int64_t now = platform_time_us();
     usb_hid_link_expire_input(now);
     if (usb_hid_link_keepalive_due(now) && !bluekey_usb_fido_cancelled(NULL)) usb_hid_link_active_keepalive(now);
+#ifdef BLUEKEY_USB_CCID
+    usb_ccid_service_time_extension(now);
+#endif
 }
 
 void bluekey_usb_worker_start(int64_t boot_time)

@@ -7,6 +7,9 @@ enum { FIDO_SEALED_ID_MIN = 66, FIDO_SEALED_ID_MAX = 98 };
 bluekey_result fido_register(const passkey_item_data *attributes, const uint8_t rp_hash[32], bool resident,
     uint8_t id[FIDO_SEALED_ID_MAX], size_t *id_length, passkey_public_key *public_key,
     uint8_t *large_blob_key);
+bluekey_result fido_register_with_hmac(const passkey_item_data *attributes, const uint8_t rp_hash[32], bool resident,
+    uint8_t id[FIDO_SEALED_ID_MAX], size_t *id_length, passkey_public_key *public_key,
+    uint8_t *large_blob_key, const uint8_t *hmac_salts, size_t hmac_salts_length, uint8_t *hmac_out);
 bluekey_result fido_create_resident(const passkey_credential_id *id, const passkey_item_data *row);
 bluekey_result fido_find(const uint8_t *id, size_t id_length, const passkey_rp_id_hash *rp,
     bool user_verified, passkey_item_data *out);
@@ -52,6 +55,7 @@ bluekey_result fido_delete_credential(const passkey_credential_id *id);
 bluekey_result fido_update_user(const passkey_credential_id *id, const uint8_t *user, size_t user_length,
     const uint8_t *name, size_t name_length);
 bluekey_result fido_sign(const uint8_t scalar[32], const uint8_t *message, size_t length, uint8_t raw[64]);
+bluekey_result fido_sign_eddsa(const uint8_t seed[32], const uint8_t *message, size_t length, uint8_t sig[64]);
 bluekey_result fido_large_blob_key(const uint8_t scalar[32], uint8_t out[32]);
 uint32_t fido_catalog_revision(void);
 bluekey_result fido_read_config(fido_config_data *out);

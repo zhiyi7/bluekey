@@ -837,9 +837,9 @@ static void settings_and_shortcuts(void)
  * while Login/Card/Note/Shortcut go through their native Record modules. */
 static const passkey_credential_id fixture_credential = {.bytes = "a379a6tial0123456789abcdefghijkl"};
 static const passkey_item_data fixture_passkey = {
-    .algorithm = PASSKEY_ES256, .uv_policy = PASSKEY_UV_REQUIRED,
+    .algorithm = BLUEKEY_SECURE_NOTES ? PASSKEY_EDDSA : PASSKEY_ES256, .uv_policy = PASSKEY_UV_REQUIRED,
     .rp_id = "example.com", .rp_id_length = 11, .user_id = {1}, .user_id_length = 1,
-    .p256_scalar = {[31] = 19}, .has_hmac_secret = true, .has_large_blob_key = true
+    .key_material = {[31] = 19}, .has_hmac_secret = true, .has_large_blob_key = true
 };
 static bool test_passkey_present, passkey_recreated;
 bluekey_result fido_inventory_next(vault_item_cursor *cursor, passkey_credential_id *out)
@@ -857,7 +857,7 @@ bluekey_result fido_find(const uint8_t *id, size_t n, const passkey_rp_id_hash *
 bluekey_result fido_create_resident(const passkey_credential_id *id, const passkey_item_data *item)
 {
     assert(!memcmp(id, &fixture_credential, sizeof(*id)) &&
-        item->p256_scalar[31] == 19 && item->has_large_blob_key && item->has_hmac_secret &&
+        item->algorithm == fixture_passkey.algorithm && !memcmp(item->key_material, fixture_passkey.key_material, 32) && item->has_large_blob_key && item->has_hmac_secret &&
         item->uv_policy == PASSKEY_UV_REQUIRED);
     passkey_recreated = true;
     return BLUEKEY_OK;

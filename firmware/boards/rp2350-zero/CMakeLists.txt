@@ -52,6 +52,8 @@ add_executable(bluekey_rp2350_zero
     button_input.c "../../platform/common/button_gesture.c"
     usb_platform.c "../../platform/tinyusb/usb_capabilities.c" ${BLUEKEY_USB_BASE_SOURCES}
     "${LITTLEFS_SOURCE}/lfs.c" "${LITTLEFS_SOURCE}/lfs_util.c")
+include("../../cmake/curve25519.cmake")
+bluekey_add_curve25519(bluekey_rp2350_zero "${main}")
 bluekey_configure_usb_identity(bluekey_rp2350_zero)
 if(BLUEKEY_CCID_FIXTURE OR BLUEKEY_OATH_FIXTURE OR BLUEKEY_PIV_FIXTURE OR BLUEKEY_OPENPGP_FIXTURE)
     target_sources(bluekey_rp2350_zero PRIVATE ${BLUEKEY_USB_CCID_SOURCES})

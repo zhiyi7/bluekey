@@ -21,6 +21,9 @@ bluekey_piv_witness_result bluekey_piv_finish_witness(const uint8_t *proof, cons
 
 typedef enum { BLUEKEY_PGP_SIGN, BLUEKEY_PGP_USER, BLUEKEY_PGP_ADMIN } bluekey_openpgp_grant;
 void bluekey_openpgp_session_reset(void);
+uint32_t bluekey_openpgp_session_epoch(void);
+bool bluekey_openpgp_touch_cached(int64_t now);
+void bluekey_openpgp_cache_touch(int64_t now);
 bool bluekey_openpgp_pin_granted(bluekey_openpgp_grant grant);
 void bluekey_openpgp_pin_set(bluekey_openpgp_grant grant, bool verified);
 void bluekey_openpgp_pin_failed(bluekey_openpgp_grant grant);

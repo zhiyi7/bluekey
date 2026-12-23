@@ -1,3 +1,4 @@
+#include "common/card_identity.h"
 #include "usb_management_wire.h"
 
 #include <string.h>
@@ -49,8 +50,8 @@ size_t usb_mgmt_encode_device_info(uint8_t output[USB_DEVICE_INFO_BYTES],
         1, 2, (uint8_t)(supported >> 8), (uint8_t)supported,
         2, 4, (uint8_t)(serial >> 24), (uint8_t)(serial >> 16), (uint8_t)(serial >> 8), (uint8_t)serial,
         3, 2, (uint8_t)(enabled >> 8), (uint8_t)enabled,
-        4, 1, 3,
-        5, 3, 5, 8, 0
+        4, 1, BLUEKEY_CARD_FORM_FACTOR,
+        5, 3, BLUEKEY_CARD_VERSION_BYTES
     };
     _Static_assert(sizeof(info) == USB_DEVICE_INFO_BYTES, "USB DeviceInfo length");
     memcpy(output, info, sizeof(info));

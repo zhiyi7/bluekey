@@ -71,7 +71,7 @@ static uint8_t cm_next_summary(cbor_writer *writer, uint8_t command)
             passkey_item_data data = {0};
             bluekey_result loaded = fido_find(row->id.bytes, sizeof(row->id.bytes), &row->rp_hash, true, &data);
             if (loaded == BLUEKEY_OK && data.has_large_blob_key) {
-                loaded = fido_large_blob_key(data.p256_scalar, blob_key);
+                loaded = fido_large_blob_key(data.key_material, blob_key);
                 include_key = loaded == BLUEKEY_OK;
             }
             mbedtls_platform_zeroize(&data, sizeof(data));
@@ -307,21 +307,55 @@ static uint8_t make_credential(cbor_item args, cbor_writer *writer, const ctap_u
     assertion_row entry = {0};
     uint8_t rp_hash[32], lb_key[32];
     if (bluekey_sha256(rp.data, rp.length, rp_hash)) return BLUEKEY_CTAP_STATUS_OTHER;
+    ctap_wire_hmac_secret_request hmac_mc = {0};
+    uint8_t mc_secret[64] = {0}, mc_salts[64] = {0}, mc_outputs[64] = {0}, mc_response[80] = {0};
+    size_t mc_response_length = 0;
+    const bool has_hmac_mc = request.hmac_mc.data != NULL;
+    if (has_hmac_mc) {
+        const uint8_t ext_status = ctap_wire_decode_hmac_secret(request.hmac_mc, &hmac_mc);
+        if (ext_status != BLUEKEY_CTAP_STATUS_OK) return ext_status;
+    }
     uint8_t status = bluekey_fido_authorize(request.auth, request.protocol, hash, rp_hash, PERMISSION_MC, ui);
     if (status != BLUEKEY_CTAP_STATUS_OK) return status;
+    if (has_hmac_mc) {
+        const bool ok = !bluekey_fido_agreement_secret(hmac_mc.peer, hmac_mc.protocol, mc_secret) &&
+            bluekey_fido_verify_pin_proof(hmac_mc.protocol, mc_secret, hmac_mc.encrypted.data,
+                                          hmac_mc.encrypted.length, hmac_mc.proof);
+        if (!ok) {
+            mbedtls_platform_zeroize(mc_secret, sizeof(mc_secret));
+            return BLUEKEY_CTAP_STATUS_PIN_AUTH_INVALID;
+        }
+        if (bluekey_ctap_pin_cipher(hmac_mc.protocol, false, mc_secret, hmac_mc.encrypted.data,
+                                    mc_salts, hmac_mc.salt_length)) {
+            mbedtls_platform_zeroize(mc_secret, sizeof(mc_secret));
+            mbedtls_platform_zeroize(mc_salts, sizeof(mc_salts));
+            return BLUEKEY_CTAP_STATUS_OTHER;
+        }
+    }
     bluekey_result found = find_credential(ui, request.exclude, rp_hash, true, &entry, NULL, NULL);
     mbedtls_platform_zeroize(&entry, sizeof(entry));
-    if (found != BLUEKEY_OK && found != BLUEKEY_ERR_RECORD_NOT_FOUND) return BLUEKEY_CTAP_STATUS_OTHER;
+    if (found != BLUEKEY_OK && found != BLUEKEY_ERR_RECORD_NOT_FOUND) {
+        status = BLUEKEY_CTAP_STATUS_OTHER;
+        goto mc_cleanup;
+    }
     const uint32_t revision = bluekey_ctap_token_revision();
     status = bluekey_fido_presence(ui);
-    if (status != BLUEKEY_CTAP_STATUS_OK) return status;
-    if (revision != bluekey_ctap_token_revision() || !pin_vault_is_unlocked() || !bluekey_ctap_grant_owns(ui->pin_cache, bluekey_ctap_token_owner()))
-        return BLUEKEY_CTAP_STATUS_PIN_REQUIRED;
-    if (found == BLUEKEY_OK) return BLUEKEY_CTAP_STATUS_CREDENTIAL_EXCLUDED;
-    if (ui->cancelled(ui->context)) return BLUEKEY_CTAP_STATUS_CANCELLED;
+    if (status != BLUEKEY_CTAP_STATUS_OK) goto mc_cleanup;
+    if (revision != bluekey_ctap_token_revision() || !pin_vault_is_unlocked() || !bluekey_ctap_grant_owns(ui->pin_cache, bluekey_ctap_token_owner())) {
+        status = BLUEKEY_CTAP_STATUS_PIN_REQUIRED;
+        goto mc_cleanup;
+    }
+    if (found == BLUEKEY_OK) {
+        status = BLUEKEY_CTAP_STATUS_CREDENTIAL_EXCLUDED;
+        goto mc_cleanup;
+    }
+    if (ui->cancelled(ui->context)) {
+        status = BLUEKEY_CTAP_STATUS_CANCELLED;
+        goto mc_cleanup;
+    }
     /* This adapter translates normalized wire fields, while generation and
        persistence are shared for the USB and BLE CTAP entry points. */
-    passkey_item_data attributes = {.algorithm = PASSKEY_ES256, .rp_id_length = rp.length,
+    passkey_item_data attributes = {.algorithm = (passkey_algorithm)request.algorithm, .rp_id_length = rp.length,
         .backup_eligible = true, .backed_up = true, .has_hmac_secret = hmac_enabled,
         .has_large_blob_key = large_blob_enabled,
         .uv_policy = protection.data ? (passkey_uv_policy)(protection.value - 1) : PASSKEY_UV_OPTIONAL};
@@ -346,12 +380,22 @@ static uint8_t make_credential(cbor_item args, cbor_writer *writer, const ctap_u
     uint8_t cred_id[FIDO_SEALED_ID_MAX];
     passkey_public_key generated_key;
     size_t id_length = 0;
-    const bluekey_result saved = fido_register(&attributes, rp_hash, rk_enabled, cred_id,
-        &id_length, &generated_key, large_blob_enabled ? lb_key : NULL);
+    const bluekey_result saved = fido_register_with_hmac(&attributes, rp_hash, rk_enabled, cred_id,
+        &id_length, &generated_key, large_blob_enabled ? lb_key : NULL,
+        has_hmac_mc ? mc_salts : NULL, has_hmac_mc ? hmac_mc.salt_length : 0,
+        has_hmac_mc ? mc_outputs : NULL);
     mbedtls_platform_zeroize(&attributes, sizeof(attributes));
     if (saved != BLUEKEY_OK) {
-        mbedtls_platform_zeroize(lb_key, sizeof(lb_key));
-        return saved == BLUEKEY_ERR_NO_SPACE ? BLUEKEY_CTAP_STATUS_KEY_STORE_FULL : BLUEKEY_CTAP_STATUS_OTHER;
+        status = saved == BLUEKEY_ERR_NO_SPACE ? BLUEKEY_CTAP_STATUS_KEY_STORE_FULL : BLUEKEY_CTAP_STATUS_OTHER;
+        goto mc_cleanup;
+    }
+    if (has_hmac_mc) {
+        if (bluekey_ctap_pin_cipher(hmac_mc.protocol, true, mc_secret, mc_outputs,
+                                    mc_response, hmac_mc.salt_length)) {
+            status = BLUEKEY_CTAP_STATUS_OTHER;
+            goto mc_cleanup;
+        }
+        mc_response_length = bluekey_ctap_pin_encrypted_length(hmac_mc.protocol, hmac_mc.salt_length);
     }
     uint8_t min_pin = 0;
     if (request.min_pin_requested) {
@@ -364,10 +408,17 @@ static uint8_t make_credential(cbor_item args, cbor_writer *writer, const ctap_u
         }
     }
     ctap_wire_write_make_response(writer, &request, rp_hash, BACKUP_ELIGIBLE | BACKUP_STATE,
-                                 cred_id, id_length, generated_key.bytes, min_pin, large_blob_enabled ? lb_key : NULL);
-    mbedtls_platform_zeroize(lb_key, sizeof(lb_key));
+                                 cred_id, id_length, generated_key.bytes, min_pin,
+                                 large_blob_enabled ? lb_key : NULL,
+                                 mc_response_length ? mc_response : NULL, mc_response_length);
     ui->succeeded();
-    return BLUEKEY_CTAP_STATUS_OK;
+    status = BLUEKEY_CTAP_STATUS_OK;
+mc_cleanup:
+    mbedtls_platform_zeroize(lb_key, sizeof(lb_key));
+    mbedtls_platform_zeroize(mc_secret, sizeof(mc_secret));
+    mbedtls_platform_zeroize(mc_salts, sizeof(mc_salts));
+    mbedtls_platform_zeroize(mc_outputs, sizeof(mc_outputs));
+    return status;
 }
 
 static int sign(const uint8_t scalar[32], const uint8_t *message, size_t size,
@@ -396,7 +447,7 @@ static uint8_t append_hmac_secret(const assertion_row *entry, bool verified,
         bluekey_fido_verify_pin_proof(protocol, secret, encrypted.data, encrypted.length, auth)) {
         status = BLUEKEY_CTAP_STATUS_OTHER;
         if (bluekey_ctap_pin_cipher(protocol, false, secret, encrypted.data, salts, length) ||
-            fido_hmac_secret(entry->data.p256_scalar, verified, salts, length, outputs) != BLUEKEY_OK)
+            fido_hmac_secret(entry->data.key_material, verified, salts, length, outputs) != BLUEKEY_OK)
             goto cleanup;
         if (bluekey_ctap_pin_cipher(protocol, true, secret, outputs, response, length)) goto cleanup;
         ctap_wire_write_hmac_secret(writer, response, bluekey_ctap_pin_encrypted_length(protocol, length));
@@ -418,7 +469,8 @@ static uint8_t write_assertion(assertion_row *entry, const uint8_t *cred_id, siz
     uint8_t status = BLUEKEY_CTAP_STATUS_OK;
     if (bluekey_runtime_read_only()) status = BLUEKEY_CTAP_STATUS_NOT_ALLOWED;
     if (ui->cancelled(ui->context)) status = BLUEKEY_CTAP_STATUS_CANCELLED;
-    if (entry->data.algorithm != PASSKEY_ES256) status = BLUEKEY_CTAP_STATUS_OTHER;
+    if (entry->data.algorithm != PASSKEY_ES256 && entry->data.algorithm != PASSKEY_EDDSA)
+        status = BLUEKEY_CTAP_STATUS_OTHER;
     uint8_t message[37 + 160 + 32], signature[BLUEKEY_ES256_DER_MAX], lb_key[32];
     size_t signature_length = 0;
     cbor_writer data = {.data = message, .capacity = sizeof(message) - 32, .length = 37};
@@ -438,7 +490,7 @@ static uint8_t write_assertion(assertion_row *entry, const uint8_t *cred_id, siz
         }
     }
     if (status == BLUEKEY_CTAP_STATUS_OK && emit_lb_key) {
-        if (fido_large_blob_key(entry->data.p256_scalar, lb_key) != BLUEKEY_OK) status = BLUEKEY_CTAP_STATUS_OTHER;
+        if (fido_large_blob_key(entry->data.key_material, lb_key) != BLUEKEY_OK) status = BLUEKEY_CTAP_STATUS_OTHER;
     }
     if (status == BLUEKEY_CTAP_STATUS_OK) {
         ctap_wire_write_auth_header(message, entry->rp_hash, flags | credential_backup_flags(entry) |
@@ -446,10 +498,18 @@ static uint8_t write_assertion(assertion_row *entry, const uint8_t *cred_id, siz
         if (cred_id_length == FIDO_U2F_HANDLE_BYTES && fido_u2f_next_counter(message + 33) != BLUEKEY_OK)
             status = BLUEKEY_CTAP_STATUS_OTHER;
         memcpy(message + data.length, hash, 32);
-        if (status == BLUEKEY_CTAP_STATUS_OK && sign(entry->data.p256_scalar, message, data.length + 32, signature, &signature_length))
-            status = BLUEKEY_CTAP_STATUS_OTHER;
+        if (status == BLUEKEY_CTAP_STATUS_OK) {
+            if (entry->data.algorithm == PASSKEY_EDDSA) {
+                if (fido_sign_eddsa(entry->data.key_material, message, data.length + 32, signature) != BLUEKEY_OK)
+                    status = BLUEKEY_CTAP_STATUS_OTHER;
+                else
+                    signature_length = 64;
+            } else if (sign(entry->data.key_material, message, data.length + 32, signature, &signature_length)) {
+                status = BLUEKEY_CTAP_STATUS_OTHER;
+            }
+        }
     }
-    mbedtls_platform_zeroize(entry->data.p256_scalar, sizeof(entry->data.p256_scalar));
+    mbedtls_platform_zeroize(entry->data.key_material, sizeof(entry->data.key_material));
     if (status != BLUEKEY_CTAP_STATUS_OK) {
         mbedtls_platform_zeroize(lb_key, sizeof(lb_key));
         return status;

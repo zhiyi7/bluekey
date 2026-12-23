@@ -643,7 +643,7 @@ class Board:
         expected_protocols = [2, 1] if route == "fido" else [1]
         verify(info[1] == ["FIDO_2_0", "FIDO_2_1"] and info[6] == expected_protocols, f"{route} FIDO versions")
         if route == "fido":
-            verify(info[2] == ["credProtect", "hmac-secret"], f"{route} GetInfo extensions")
+            verify(info[2] == ["credProtect", "hmac-secret", "hmac-secret-mc"], f"{route} GetInfo extensions")
         expected = {"rk": True, "up": True, "credMgmt": True}
         if route == "fido":
             if cached is None:

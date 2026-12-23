@@ -8,11 +8,16 @@ import argparse
 from contextlib import contextmanager
 from getpass import getpass
 from hashlib import sha256
+from pathlib import Path
 from secrets import token_hex
+import subprocess
 import sys
+import tempfile
+from time import monotonic
 
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric import ec, utils
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519, utils, x25519
 from smartcard.ExclusiveConnectCardConnection import ExclusiveConnectCardConnection
 from smartcard.Exceptions import CardConnectionException, NoCardException
 from smartcard.System import readers
@@ -25,11 +30,25 @@ from yubikit.piv import KEY_TYPE, PIN_POLICY, SLOT, TOUCH_POLICY, PivSession
 
 
 PGP_AID = bytes.fromhex("d27600012401")
+PGP_ED25519_ALG = bytes.fromhex("162b06010401da470f01")
+PGP_X25519_ALG = bytes.fromhex("122b060104019755010501")
+PGP_P256_SIG_AUT_ALG = bytes.fromhex("132a8648ce3d030107")
+PGP_P256_DEC_ALG = bytes.fromhex("122a8648ce3d030107")
 TEST_ISSUER = "BlueKey Regression"
 SEED = b"12345678901234567890"
 APPS = {"oath": CAPABILITY.OATH, "piv": CAPABILITY.PIV, "openpgp": CAPABILITY.OPENPGP}
 READ_CASES = ("ccid", *APPS)
-WRITE_CASES = {"oath-account": "oath", "piv-key": "piv", "openpgp-init-sign": "openpgp"}
+WRITE_CASES = {
+    "oath-account": "oath",
+    "piv-key": "piv",
+    "piv-25519": "piv",
+    "piv-touch": "piv",
+    "piv-retries": "piv",
+    "openpgp-init-sign": "openpgp",
+    "openpgp-25519": "openpgp",
+    "openpgp-touch": "openpgp",
+    "ykman-cli": "piv",
+}
 
 
 def require(condition, message):
@@ -55,7 +74,10 @@ def connect(reader, *, exclusive=False):
     try:
         yield connection
     finally:
-        connection.close()
+        try:
+            connection.close()
+        except Exception:
+            pass
 
 
 def usb_info(connection):
@@ -240,8 +262,320 @@ def exercise_openpgp(connection):
     print("PASS OpenPGP: generate in empty signing slot, verify signature and counter; test key intentionally retained")
 
 
+def verify_piv_attestation(piv, serial, leaf_der, expected_raw_pub, expected_type, pin_policy, touch_policy):
+    issuer_der = piv.get_certificate(SLOT.ATTESTATION).public_bytes(serialization.Encoding.DER)
+    issuer = x509.load_der_x509_certificate(issuer_der)
+    issuer.verify_directly_issued_by(issuer)
+    bc = issuer.extensions.get_extension_for_class(x509.BasicConstraints)
+    require(bc.critical and bc.value.ca, "PIV attestation issuer must have critical CA basic constraints")
+    ku = issuer.extensions.get_extension_for_class(x509.KeyUsage)
+    require(ku.critical and ku.value.key_cert_sign, "PIV attestation issuer must have critical keyCertSign")
+    leaf = x509.load_der_x509_certificate(leaf_der)
+    leaf.verify_directly_issued_by(issuer)
+    require(leaf.serial_number != issuer.serial_number, "PIV leaf certificate must use a distinct serial number")
+    public_key = leaf.public_key()
+    require(isinstance(public_key, expected_type), f"Unexpected attested key type: {type(public_key)}")
+    raw = (public_key.public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+           if expected_type is ec.EllipticCurvePublicKey else public_key.public_bytes_raw())
+    require(raw == expected_raw_pub, "Attested public key mismatch")
+    serial_ext = leaf.extensions.get_extension_for_oid(x509.ObjectIdentifier("1.3.6.1.4.1.41482.3.7")).value.value
+    policy_ext = leaf.extensions.get_extension_for_oid(x509.ObjectIdentifier("1.3.6.1.4.1.41482.3.8")).value.value
+    require(serial_ext == b"\x02\x04" + serial.to_bytes(4, "big"), "Attestation serial extension mismatch")
+    require(policy_ext == bytes([pin_policy, touch_policy]), "Attestation policy extension mismatch")
+
+
+def build_pgp_import(slot_tag, priv_bytes):
+    inner = bytes([slot_tag, 0x00, 0x7F, 0x48, 0x02, 0x92, len(priv_bytes), 0x5F, 0x48, len(priv_bytes)]) + priv_bytes
+    return bytes([0x4D, len(inner)]) + inner
+
+
+def run_ykman(*args):
+    result = subprocess.run(["ykman", *args], capture_output=True, text=True, check=False)
+    require(result.returncode == 0,
+            f"ykman failed ({result.returncode}): {' '.join(args)}\n{result.stdout}{result.stderr}")
+    return result.stdout
+
+
+def exercise_piv_25519(connection, serial):
+    piv = PivSession(connection)
+    for slot in (SLOT.CARD_AUTH, SLOT.KEY_MANAGEMENT, SLOT.RETIRED1):
+        require_empty_piv(piv, slot)
+    key = bytes.fromhex(getpass("PIV management key in hex (existing): "))
+    piv.authenticate(key)
+    try:
+        pub_ed = piv.generate_key(SLOT.CARD_AUTH, KEY_TYPE.ED25519, PIN_POLICY.NEVER, TOUCH_POLICY.NEVER)
+        meta = piv.get_slot_metadata(SLOT.CARD_AUTH)
+        require(meta.key_type == KEY_TYPE.ED25519 and meta.generated is True and
+                meta.pin_policy == PIN_POLICY.NEVER and meta.touch_policy == TOUCH_POLICY.NEVER and
+                meta.public_key.public_bytes_raw() == pub_ed.public_bytes_raw(), "PIV Ed25519 metadata mismatch")
+        for message in (b"", b"hello", bytes(range(130))):
+            signature = piv.sign(SLOT.CARD_AUTH, KEY_TYPE.ED25519, message, None)
+            require(len(signature) == 64, "Invalid PIV Ed25519 signature length")
+            pub_ed.verify(signature, message)
+        att_ed = piv.attest_key(SLOT.CARD_AUTH).public_bytes(serialization.Encoding.DER)
+        verify_piv_attestation(piv, serial, att_ed, pub_ed.public_bytes_raw(),
+                               ed25519.Ed25519PublicKey, PIN_POLICY.NEVER, TOUCH_POLICY.NEVER)
+        piv.delete_key(SLOT.CARD_AUTH)
+
+        pub_move = piv.generate_key(SLOT.KEY_MANAGEMENT, KEY_TYPE.ED25519, PIN_POLICY.NEVER, TOUCH_POLICY.NEVER)
+        piv.move_key(SLOT.KEY_MANAGEMENT, SLOT.RETIRED1)
+        expect_status(lambda: piv.get_slot_metadata(SLOT.KEY_MANAGEMENT), 0x6A88)
+        require(piv.get_slot_metadata(SLOT.RETIRED1).public_key.public_bytes_raw() == pub_move.public_bytes_raw(),
+                "PIV Ed25519 move destination mismatch")
+        piv.delete_key(SLOT.RETIRED1)
+
+        imported_ed = ed25519.Ed25519PrivateKey.generate()
+        piv.put_key(SLOT.CARD_AUTH, imported_ed, PIN_POLICY.NEVER, TOUCH_POLICY.NEVER)
+        meta = piv.get_slot_metadata(SLOT.CARD_AUTH)
+        require(meta.key_type == KEY_TYPE.ED25519 and meta.generated is False, "PIV imported Ed25519 metadata mismatch")
+        sig_imp = piv.sign(SLOT.CARD_AUTH, KEY_TYPE.ED25519, b"imported-ed25519", None)
+        imported_ed.public_key().verify(sig_imp, b"imported-ed25519")
+        expect_status(lambda: piv.attest_key(SLOT.CARD_AUTH), 0x6982)
+        piv.delete_key(SLOT.CARD_AUTH)
+
+        pub_x = piv.generate_key(SLOT.KEY_MANAGEMENT, KEY_TYPE.X25519, PIN_POLICY.NEVER, TOUCH_POLICY.NEVER)
+        meta = piv.get_slot_metadata(SLOT.KEY_MANAGEMENT)
+        require(meta.key_type == KEY_TYPE.X25519 and meta.generated is True, "PIV X25519 metadata mismatch")
+        peer = x25519.X25519PrivateKey.generate()
+        require(piv.calculate_secret(SLOT.KEY_MANAGEMENT, peer.public_key()) == peer.exchange(pub_x),
+                "PIV X25519 ECDH mismatch")
+        expect_status(lambda: piv.calculate_secret(
+            SLOT.KEY_MANAGEMENT, ec.generate_private_key(ec.SECP256R1()).public_key()), 0x6A80)
+        att_x = piv.attest_key(SLOT.KEY_MANAGEMENT).public_bytes(serialization.Encoding.DER)
+        verify_piv_attestation(piv, serial, att_x, pub_x.public_bytes_raw(),
+                               x25519.X25519PublicKey, PIN_POLICY.NEVER, TOUCH_POLICY.NEVER)
+        piv.delete_key(SLOT.KEY_MANAGEMENT)
+
+        imported_x = x25519.X25519PrivateKey.generate()
+        piv.put_key(SLOT.KEY_MANAGEMENT, imported_x, PIN_POLICY.NEVER, TOUCH_POLICY.NEVER)
+        meta = piv.get_slot_metadata(SLOT.KEY_MANAGEMENT)
+        require(meta.key_type == KEY_TYPE.X25519 and meta.generated is False, "PIV imported X25519 metadata mismatch")
+        peer2 = x25519.X25519PrivateKey.generate()
+        require(piv.calculate_secret(SLOT.KEY_MANAGEMENT, peer2.public_key()) == peer2.exchange(imported_x.public_key()),
+                "PIV imported X25519 ECDH mismatch")
+        expect_status(lambda: piv.attest_key(SLOT.KEY_MANAGEMENT), 0x6982)
+        piv.delete_key(SLOT.KEY_MANAGEMENT)
+
+        pub_p = piv.generate_key(SLOT.CARD_AUTH, KEY_TYPE.ECCP256, PIN_POLICY.NEVER, TOUCH_POLICY.NEVER)
+        msg_p = b"BlueKey PIV P-256 attestation"
+        pub_p.verify(piv.sign(SLOT.CARD_AUTH, KEY_TYPE.ECCP256, msg_p, hashes.SHA256()), msg_p, ec.ECDSA(hashes.SHA256()))
+        att_p = piv.attest_key(SLOT.CARD_AUTH).public_bytes(serialization.Encoding.DER)
+        raw_p = pub_p.public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+        verify_piv_attestation(piv, serial, att_p, raw_p, ec.EllipticCurvePublicKey, PIN_POLICY.NEVER, TOUCH_POLICY.NEVER)
+        piv.delete_key(SLOT.CARD_AUTH)
+    finally:
+        piv = PivSession(connection)
+        piv.authenticate(key)
+        for slot in (SLOT.CARD_AUTH, SLOT.KEY_MANAGEMENT, SLOT.RETIRED1):
+            try:
+                piv.delete_key(slot)
+            except ApduError as exc:
+                if exc.sw != 0x6A88:
+                    raise
+    print("PASS PIV: Ed25519/X25519/P-256 generate, import, sign/ECDH, move, attest(0xF9), import attest rejection")
+
+
+def exercise_piv_touch(connection, _serial):
+    piv = PivSession(connection)
+    require_empty_piv(piv, SLOT.CARD_AUTH)
+    key = bytes.fromhex(getpass("PIV management key in hex (existing): "))
+    piv.authenticate(key)
+    public = None
+    try:
+        public = piv.generate_key(SLOT.CARD_AUTH, KEY_TYPE.ED25519, PIN_POLICY.NEVER, TOUCH_POLICY.ALWAYS)
+        message = b"BlueKey PIV Ed25519 touch test"
+        print("Press and release BOOT to confirm PIV Ed25519 signature", flush=True)
+        signature = piv.sign(SLOT.CARD_AUTH, KEY_TYPE.ED25519, message, None)
+        public.verify(signature, message)
+    finally:
+        if public is not None:
+            piv = PivSession(connection)
+            piv.authenticate(key)
+            piv.delete_key(SLOT.CARD_AUTH)
+            require_empty_piv(piv, SLOT.CARD_AUTH)
+    print("PASS PIV: Ed25519 TOUCH_POLICY.ALWAYS signature verified and 9E removed")
+
+
+def exercise_piv_retries(connection, _serial):
+    piv = PivSession(connection)
+    original_pin = piv.get_pin_metadata().total_attempts
+    original_puk = piv.get_puk_metadata().total_attempts
+    pin = getpass("PIV PIN (existing; NOTE set-retries resets PIN/PUK to factory defaults): ")
+    key = bytes.fromhex(getpass("PIV management key in hex (existing): "))
+    piv.verify_pin(pin)
+    piv.authenticate(key)
+    try:
+        piv.set_pin_attempts(4, 5)
+        require(piv.get_pin_metadata().total_attempts == 4 and piv.get_puk_metadata().total_attempts == 5,
+                "PIV SET PIN RETRIES did not update metadata to 4/5")
+    finally:
+        piv = PivSession(connection)
+        piv.verify_pin("123456")
+        piv.authenticate(key)
+        piv.set_pin_attempts(original_pin, original_puk)
+        require(piv.get_pin_metadata().total_attempts == original_pin and
+                piv.get_puk_metadata().total_attempts == original_puk,
+                "PIV retry counts were not restored")
+    print(f"PASS PIV: SET PIN RETRIES (0xFA) updated to 4/5 and restored to {original_pin}/{original_puk}")
+
+
+def require_empty_openpgp(proto, slot_tag):
+    expect_status(lambda: proto.send_apdu(0, 0x47, 0x81, 0, bytes([slot_tag, 0x00])), 0x6A88)
+
+
+def exercise_openpgp_25519(connection, _serial):
+    proto = openpgp(connection)
+    require_empty_openpgp(proto, 0xA4)
+    require_empty_openpgp(proto, 0xB8)
+    admin_pin = getpass("OpenPGP admin PIN (existing): ").encode()
+    user_pin = getpass("OpenPGP user PIN (existing): ").encode()
+    proto.send_apdu(0, 0x20, 0, 0x83, admin_pin)
+    try:
+        proto.send_apdu(0, 0xDA, 0, 0xC3, PGP_ED25519_ALG)
+        tpl_ed = proto.send_apdu(0, 0x47, 0x80, 0, b"\xa4\x00")
+        require(len(tpl_ed) == 37 and tpl_ed.startswith(bytes.fromhex("7f49228620")),
+                "Invalid OpenPGP Ed25519 public key template")
+        pub_ed = ed25519.Ed25519PublicKey.from_public_bytes(tpl_ed[5:])
+        require(proto.send_apdu(0, 0x47, 0x81, 0, b"\xa4\x00") == tpl_ed, "OpenPGP Ed25519 readback mismatch")
+        proto.send_apdu(0, 0x20, 0, 0x82, user_pin)
+        for message in (b"short", bytes(range(128))):
+            pub_ed.verify(proto.send_apdu(0, 0x88, 0, 0, message), message)
+
+        sk_ed = ed25519.Ed25519PrivateKey.generate()
+        seed = sk_ed.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption())
+        proto.send_apdu(0, 0x20, 0, 0x83, admin_pin)
+        proto.send_apdu(0, 0xDB, 0x3F, 0xFF, build_pgp_import(0xA4, seed))
+        require(proto.send_apdu(0, 0x47, 0x81, 0, b"\xa4\x00")[5:] == sk_ed.public_key().public_bytes_raw(),
+                "OpenPGP imported Ed25519 public key mismatch")
+        proto.send_apdu(0, 0x20, 0, 0x82, user_pin)
+        sig_imp = proto.send_apdu(0, 0x88, 0, 0, b"imported-pgp-ed25519")
+        sk_ed.public_key().verify(sig_imp, b"imported-pgp-ed25519")
+
+        proto.send_apdu(0, 0x20, 0, 0x83, admin_pin)
+        proto.send_apdu(0, 0xDA, 0, 0xC2, PGP_X25519_ALG)
+        tpl_x = proto.send_apdu(0, 0x47, 0x80, 0, b"\xb8\x00")
+        require(len(tpl_x) == 37 and tpl_x.startswith(bytes.fromhex("7f49228620")),
+                "Invalid OpenPGP X25519 public key template")
+        pub_x = x25519.X25519PublicKey.from_public_bytes(tpl_x[5:])
+        peer = x25519.X25519PrivateKey.generate()
+        proto.send_apdu(0, 0x20, 0, 0x82, user_pin)
+        shared = proto.send_apdu(0, 0x2A, 0x80, 0x86, bytes.fromhex("a6257f49228620") + peer.public_key().public_bytes_raw())
+        require(shared == peer.exchange(pub_x), "OpenPGP X25519 ECDH mismatch")
+
+        sk_x = x25519.X25519PrivateKey.generate()
+        scalar_be = sk_x.private_bytes(
+            serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption())[::-1]
+        proto.send_apdu(0, 0x20, 0, 0x83, admin_pin)
+        proto.send_apdu(0, 0xDB, 0x3F, 0xFF, build_pgp_import(0xB8, scalar_be))
+        require(proto.send_apdu(0, 0x47, 0x81, 0, b"\xb8\x00")[5:] == sk_x.public_key().public_bytes_raw(),
+                "OpenPGP imported X25519 public key mismatch")
+        peer2 = x25519.X25519PrivateKey.generate()
+        proto.send_apdu(0, 0x20, 0, 0x82, user_pin)
+        shared_imp = proto.send_apdu(0, 0x2A, 0x80, 0x86, bytes.fromhex("a6257f49228620") + peer2.public_key().public_bytes_raw())
+        require(shared_imp == peer2.exchange(sk_x.public_key()), "OpenPGP imported X25519 ECDH mismatch")
+
+        proto.send_apdu(0, 0x20, 0, 0x83, admin_pin)
+        for mode in (1, 3, 0):
+            proto.send_apdu(0, 0xDA, 0, 0xD8, bytes([mode, 0x20]))
+            require(bytes([0xD8, 0x02, mode, 0x20]) in proto.send_apdu(0, 0xCA, 0, 0x6E),
+                    f"OpenPGP UIF mode {mode} not reflected in 6E")
+    finally:
+        proto.select(PGP_AID)
+        proto.send_apdu(0, 0x20, 0, 0x83, admin_pin)
+        proto.send_apdu(0, 0xDA, 0, 0xD8, bytes([0, 0x20]))
+        proto.send_apdu(0, 0xDA, 0, 0xC3, PGP_P256_SIG_AUT_ALG)
+        proto.send_apdu(0, 0xDA, 0, 0xC2, PGP_P256_DEC_ALG)
+    print("PASS OpenPGP: AUT Ed25519 & DEC X25519 generate/import/auth/ECDH, UIF 1/3/0, restored empty P-256")
+
+
+def exercise_openpgp_touch(connection, _serial):
+    proto = openpgp(connection)
+    require_empty_openpgp(proto, 0xA4)
+    admin_pin = getpass("OpenPGP admin PIN (existing): ").encode()
+    user_pin = getpass("OpenPGP user PIN (existing): ").encode()
+    proto.send_apdu(0, 0x20, 0, 0x83, admin_pin)
+    try:
+        proto.send_apdu(0, 0xDA, 0, 0xC3, PGP_ED25519_ALG)
+        tpl = proto.send_apdu(0, 0x47, 0x80, 0, b"\xa4\x00")
+        pub = ed25519.Ed25519PublicKey.from_public_bytes(tpl[5:])
+
+        proto.send_apdu(0, 0xDA, 0, 0xD8, bytes([1, 0x20]))
+        proto.send_apdu(0, 0x20, 0, 0x82, user_pin)
+        print("Press and release BOOT to confirm OpenPGP Ed25519 UIF=On auth", flush=True)
+        msg1 = b"OpenPGP Ed25519 UIF On"
+        pub.verify(proto.send_apdu(0, 0x88, 0, 0, msg1), msg1)
+
+        proto.send_apdu(0, 0x20, 0, 0x83, admin_pin)
+        proto.send_apdu(0, 0xDA, 0, 0xD8, bytes([3, 0x20]))
+        proto.send_apdu(0, 0x20, 0, 0x82, user_pin)
+        print("Press and release BOOT to confirm OpenPGP Ed25519 UIF=Cached auth #1", flush=True)
+        msg2 = b"OpenPGP Ed25519 UIF Cached 1"
+        pub.verify(proto.send_apdu(0, 0x88, 0, 0, msg2), msg2)
+
+        start = monotonic()
+        msg3 = b"OpenPGP Ed25519 UIF Cached 2"
+        pub.verify(proto.send_apdu(0, 0x88, 0, 0, msg3), msg3)
+        elapsed = monotonic() - start
+        require(elapsed < 2.0, f"Expected cached OpenPGP touch (<2s), took {elapsed:.2f}s")
+    finally:
+        proto.select(PGP_AID)
+        proto.send_apdu(0, 0x20, 0, 0x83, admin_pin)
+        proto.send_apdu(0, 0xDA, 0, 0xD8, bytes([0, 0x20]))
+        proto.send_apdu(0, 0xDA, 0, 0xC3, PGP_P256_SIG_AUT_ALG)
+    print(f"PASS OpenPGP: Ed25519 UIF=On and UIF=Cached (#2 auto-passed in {elapsed * 1000:.0f} ms); restored")
+
+
+def exercise_ykman_cli(connection, serial):
+    info = usb_info(connection)
+    require(bool(info.config.enabled_capabilities.get(TRANSPORT.USB, CAPABILITY(0)) & CAPABILITY.OPENPGP),
+            "openpgp is not enabled over USB")
+    piv = PivSession(connection)
+    require_empty_piv(piv, SLOT.CARD_AUTH)
+    require_empty_piv(piv, SLOT.KEY_MANAGEMENT)
+    mgmt_hex = getpass("PIV management key in hex (existing): ")
+    pgp_admin = getpass("OpenPGP admin PIN (existing): ")
+    connection.close()
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            for slot, alg, pub_type in (("9e", "ED25519", ed25519.Ed25519PublicKey),
+                                        ("9d", "X25519", x25519.X25519PublicKey)):
+                pub_path = tmp / f"{slot}.pub"
+                att_path = tmp / f"{slot}.att"
+                run_ykman("piv", "keys", "generate", "-m", mgmt_hex, "-a", alg,
+                          "--pin-policy", "NEVER", "--touch-policy", "NEVER", slot, str(pub_path))
+                try:
+                    require(alg in run_ykman("piv", "keys", "info", slot), f"ykman piv keys info missing {alg}")
+                    run_ykman("piv", "keys", "attest", slot, str(att_path))
+                    cert = x509.load_pem_x509_certificate(att_path.read_bytes())
+                    require(isinstance(cert.public_key(), pub_type), f"ykman attested wrong key type for {alg}")
+                finally:
+                    run_ykman("piv", "keys", "delete", "-m", mgmt_hex, slot)
+
+            for policy, expected in (("on", 1), ("cached", 3), ("off", 0)):
+                run_ykman("openpgp", "keys", "set-touch", "-f", "-a", pgp_admin, "aut", policy)
+                reader = find_reader(serial)
+                with connect(reader, exclusive=True) as fresh:
+                    proto = openpgp(fresh)
+                    require(bytes([0xD8, 0x02, expected, 0x20]) in proto.send_apdu(0, 0xCA, 0, 0x6E),
+                            f"ykman set-touch {policy} not reflected in OpenPGP 6E")
+    finally:
+        run_ykman("openpgp", "keys", "set-touch", "-f", "-a", pgp_admin, "aut", "off")
+    print("PASS ykman CLI: PIV ED25519/X25519 generate/info/attest/delete and OpenPGP set-touch on/cached/off")
+
+
 READERS = {"ccid": check_ccid, "oath": check_oath, "piv": check_piv, "openpgp": check_openpgp}
-EXERCISES = {"oath-account": exercise_oath, "piv-key": exercise_piv, "openpgp-init-sign": exercise_openpgp}
+EXERCISES = {
+    "oath-account": lambda conn, _serial: exercise_oath(conn),
+    "piv-key": lambda conn, _serial: exercise_piv(conn),
+    "piv-25519": exercise_piv_25519,
+    "piv-touch": exercise_piv_touch,
+    "piv-retries": exercise_piv_retries,
+    "openpgp-init-sign": lambda conn, _serial: exercise_openpgp(conn),
+    "openpgp-25519": exercise_openpgp_25519,
+    "openpgp-touch": exercise_openpgp_touch,
+    "ykman-cli": exercise_ykman_cli,
+}
 
 
 def parse_args(argv=None):
@@ -258,7 +592,7 @@ def parse_args(argv=None):
     if args.serial is None or not 0 < args.serial <= 0xFFFFFFFF:
         parser.error("--serial must be a nonzero uint32 USB application serial")
     if args.apply and args.only not in WRITE_CASES:
-        parser.error("--apply requires --only oath-account, piv-key or openpgp-init-sign")
+        parser.error("--apply requires --only " + ", ".join(WRITE_CASES))
     return args
 
 
@@ -274,7 +608,7 @@ def run(args):
         if args.only in WRITE_CASES:
             app = WRITE_CASES[args.only]
             require(enabled & APPS[app], f"{app} is not enabled over USB")
-            EXERCISES[args.only](connection)
+            EXERCISES[args.only](connection, args.serial)
             return
         failures = []
         for case in (args.only,) if args.only else READ_CASES:

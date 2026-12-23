@@ -1,3 +1,4 @@
+#include "common/card_identity.h"
 #include "common/utf8.h"
 #include "protocol/oath_wire.h"
 
@@ -39,7 +40,7 @@ bool oath_wire_match_aid(oath_wire_bytes data)
 
 bool oath_wire_write_select(oath_wire_writer *out, const uint8_t id[8], const uint8_t *challenge)
 {
-    static const uint8_t version[] = {5, 8, 0};
+    static const uint8_t version[] = {BLUEKEY_CARD_VERSION_BYTES};
     static const uint8_t sha1 = 1;
     return oath_wire_write(out, OATH_WIRE_VERSION, version, sizeof(version)) && oath_wire_write(out, OATH_WIRE_NAME, id, 8) &&
         (!challenge || (oath_wire_write(out, OATH_WIRE_CHALLENGE, challenge, OATH_CHALLENGE_BYTES) &&

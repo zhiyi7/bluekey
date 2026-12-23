@@ -2,28 +2,65 @@
 #include "bluekey_record_namespace.h"
 #include "pgp_record.h"
 #include "record_utils.h"
+#include "hal/vault_storage_private.h"
 #include "mbedtls/platform_util.h"
 #include <string.h>
 
-enum { HEADER = 11, ROLE_SIZE = 57, WIRE_SIZE = HEADER + 3 * ROLE_SIZE + 7 + 192 + 40 + 8 + 64 + 40 };
+enum {
+    HEADER = 11,
+    ROLE_SIZE_V1 = 57,
+    ROLE_SIZE_V2 = 59,
+    TAIL_SIZE = 7 + 192 + 40 + 8 + 64 + 40,
+    WIRE_SIZE_V1 = HEADER + 3 * ROLE_SIZE_V1 + TAIL_SIZE,
+    WIRE_SIZE_V2 = HEADER + 3 * ROLE_SIZE_V2 + TAIL_SIZE,
+};
 static const char path[] = BLUEKEY_RECORD_NS_STATE "/pgp_state";
 
-static void pack_role(uint8_t wire[ROLE_SIZE], const pgp_key_role_state *role)
+static bool valid_role(const pgp_key_role_state *slot, bool decryption)
 {
-    wire[0] = role->present;
-    if (role->present) memcpy(wire + 1, role->scalar, sizeof(role->scalar));
-    memcpy(wire + 33, role->fingerprint, sizeof(role->fingerprint));
-    memcpy(wire + 53, role->timestamp, sizeof(role->timestamp));
+    return (unsigned)slot->origin <= PGP_KEY_IMPORTED && slot->uif <= 4 &&
+        pgp_algorithm_allowed(slot->algorithm, decryption);
 }
 
-static bool unpack_role(const uint8_t wire[ROLE_SIZE], pgp_key_role_state *role)
+static bool valid_roles(const pgp_storage_state *row)
+{
+    return valid_role(&row->signature, false) && valid_role(&row->decryption, true) &&
+        valid_role(&row->authentication, false);
+}
+
+static void pack_role(uint8_t wire[ROLE_SIZE_V2], const pgp_key_role_state *role)
+{
+    wire[0] = role->origin;
+    wire[1] = role->algorithm;
+    wire[2] = role->uif;
+    if (role->origin) memcpy(wire + 3, role->scalar, sizeof(role->scalar));
+    memcpy(wire + 35, role->fingerprint, sizeof(role->fingerprint));
+    memcpy(wire + 55, role->timestamp, sizeof(role->timestamp));
+}
+
+static bool unpack_role_v1(const uint8_t wire[ROLE_SIZE_V1], pgp_key_role_state *role)
 {
     static const uint8_t zero[sizeof(role->scalar)];
     if (wire[0] > 1 || (!wire[0] && memcmp(wire + 1, zero, sizeof(zero)))) return false;
-    role->present = wire[0] != 0;
-    if (role->present) memcpy(role->scalar, wire + 1, sizeof(role->scalar));
+    role->origin = (pgp_key_origin)wire[0];
+    role->algorithm = PGP_ALG_P256;
+    role->uif = 0;
+    if (role->origin) memcpy(role->scalar, wire + 1, sizeof(role->scalar));
     memcpy(role->fingerprint, wire + 33, sizeof(role->fingerprint));
     memcpy(role->timestamp, wire + 53, sizeof(role->timestamp));
+    return true;
+}
+
+static bool unpack_role_v2(const uint8_t wire[ROLE_SIZE_V2], pgp_key_role_state *role)
+{
+    static const uint8_t zero[sizeof(role->scalar)];
+    if (!wire[0] && memcmp(wire + 3, zero, sizeof(zero))) return false;
+    role->origin = (pgp_key_origin)wire[0];
+    role->algorithm = wire[1];
+    role->uif = wire[2];
+    if (role->origin) memcpy(role->scalar, wire + 3, sizeof(role->scalar));
+    memcpy(role->fingerprint, wire + 35, sizeof(role->fingerprint));
+    memcpy(role->timestamp, wire + 55, sizeof(role->timestamp));
     return true;
 }
 
@@ -45,17 +82,17 @@ static bool read_field(const uint8_t **p, uint8_t *value, uint8_t *length, size_
 
 bluekey_result pgp_state_upsert(const pgp_storage_state *row)
 {
-    if (!row || row->pw1_length > sizeof(row->pw1) || row->pw3_length > sizeof(row->pw3) ||
+    if (!row || !valid_roles(row) || row->pw1_length > sizeof(row->pw1) || row->pw3_length > sizeof(row->pw3) ||
         row->reset_code_length > sizeof(row->reset_code) || row->name_length > sizeof(row->name) ||
         row->language_length > sizeof(row->language) || row->url_length > sizeof(row->url) ||
         row->login_length > sizeof(row->login)) return BLUEKEY_ERR_INVALID_ARGUMENT;
-    uint8_t wire[WIRE_SIZE] = {1, (uint8_t)(row->terminated | (row->pw1_valid_once << 1)),
+    uint8_t wire[WIRE_SIZE_V2] = {2, (uint8_t)(row->terminated | (row->pw1_valid_once << 1)),
         row->pw1_retries, row->pw3_retries, row->reset_code_retries, row->sex};
     bluekey_write_be32(wire + 6, row->signatures);
     pack_role(wire + HEADER, &row->signature);
-    pack_role(wire + HEADER + ROLE_SIZE, &row->decryption);
-    pack_role(wire + HEADER + 2 * ROLE_SIZE, &row->authentication);
-    uint8_t *p = wire + HEADER + 3 * ROLE_SIZE;
+    pack_role(wire + HEADER + ROLE_SIZE_V2, &row->decryption);
+    pack_role(wire + HEADER + 2 * ROLE_SIZE_V2, &row->authentication);
+    uint8_t *p = wire + HEADER + 3 * ROLE_SIZE_V2;
     write_field(&p, row->pw1, row->pw1_length, sizeof(row->pw1));
     write_field(&p, row->pw3, row->pw3_length, sizeof(row->pw3));
     write_field(&p, row->reset_code, row->reset_code_length, sizeof(row->reset_code));
@@ -74,18 +111,31 @@ bluekey_result pgp_state_upsert(const pgp_storage_state *row)
 bluekey_result pgp_state_find_unique(pgp_storage_state *out)
 {
     if (!out) return BLUEKEY_ERR_INVALID_ARGUMENT;
-    uint8_t wire[WIRE_SIZE];
+    uint8_t wire[WIRE_SIZE_V2];
+    size_t length = 0;
     vault_item_key key = {0};
     bluekey_result rc = record_prepare_root_key(BK_SCOPE_OPENPGP, NULL, &key);
-    if (rc == BLUEKEY_OK) rc = record_read_exact(path, &key, wire, sizeof(wire), BLUEKEY_ERR_OPENPGP_STATE_NOT_FOUND);
+    if (rc == BLUEKEY_OK) {
+        rc = vault_read_item_limited(path, &key, wire, sizeof(wire), WIRE_SIZE_V2, &length);
+        if (rc == BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND) rc = BLUEKEY_ERR_OPENPGP_STATE_NOT_FOUND;
+    }
     mbedtls_platform_zeroize(&key, sizeof(key));
     pgp_storage_state row = {0};
     if (rc == BLUEKEY_OK) {
-        const uint8_t *p = wire + HEADER + 3 * ROLE_SIZE;
-        if (wire[0] != 1 || (wire[1] & ~3u) || wire[10] ||
-            !unpack_role(wire + HEADER, &row.signature) ||
-            !unpack_role(wire + HEADER + ROLE_SIZE, &row.decryption) ||
-            !unpack_role(wire + HEADER + 2 * ROLE_SIZE, &row.authentication) ||
+        const bool v1 = length == WIRE_SIZE_V1 && wire[0] == 1;
+        const bool v2 = length == WIRE_SIZE_V2 && wire[0] == 2;
+        const size_t role_size = v2 ? ROLE_SIZE_V2 : ROLE_SIZE_V1;
+        const uint8_t *p = wire + HEADER + 3 * role_size;
+        const bool roles_ok = v1 ?
+            (unpack_role_v1(wire + HEADER, &row.signature) &&
+             unpack_role_v1(wire + HEADER + ROLE_SIZE_V1, &row.decryption) &&
+             unpack_role_v1(wire + HEADER + 2 * ROLE_SIZE_V1, &row.authentication)) :
+            v2 &&
+            (unpack_role_v2(wire + HEADER, &row.signature) &&
+             unpack_role_v2(wire + HEADER + ROLE_SIZE_V2, &row.decryption) &&
+             unpack_role_v2(wire + HEADER + 2 * ROLE_SIZE_V2, &row.authentication));
+        if ((!v1 && !v2) || (wire[1] & ~3u) || wire[10] || !roles_ok ||
+            !valid_roles(&row) ||
             !read_field(&p, row.pw1, &row.pw1_length, sizeof(row.pw1)) ||
             !read_field(&p, row.pw3, &row.pw3_length, sizeof(row.pw3)) ||
             !read_field(&p, row.reset_code, &row.reset_code_length, sizeof(row.reset_code)) ||
