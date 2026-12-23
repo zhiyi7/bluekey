@@ -32,7 +32,12 @@ Open the **[BlueKey Web Portal](https://bluekey-flasher.zhiyi-25c.workers.dev)**
 
 ## Highlights
 
-- **Broad protocol support**: Covers **FIDO2 / WebAuthn (`FIDO_2_0`, `FIDO_2_1`, and `FIDO_2_3` over USB)** with key extensions (`credProtect`, `hmac-secret`, `credBlob`, `largeBlobKey`, `minPinLength`), **U2F (CTAP1)**, **OATH (TOTP)**, **PIV** and **OpenPGP** smart cards (USB CCID), plus dual **USB OTP** slots (static passwords and HMAC challenge-response).
+- **Broad protocol & algorithm support**:
+  - **FIDO2 / WebAuthn** (`FIDO_2_0`, `FIDO_2_1`, and `FIDO_2_3` over USB): ES256 (`-7`), ESP256 (`-9`), EdDSA (`-8`), and Ed25519 (`-19`), with extensions `credProtect`, `hmac-secret`, `hmac-secret-mc` (and `credBlob`, `largeBlobKey`, `minPinLength` over USB).
+  - **U2F (CTAP1)** and **OATH (TOTP)** over USB.
+  - **PIV** (USB CCID): RSA-2048/3072/4096, P-256, P-384, Ed25519, and X25519, with key generation/import, signing/ECDH, attestation certificates, and configurable PIN/PUK retry limits.
+  - **OpenPGP** (USB CCID): RSA-2048/3072/4096, P-256, Ed25519, and X25519 across signature, decryption, and authentication roles, with key generation/import, UIF touch policies, and KDF-DO derived PINs.
+  - **Dual USB OTP slots**: Static passwords and HMAC challenge-response.
 - **YubiKey 5C-compatible daily experience**: Built around core YubiKey 5C / 5.8 protocols and workflows for a familiar day-to-day feel.
 - **Yubico Authenticator / `ykman` management**: With the local setup from the [compatibility notes](docs/design/yubico-compatibility.md), you can manage TOTP, smart cards, and app toggles directly from familiar third-party tools (unaffiliated with Yubico; personal testing only).
 - **Touch confirmation (ESP32-S3)**: Tap a touch electrode to confirm requests smoothly, just like a YubiKey 5C. The built-in `BOOT` button also works without soldering.

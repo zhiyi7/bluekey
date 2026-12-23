@@ -237,7 +237,8 @@ class BleContractTests(unittest.TestCase):
             "fido": {
                 1: ["FIDO_2_0", "FIDO_2_1"], 2: ["credProtect", "hmac-secret", "hmac-secret-mc"], 3: b"a" * 16,
                 4: {"rk": True, "up": True, "alwaysUv": True, "credMgmt": True, "clientPin": True},
-                5: 2048, 6: [2, 1], 9: ["ble"], 10: [{"alg": -7, "type": "public-key"}],
+                5: 2048, 6: [2, 1], 9: ["ble"],
+                10: [{"alg": alg, "type": "public-key"} for alg in (-7, -8, -9, -19)],
             },
             "relay": {
                 1: ["FIDO_2_0", "FIDO_2_1"], 3: b"a" * 16,
@@ -253,6 +254,10 @@ class BleContractTests(unittest.TestCase):
         board.command = fake_command
         asyncio.run(board.get_info("fido"))
         asyncio.run(board.get_info("relay"))
+        responses["fido"][10] = [{"alg": -7, "type": "public-key"}, {"alg": -8, "type": "public-key"}]
+        with self.assertRaisesRegex(AssertionError, "fido GetInfo algorithms"):
+            asyncio.run(board.get_info("fido"))
+        responses["fido"][10] = [{"alg": alg, "type": "public-key"} for alg in (-7, -8, -9, -19)]
         responses["fido"][6] = [1]
         with self.assertRaisesRegex(AssertionError, "fido FIDO versions"):
             asyncio.run(board.get_info("fido"))

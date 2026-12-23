@@ -32,7 +32,12 @@
 
 ## 核心亮点
 
-- **协议支持全面**：覆盖 **FIDO2 / WebAuthn（CTAP `FIDO_2_0`、`FIDO_2_1`，USB 支持至 `FIDO_2_3`）** 及常见扩展（`credProtect`、`hmac-secret`、`credBlob`、`largeBlobKey`、`minPinLength`）、**U2F（CTAP1）**、**OATH（TOTP）**、**PIV** 与 **OpenPGP** 智能卡（USB CCID），以及双 **USB OTP** 槽（静态密码与 HMAC 挑战响应）。
+- **协议与算法支持全面**：
+  - **FIDO2 / WebAuthn**（`FIDO_2_0`、`FIDO_2_1`，USB 支持至 `FIDO_2_3`）：ES256（`-7`）、ESP256（`-9`）、EdDSA（`-8`）、Ed25519（`-19`），支持 `credProtect`、`hmac-secret`、`hmac-secret-mc` 扩展（USB 另支持 `credBlob`、`largeBlobKey`、`minPinLength`）。
+  - **U2F（CTAP1）** 与 **OATH（TOTP）**（USB）。
+  - **PIV** 智能卡（USB CCID）：支持 RSA-2048/3072/4096、P-256、P-384、Ed25519、X25519，支持密钥生成与导入、签名与 ECDH、证书证明及可配置 PIN/PUK 重试次数。
+  - **OpenPGP** 智能卡（USB CCID）：签名、解密、认证角色均支持 RSA-2048/3072/4096、P-256、Ed25519、X25519，支持密钥生成与导入、UIF 触摸策略与 KDF-DO 派生 PIN。
+  - **双 USB OTP 槽**：静态密码与 HMAC 挑战响应。
 - **兼容 YubiKey 5C，体验自然接近**：围绕 YubiKey 5C / 5.8 的常用协议与操作流程设计，日常登录与管理顺手自然。
 - **支持 Yubico Authenticator / `ykman` 管理**：按[兼容配置说明](docs/design/yubico-compatibility.zh-CN.md)完成本地配置后，可直接使用常见的第三方客户端管理验证码、智能卡与应用开关（与 Yubico 无关联，仅限个人互操作测试）。
 - **支持触摸确认（ESP32-S3）**：轻触电极即可完成物理确认，日常登录与 YubiKey 5C 同样顺手；未接电极时也可直接使用板载 `BOOT` 键。

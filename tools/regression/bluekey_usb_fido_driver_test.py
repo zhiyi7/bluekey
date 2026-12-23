@@ -75,6 +75,7 @@ class UsbFidoDriverTest(unittest.TestCase):
               patch.object(fido, "check_signature", side_effect=lambda *_: order.append("es256")),
               patch.object(fido, "check_pin_cache", side_effect=lambda *_: order.append("cache")),
               patch.object(fido, "check_ed25519_touch", side_effect=lambda *_: order.append("ed25519")),
+              patch.object(fido, "check_rfc9864_touch", side_effect=lambda *_: order.append("rfc9864")),
               patch.object(fido, "check_u2f", side_effect=lambda *_: order.append("u2f")),
               patch.object(fido, "check_transport", side_effect=lambda *_: order.append("transport")),
               patch.object(fido, "check_selection", side_effect=lambda *_: order.append("selection")),
@@ -86,7 +87,7 @@ class UsbFidoDriverTest(unittest.TestCase):
             fido.main()
         self.assertEqual(
             order,
-            ["es256", "cache", "ed25519", "u2f",
+            ["es256", "cache", "ed25519", "rfc9864", "u2f",
              "transport", "selection", "agreement", "protocols", "ppuat", "cancel", "ed25519-neg"],
         )
         device.close.assert_called_once()
@@ -95,8 +96,10 @@ class UsbFidoDriverTest(unittest.TestCase):
         for argv in (
             ["prog", "--serial", "42", "--u2f-touch", "--full-touch"],
             ["prog", "--serial", "42", "--u2f-touch", "--ed25519-touch"],
+            ["prog", "--serial", "42", "--u2f-touch", "--rfc9864-touch"],
             ["prog", "--serial", "42", "--selection-only", "--full-touch"],
             ["prog", "--serial", "42", "--selection-only", "--ed25519-touch"],
+            ["prog", "--serial", "42", "--selection-only", "--rfc9864-touch"],
         ):
             with self.subTest(argv=argv), patch("sys.argv", argv), self.assertRaises(SystemExit):
                 fido.main()
@@ -152,3 +155,55 @@ class UsbFidoDriverTest(unittest.TestCase):
             client.return_value.get_pin_token.return_value = bytes(32)
             fido.check_ed25519_touch(ctap, "1111")
             cm.return_value.delete_cred.assert_called_once_with({"type": "public-key", "id": b"res-id"})
+
+    def test_rfc9864_touch_verifies_esp256_resident_and_ed25519_nonresident(self):
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import ec, ed25519
+
+        sk_esp = ec.generate_private_key(ec.SECP256R1())
+        nums = sk_esp.public_key().public_numbers()
+        cose_esp = {1: 2, 3: -9, -1: 1, -2: nums.x.to_bytes(32, "big"), -3: nums.y.to_bytes(32, "big")}
+        sk_ed = ed25519.Ed25519PrivateKey.generate()
+        cose_ed = {1: 1, 3: -19, -1: 6, -2: sk_ed.public_key().public_bytes_raw()}
+
+        reg_esp = SimpleNamespace(auth_data=SimpleNamespace(
+            credential_data=SimpleNamespace(public_key=cose_esp, credential_id=b"esp-id"),
+            extensions={"hmac-secret": True, "hmac-secret-mc": b"enc-out"},
+        ))
+        reg_ed = SimpleNamespace(auth_data=SimpleNamespace(
+            credential_data=SimpleNamespace(public_key=cose_ed, credential_id=b"ed19-id"),
+            extensions={},
+        ))
+        ctap = Mock()
+        ctap.client_pin.return_value = {1: b"peer"}
+
+        class AuthDataWithExt(bytes):
+            def __new__(cls, raw, extensions):
+                obj = super().__new__(cls, raw)
+                obj.extensions = extensions
+                return obj
+
+        def fake_get_assertion(rp, challenge, allow, **kwargs):
+            auth_data = AuthenticatorData.create(bytes(32), AuthenticatorData.FLAG.UP | AuthenticatorData.FLAG.UV, 0)
+            if allow[0]["id"] == b"esp-id":
+                return SimpleNamespace(
+                    auth_data=AuthDataWithExt(auth_data, {"hmac-secret": b"enc-out"}),
+                    signature=sk_esp.sign(auth_data + challenge, ec.ECDSA(hashes.SHA256())),
+                )
+            return SimpleNamespace(auth_data=auth_data, signature=sk_ed.sign(auth_data + challenge))
+
+        ctap.get_assertion.side_effect = fake_get_assertion
+        proto = Mock()
+        proto.VERSION = 2
+        proto.encapsulate.return_value = (b"key", b"sec")
+        proto.encrypt.return_value = b"enc-salt"
+        proto.decrypt.return_value = b"\x02" * 32
+        proto.authenticate.return_value = b"mac"
+
+        with (patch.object(fido, "PinProtocolV2", return_value=proto),
+              patch.object(fido, "ClientPin") as client,
+              patch.object(fido, "CredentialManagement") as cm,
+              patch.object(fido, "make_credential", side_effect=[reg_esp, reg_ed])):
+            client.return_value.get_pin_token.return_value = bytes(32)
+            fido.check_rfc9864_touch(ctap, "1111")
+            cm.return_value.delete_cred.assert_called_once_with({"type": "public-key", "id": b"esp-id"})

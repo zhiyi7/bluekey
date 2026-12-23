@@ -22,7 +22,8 @@ uint16_t usb_device_write_config(const uint8_t *data, size_t length) { (void)dat
 
 bool bluekey_runtime_read_only(void) { return false; }
 bool bluekey_device_backup_active(int64_t now) { (void)now; return false; }
-int64_t platform_time_us(void) { return 0; }
+static int64_t fake_time_us;
+int64_t platform_time_us(void) { return fake_time_us; }
 
 static struct { uint8_t data[7600]; size_t length; } vault;
 static bool fail_write, fail_next_read;
@@ -396,6 +397,29 @@ int main(int argc, char **argv)
     touch_allow = true;
     checked(0x2a, 0x9e, 0x9a, msg48, sizeof(msg48), 0x9000);
     assert(touch_calls == 2);
+    /* UIF=Cached (3): first use touches, within 15s reuses cache, expiry & reset require touch again. */
+    const uint8_t uif_cached[2] = {3, 0x20};
+    checked(0xda, 0, 0xd6, uif_cached, 2, 0x9000);
+    assert(checked(0xca, 0, 0xd6, NULL, 0, 0x9000) == 2 && reply[0] == 3 && reply[1] == 0x20);
+    touch_calls = 0;
+    fake_time_us = 1000000;
+    checked(0x20, 0, 0x81, "123456", 6, 0x9000);
+    checked(0x2a, 0x9e, 0x9a, msg48, sizeof(msg48), 0x9000);
+    assert(touch_calls == 1);
+    fake_time_us = 15999999;
+    checked(0x20, 0, 0x81, "123456", 6, 0x9000);
+    checked(0x2a, 0x9e, 0x9a, msg48, sizeof(msg48), 0x9000);
+    assert(touch_calls == 1);
+    fake_time_us = 16000000;
+    checked(0x20, 0, 0x81, "123456", 6, 0x9000);
+    checked(0x2a, 0x9e, 0x9a, msg48, sizeof(msg48), 0x9000);
+    assert(touch_calls == 2);
+    usb_ccid_openpgp_reset();
+    checked(0x20, 0, 0x83, "12345678", 8, 0x9000);
+    checked(0x20, 0, 0x81, "123456", 6, 0x9000);
+    fake_time_us = 16000001;
+    checked(0x2a, 0x9e, 0x9a, msg48, sizeof(msg48), 0x9000);
+    assert(touch_calls == 3);
     checked(0xda, 0, 0xd6, uif_fixed, 2, 0x9000);
     checked(0xda, 0, 0xd6, uif_off, 2, 0x6985);
     /* Verify 0x6E reports Extended Capabilities byte 0 = 0x75. */
@@ -403,10 +427,35 @@ int main(int argc, char **argv)
     assert(n > 40 && reply[0] == 0x6e && reply[1] == 0x81 && reply[2] == n - 3);
     assert(!memcmp(reply + 35, (uint8_t[]){0xc0, 10, 0x75}, 3));
     assert(!memcmp(reply + n - 8, (uint8_t[]){0xde, 6, 1, 1, 2, 2, 3, 2}, 8));
+    /* Exercise OpenPGP RSA-2048 generation (0x47 0x80), readback, and signing. */
+    {
+        assert(psa_crypto_init() == PSA_SUCCESS);
+        assert(!bluekey_openpgp_clear_records());
+        usb_ccid_openpgp_reset();
+        checked(0x20, 0, 0x83, "12345678", 8, 0x9000);
+        const uint8_t rsa2048_attr[] = {1, 8, 0, 0, 17, 0};
+        checked(0xda, 0, 0xc1, rsa2048_attr, sizeof(rsa2048_attr), 0x9000);
+        assert(checked(0x47, 0x80, 0, sign_reference, sizeof(sign_reference), 0x9000) == 270);
+        assert(!memcmp(reply, (uint8_t[]){0x7f, 0x49, 0x82, 0x01, 0x09, 0x81, 0x82, 0x01, 0x00}, 9));
+        uint8_t generated_pub[270];
+        memcpy(generated_pub, reply, sizeof(generated_pub));
+        assert(checked(0x47, 0x81, 0, sign_reference, sizeof(sign_reference), 0x9000) == 270);
+        assert(!memcmp(reply, generated_pub, sizeof(generated_pub)));
+        assert(pgp_state_find_unique(&saved) == BLUEKEY_OK &&
+               saved.signature.origin == PGP_KEY_GENERATED && saved.signature.algorithm == PGP_ALG_RSA2048);
+        checked(0x20, 0, 0x81, "123456", 6, 0x9000);
+        const uint8_t digest_info[] = {
+            0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03,
+            0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x20,
+            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+            17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32
+        };
+        assert(checked(0x2a, 0x9e, 0x9a, digest_info, sizeof(digest_info), 0x9000) == 256);
+    }
     if (argc == 2 && !strcmp(argv[1], "--vectors")) {
         assert(!bluekey_openpgp_clear_records());
         usb_ccid_openpgp_reset();
         card_vectors(usb_ccid_openpgp_apdu);
     }
-    puts("PASS OpenPGP native APDU dispatch, role grants, retries, PIN change/reset, Ed25519/X25519, 0xDB import, UIF 0xD6..0xD8, count, reset isolation");
+    puts("PASS OpenPGP native APDU dispatch, role grants, retries, PIN change/reset, Ed25519/X25519, RSA-2048 gen, 0xDB import, UIF 0xD6..0xD8 (incl. cached), count, reset isolation");
 }

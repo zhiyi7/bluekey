@@ -1,5 +1,6 @@
 /* PIV APDU/Use Case/Record contract. RSA and P-384 use the production provider. */
 #include "card_vectors.h"
+#include "protocol/card_key_wire.h"
 #include "protocol/piv_apdu.h"
 #include "auth/card_pin_sessions.h"
 #include "hal/crypto.h"
@@ -123,8 +124,26 @@ static unsigned command(uint8_t ins,uint8_t p1,uint8_t p2,const uint8_t *data,si
     size_t n = usb_ccid_piv_apdu(&req, buffer, sizeof(buffer));
     assert(n >= 2); return (unsigned)buffer[n-2] << 8 | buffer[n-1];
 }
+static void check_rsa_import_encoding(void)
+{
+    /* Exercise short CRT fields deterministically, independent of generated keys. */
+    uint8_t data[] = {5,1,5, 1,1,1, 3,2,0x80,3, 2,1,2, 4,1,4};
+    uint8_t scalar[5 * 128], expected[5 * 128] = {0}, pin, touch;
+    smartcard_apdu req = {.p1=BLUEKEY_PIV_RSA2048, .data=data, .length=sizeof(data)};
+    for (unsigned i = 1; i <= 5; ++i) expected[i * 128 - 1] = i;
+    expected[3 * 128 - 2] = 0x80;
+    assert(piv_wire_decode_import(&req, scalar, &pin, &touch));
+    assert(!memcmp(scalar, expected, sizeof(expected)));
+    data[0] = 4;
+    assert(!piv_wire_decode_import(&req, scalar, &pin, &touch));
+    data[0] = 5;
+    data[sizeof(data) - 2] = 0;
+    --req.length;
+    assert(!piv_wire_decode_import(&req, scalar, &pin, &touch));
+}
 int main(int argc, char **argv)
 {
+    check_rsa_import_encoding();
     const uint8_t pin[8] = {'1','2','3','4','5','6',0xff,0xff}, bad[16] = {0};
     const uint8_t printed[] = {0x5c,3,0x5f,0xc1,9};
     assert(command(0xcb,0x3f,0xff,printed,sizeof(printed))==0x6982);

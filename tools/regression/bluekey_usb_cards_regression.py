@@ -8,8 +8,10 @@ import argparse
 from contextlib import contextmanager
 from getpass import getpass
 from hashlib import sha256
+import os
 from pathlib import Path
 from secrets import token_hex
+import struct
 import subprocess
 import sys
 import tempfile
@@ -17,7 +19,7 @@ from time import monotonic
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec, ed25519, utils, x25519
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa, utils, x25519
 from smartcard.ExclusiveConnectCardConnection import ExclusiveConnectCardConnection
 from smartcard.Exceptions import CardConnectionException, NoCardException
 from smartcard.System import readers
@@ -42,10 +44,13 @@ WRITE_CASES = {
     "oath-account": "oath",
     "piv-key": "piv",
     "piv-25519": "piv",
+    "piv-rsa-p384": "piv",
     "piv-touch": "piv",
     "piv-retries": "piv",
     "openpgp-init-sign": "openpgp",
     "openpgp-25519": "openpgp",
+    "openpgp-rsa": "openpgp",
+    "openpgp-kdf": "openpgp",
     "openpgp-touch": "openpgp",
     "ykman-cli": "piv",
 }
@@ -275,8 +280,13 @@ def verify_piv_attestation(piv, serial, leaf_der, expected_raw_pub, expected_typ
     require(leaf.serial_number != issuer.serial_number, "PIV leaf certificate must use a distinct serial number")
     public_key = leaf.public_key()
     require(isinstance(public_key, expected_type), f"Unexpected attested key type: {type(public_key)}")
-    raw = (public_key.public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
-           if expected_type is ec.EllipticCurvePublicKey else public_key.public_bytes_raw())
+    if expected_type is rsa.RSAPublicKey:
+        require(public_key.public_numbers().e == 65537, "Unexpected RSA attestation exponent")
+        raw = public_key.public_numbers().n.to_bytes(public_key.key_size // 8, "big")
+    elif expected_type is ec.EllipticCurvePublicKey:
+        raw = public_key.public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+    else:
+        raw = public_key.public_bytes_raw()
     require(raw == expected_raw_pub, "Attested public key mismatch")
     serial_ext = leaf.extensions.get_extension_for_oid(x509.ObjectIdentifier("1.3.6.1.4.1.41482.3.7")).value.value
     policy_ext = leaf.extensions.get_extension_for_oid(x509.ObjectIdentifier("1.3.6.1.4.1.41482.3.8")).value.value
@@ -284,9 +294,25 @@ def verify_piv_attestation(piv, serial, leaf_der, expected_raw_pub, expected_typ
     require(policy_ext == bytes([pin_policy, touch_policy]), "Attestation policy extension mismatch")
 
 
+def ber_header(tag, length):
+    size = (bytes([length]) if length < 128 else
+            bytes([0x81, length]) if length < 256 else b"\x82" + length.to_bytes(2, "big"))
+    return tag.to_bytes(1 if tag < 256 else 2, "big") + size
+
+
+def ber_tlv(tag, data):
+    return ber_header(tag, len(data)) + data
+
+
 def build_pgp_import(slot_tag, priv_bytes):
     inner = bytes([slot_tag, 0x00, 0x7F, 0x48, 0x02, 0x92, len(priv_bytes), 0x5F, 0x48, len(priv_bytes)]) + priv_bytes
     return bytes([0x4D, len(inner)]) + inner
+
+
+def build_pgp_rsa_import(slot_tag, exponent, p, q):
+    fields = (exponent, p, q)
+    template = ber_tlv(0x7F48, b"".join(ber_header(0x91 + i, len(value)) for i, value in enumerate(fields)))
+    return ber_tlv(0x4D, ber_tlv(slot_tag, b"") + template + ber_tlv(0x5F48, b"".join(fields)))
 
 
 def run_ykman(*args):
@@ -373,6 +399,77 @@ def exercise_piv_25519(connection, serial):
                 if exc.sw != 0x6A88:
                     raise
     print("PASS PIV: Ed25519/X25519/P-256 generate, import, sign/ECDH, move, attest(0xF9), import attest rejection")
+
+
+def exercise_piv_rsa_p384(connection, serial):
+    piv = PivSession(connection)
+    for slot in (SLOT.CARD_AUTH, SLOT.KEY_MANAGEMENT):
+        require_empty_piv(piv, slot)
+    key = bytes.fromhex(getpass("PIV management key in hex (existing): "))
+    piv.authenticate(key)
+    proto = piv.protocol
+    try:
+        pub_p384 = piv.generate_key(SLOT.CARD_AUTH, KEY_TYPE.ECCP384, PIN_POLICY.NEVER, TOUCH_POLICY.NEVER)
+        meta = piv.get_slot_metadata(SLOT.CARD_AUTH)
+        require(meta.key_type == KEY_TYPE.ECCP384 and meta.generated is True and
+                meta.public_key.public_numbers() == pub_p384.public_numbers(), "PIV P-384 metadata mismatch")
+        message = b"BlueKey PIV P-384 regression"
+        sig_p384 = piv.sign(SLOT.CARD_AUTH, KEY_TYPE.ECCP384, message, hashes.SHA384())
+        pub_p384.verify(sig_p384, message, ec.ECDSA(hashes.SHA384()))
+        raw_p384 = pub_p384.public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+        att_p384 = piv.attest_key(SLOT.CARD_AUTH).public_bytes(serialization.Encoding.DER)
+        verify_piv_attestation(piv, serial, att_p384, raw_p384,
+                               ec.EllipticCurvePublicKey, PIN_POLICY.NEVER, TOUCH_POLICY.NEVER)
+        piv.delete_key(SLOT.CARD_AUTH)
+
+        imported_p384 = ec.generate_private_key(ec.SECP384R1())
+        piv.put_key(SLOT.KEY_MANAGEMENT, imported_p384, PIN_POLICY.NEVER, TOUCH_POLICY.NEVER)
+        peer_p384 = ec.generate_private_key(ec.SECP384R1())
+        require(piv.calculate_secret(SLOT.KEY_MANAGEMENT, peer_p384.public_key()) ==
+                imported_p384.exchange(ec.ECDH(), peer_p384.public_key()), "PIV P-384 ECDH mismatch")
+        expect_status(lambda: piv.attest_key(SLOT.KEY_MANAGEMENT), 0x6982)
+        piv.delete_key(SLOT.KEY_MANAGEMENT)
+
+        pub_r2 = piv.generate_key(SLOT.CARD_AUTH, KEY_TYPE.RSA2048, PIN_POLICY.NEVER, TOUCH_POLICY.NEVER)
+        meta = piv.get_slot_metadata(SLOT.CARD_AUTH)
+        require(meta.key_type == KEY_TYPE.RSA2048 and meta.generated is True and
+                meta.public_key.public_numbers() == pub_r2.public_numbers(), "PIV RSA-2048 metadata mismatch")
+        sig_r2 = piv.sign(SLOT.CARD_AUTH, KEY_TYPE.RSA2048, message, hashes.SHA256(), padding.PKCS1v15())
+        pub_r2.verify(sig_r2, message, padding.PKCS1v15(), hashes.SHA256())
+        raw_r2 = pub_r2.public_numbers().n.to_bytes(256, "big")
+        att_r2 = piv.attest_key(SLOT.CARD_AUTH).public_bytes(serialization.Encoding.DER)
+        verify_piv_attestation(piv, serial, att_r2, raw_r2, rsa.RSAPublicKey, PIN_POLICY.NEVER, TOUCH_POLICY.NEVER)
+        piv.delete_key(SLOT.CARD_AUTH)
+
+        digest_info = bytes.fromhex("3031300d060960864801650304020105000420") + sha256(message).digest()
+        for bits, alg in ((2048, 0x07), (3072, 0x05), (4096, 0x16)):
+            priv = rsa.generate_private_key(65537, bits)
+            nums = priv.private_numbers()
+            width = bits // 8
+            parts = [value.to_bytes(width // 2, "big") for value in
+                     (nums.p, nums.q, nums.dmp1, nums.dmq1, nums.iqmp)]
+            signed_parts = b"".join(
+                ber_tlv(i + 1, b"\x00" + part if part[0] & 0x80 else part) for i, part in enumerate(parts))
+            proto.send_apdu(0, 0xFE, alg, 0x9D, signed_parts + bytes([0xAA, 1, PIN_POLICY.NEVER, 0xAB, 1, TOUCH_POLICY.NEVER]))
+            meta = piv.get_slot_metadata(SLOT.KEY_MANAGEMENT)
+            require(meta.generated is False and meta.public_key.public_numbers() == priv.public_key().public_numbers(),
+                    f"PIV imported RSA-{bits} metadata mismatch")
+            block = b"\x00\x01" + b"\xff" * (width - 3 - len(digest_info)) + b"\x00" + digest_info
+            expected = pow(int.from_bytes(block, "big"), nums.d, nums.public_numbers.n).to_bytes(width, "big")
+            reply = proto.send_apdu(0, 0x87, alg, 0x9D, ber_tlv(0x7C, ber_tlv(0x82, b"") + ber_tlv(0x81, block)))
+            require(reply == ber_tlv(0x7C, ber_tlv(0x82, expected)), f"PIV RSA-{bits} raw operation mismatch")
+            expect_status(lambda: piv.attest_key(SLOT.KEY_MANAGEMENT), 0x6982)
+            piv.delete_key(SLOT.KEY_MANAGEMENT)
+    finally:
+        piv = PivSession(connection)
+        piv.authenticate(key)
+        for slot in (SLOT.CARD_AUTH, SLOT.KEY_MANAGEMENT):
+            try:
+                piv.delete_key(slot)
+            except ApduError as exc:
+                if exc.sw != 0x6A88:
+                    raise
+    print("PASS PIV: P-384 and RSA 2048/3072/4096 generate/import (signed CRT), sign/ECDH, attest(0xF9), import attest rejection")
 
 
 def exercise_piv_touch(connection, _serial):
@@ -488,6 +585,121 @@ def exercise_openpgp_25519(connection, _serial):
     print("PASS OpenPGP: AUT Ed25519 & DEC X25519 generate/import/auth/ECDH, UIF 1/3/0, restored empty P-256")
 
 
+def exercise_openpgp_rsa(connection, _serial):
+    proto = openpgp(connection)
+    for tag in (0xB6, 0xB8, 0xA4):
+        require_empty_openpgp(proto, tag)
+    admin_pin = getpass("OpenPGP admin PIN (existing): ").encode()
+    user_pin = getpass("OpenPGP user PIN (existing): ").encode()
+    proto.send_apdu(0, 0x20, 0, 0x83, admin_pin)
+    message = b"BlueKey OpenPGP RSA regression"
+    digest_info = bytes.fromhex("3031300d060960864801650304020105000420") + sha256(message).digest()
+    exponent = b"\x01\x00\x01"
+    try:
+        for bits in (2048, 3072, 4096):
+            priv = rsa.generate_private_key(65537, bits)
+            nums = priv.private_numbers()
+            width = bits // 8
+            p_bytes = nums.p.to_bytes(width // 2, "big")
+            q_bytes = nums.q.to_bytes(width // 2, "big")
+            expected_pub = ber_tlv(0x7F49, ber_tlv(0x81, nums.public_numbers.n.to_bytes(width, "big")) +
+                                   ber_tlv(0x82, exponent))
+            expected_sig = priv.sign(message, padding.PKCS1v15(), hashes.SHA256())
+            attr = struct.pack(">BHHB", 1, bits, 17, 0)
+            proto.send_apdu(0, 0x20, 0, 0x83, admin_pin)
+            for idx, role in enumerate((0xB6, 0xB8, 0xA4)):
+                proto.send_apdu(0, 0xDA, 0, 0xC1 + idx, attr)
+                require(proto.send_apdu(0, 0xCA, 0, 0xC1 + idx) == attr, f"OpenPGP RSA-{bits} attr mismatch")
+                proto.send_apdu(0, 0xDB, 0x3F, 0xFF, build_pgp_rsa_import(role, exponent, p_bytes, q_bytes))
+                require(proto.send_apdu(0, 0x47, 0x81, 0, bytes([role, 0])) == expected_pub,
+                        f"OpenPGP RSA-{bits} public key mismatch on {role:02x}")
+            proto.send_apdu(0, 0x20, 0, 0x81, user_pin)
+            require(proto.send_apdu(0, 0x2A, 0x9E, 0x9A, digest_info) == expected_sig,
+                    f"OpenPGP RSA-{bits} signature mismatch")
+            proto.send_apdu(0, 0x20, 0, 0x82, user_pin)
+            require(proto.send_apdu(0, 0x88, 0, 0, digest_info) == expected_sig,
+                    f"OpenPGP RSA-{bits} auth signature mismatch")
+            limit = bytes([0x5A]) * (bits // 20)
+            encoded = b"\x00\x01" + b"\xff" * (width - 3 - len(limit)) + b"\x00" + limit
+            expected_limit = pow(int.from_bytes(encoded, "big"), nums.d, nums.public_numbers.n).to_bytes(width, "big")
+            proto.send_apdu(0, 0x20, 0, 0x81, user_pin)
+            expect_status(lambda: proto.send_apdu(0, 0x2A, 0x9E, 0x9A, limit + b"\x00"), 0x6700)
+            require(proto.send_apdu(0, 0x2A, 0x9E, 0x9A, limit) == expected_limit,
+                    f"OpenPGP RSA-{bits} 40% limit sign mismatch")
+            expect_status(lambda: proto.send_apdu(0, 0x88, 0, 0, limit + b"\x00"), 0x6700)
+            require(proto.send_apdu(0, 0x88, 0, 0, limit) == expected_limit,
+                    f"OpenPGP RSA-{bits} 40% limit auth mismatch")
+            ciphertext = priv.public_key().encrypt(message, padding.PKCS1v15())
+            require(proto.send_apdu(0, 0x2A, 0x80, 0x86, b"\x00" + ciphertext) == message,
+                    f"OpenPGP RSA-{bits} decrypt mismatch")
+            expect_status(lambda: proto.send_apdu(0, 0x2A, 0x80, 0x86, bytes(width + 1)), 0x6A80)
+
+        attr2048 = struct.pack(">BHHB", 1, 2048, 17, 0)
+        proto.send_apdu(0, 0x20, 0, 0x83, admin_pin)
+        proto.send_apdu(0, 0xDA, 0, 0xC1, attr2048)
+        tpl = proto.send_apdu(0, 0x47, 0x80, 0, b"\xb6\x00")
+        require(len(tpl) == 270 and tpl.startswith(bytes.fromhex("7f4982010981820100")),
+                "Invalid OpenPGP generated RSA-2048 public template")
+        require(proto.send_apdu(0, 0x47, 0x81, 0, b"\xb6\x00") == tpl, "OpenPGP generated RSA-2048 readback mismatch")
+        modulus = int.from_bytes(tpl[9:265], "big")
+        gen_pub = rsa.RSAPublicNumbers(65537, modulus).public_key()
+        proto.send_apdu(0, 0x20, 0, 0x81, user_pin)
+        gen_sig = proto.send_apdu(0, 0x2A, 0x9E, 0x9A, digest_info)
+        gen_pub.verify(gen_sig, message, padding.PKCS1v15(), hashes.SHA256())
+    finally:
+        proto.select(PGP_AID)
+        proto.send_apdu(0, 0x20, 0, 0x83, admin_pin)
+        proto.send_apdu(0, 0xDA, 0, 0xC1, PGP_P256_SIG_AUT_ALG)
+        proto.send_apdu(0, 0xDA, 0, 0xC2, PGP_P256_DEC_ALG)
+        proto.send_apdu(0, 0xDA, 0, 0xC3, PGP_P256_SIG_AUT_ALG)
+    print("PASS OpenPGP: RSA 2048/3072/4096 import/sign/auth/decrypt (incl. 40% limit), RSA-2048 generate; restored empty P-256")
+
+
+def exercise_openpgp_kdf(connection, _serial):
+    import hashlib
+    proto = openpgp(connection)
+    none = bytes.fromhex("810100")
+    require(proto.send_apdu(0, 0xCA, 0, 0xF9) == none, "OpenPGP KDF is already enabled; refusing to overwrite")
+    admin_pin = getpass("OpenPGP admin PIN (existing; NOTE KDF toggle resets PINs to factory defaults): ").encode()
+    active_admin = admin_pin
+    proto.send_apdu(0, 0x20, 0, 0x83, admin_pin)
+    try:
+        for alg, digest_fn, salt_count in ((8, hashlib.sha256, 3), (10, hashlib.sha512, 1)):
+            salts = [os.urandom(8) for _ in range(salt_count)]
+
+            def derive(index, pin_bytes):
+                data = salts[index % salt_count] + pin_bytes
+                return digest_fn((data * (65536 // len(data) + 1))[:65536]).digest()
+
+            user = derive(0, b"123456")
+            admin = derive(2, b"12345678")
+            changed = derive(0, b"111111a")
+            reset_code = derive(1, b"111111a")
+            params = ber_tlv(0x81, b"\x03") + ber_tlv(0x82, bytes([alg])) + ber_tlv(0x83, (65536).to_bytes(4, "big"))
+            params += b"".join(ber_tlv(0x84 + i, value) for i, value in enumerate(salts))
+            kdf_payload = params + ber_tlv(0x87, user) + ber_tlv(0x88, admin)
+            proto.send_apdu(0, 0xDA, 0, 0xF9, kdf_payload)
+            active_admin = admin
+            require(proto.send_apdu(0, 0xCA, 0, 0xF9) ==
+                    params + ber_tlv(0x87, bytes(len(user))) + ber_tlv(0x88, bytes(len(admin))),
+                    f"OpenPGP KDF alg {alg} readback did not mask PIN hashes")
+            expect_status(lambda: proto.send_apdu(0, 0x20, 0, 0x81, b"123456"), 0x63C2)
+            proto.send_apdu(0, 0x20, 0, 0x81, user)
+            proto.send_apdu(0, 0x20, 0, 0x83, admin)
+            expect_status(lambda: proto.send_apdu(0, 0x24, 0, 0x81, user + changed[:-1]), 0x6700)
+            proto.send_apdu(0, 0x24, 0, 0x81, user + changed)
+            proto.send_apdu(0, 0x20, 0, 0x82, changed)
+            proto.send_apdu(0, 0xDA, 0, 0xD3, reset_code)
+            proto.send_apdu(0, 0x2C, 0, 0x81, reset_code + user)
+            proto.send_apdu(0, 0x20, 0, 0x82, user)
+    finally:
+        proto.select(PGP_AID)
+        proto.send_apdu(0, 0x20, 0, 0x83, active_admin)
+        proto.send_apdu(0, 0xDA, 0, 0xF9, none)
+        require(proto.send_apdu(0, 0xCA, 0, 0xF9) == none, "OpenPGP KDF was not restored to disabled")
+    print("PASS OpenPGP: KDF (0xF9) SHA-256 (3 salts) and SHA-512 (1 salt), masked readback, PIN change/reset, restored disabled")
+
+
 def exercise_openpgp_touch(connection, _serial):
     proto = openpgp(connection)
     require_empty_openpgp(proto, 0xA4)
@@ -569,10 +781,13 @@ EXERCISES = {
     "oath-account": lambda conn, _serial: exercise_oath(conn),
     "piv-key": lambda conn, _serial: exercise_piv(conn),
     "piv-25519": exercise_piv_25519,
+    "piv-rsa-p384": exercise_piv_rsa_p384,
     "piv-touch": exercise_piv_touch,
     "piv-retries": exercise_piv_retries,
     "openpgp-init-sign": lambda conn, _serial: exercise_openpgp(conn),
     "openpgp-25519": exercise_openpgp_25519,
+    "openpgp-rsa": exercise_openpgp_rsa,
+    "openpgp-kdf": exercise_openpgp_kdf,
     "openpgp-touch": exercise_openpgp_touch,
     "ykman-cli": exercise_ykman_cli,
 }

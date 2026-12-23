@@ -392,7 +392,8 @@ static openpgp_outcome private_operation(pgp_storage_state *state, const openpgp
         agreement ? OPENPGP_DECRYPTION : OPENPGP_AUTHENTICATION);
     if (!slot->origin) return OPENPGP_NOT_FOUND;
     const size_t rsa = pgp_rsa_bytes(slot->algorithm);
-    if (rsa && (agreement ? request->length != rsa : !request->length || request->length > 102))
+    /* OpenPGP Card limits both DigestInfo and authentication input to 40% of the modulus. */
+    if (rsa && (agreement ? request->length != rsa : !request->length || request->length > rsa * 2 / 5))
         return OPENPGP_BAD_LENGTH;
     if (rsa && !agreement && request->response_capacity < rsa) return OPENPGP_BAD_LENGTH;
     if (!rsa && agreement && request->length != (slot->algorithm == PGP_ALG_X25519 ? 32u : 65u))

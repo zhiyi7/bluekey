@@ -102,6 +102,13 @@ add_library(bluekey_card_crypto STATIC ../../../firmware/platform/common/card_cr
 target_include_directories(bluekey_card_crypto PRIVATE ../../../firmware/main "${TF_PSA_CRYPTO_SOURCE}/drivers/builtin/src"
     PUBLIC "${TF_PSA_CRYPTO_SOURCE}/drivers/builtin/include" "${TF_PSA_CRYPTO_SOURCE}/platform/include")
 target_link_libraries(bluekey_card_crypto PUBLIC tfpsacrypto)
+add_executable(bluekey_card_crypto_ccid_host card_crypto_ccid_test.c ../../../firmware/platform/common/card_crypto.c)
+target_include_directories(bluekey_card_crypto_ccid_host PRIVATE ../../../firmware/main
+    "${TF_PSA_CRYPTO_SOURCE}/drivers/builtin/src" "${TF_PSA_CRYPTO_SOURCE}/drivers/builtin/include"
+    "${TF_PSA_CRYPTO_SOURCE}/platform/include")
+target_compile_definitions(bluekey_card_crypto_ccid_host PRIVATE BLUEKEY_USB_CCID=1)
+target_compile_options(bluekey_card_crypto_ccid_host PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+target_link_libraries(bluekey_card_crypto_ccid_host PRIVATE tfpsacrypto)
 include(ctap_ppuat_host.cmake)
 foreach(target bluekey_piv_native_host bluekey_openpgp_native_host bluekey_ctap_ppuat_host)
     target_link_libraries(${target} PRIVATE bluekey_card_crypto)
@@ -164,7 +171,7 @@ target_link_libraries(bluekey_entropy_fallback_host PRIVATE tfpsacrypto)
 get_property(native_tests DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
 foreach(target IN LISTS native_tests)
     get_target_property(kind ${target} TYPE)
-    if(kind STREQUAL "EXECUTABLE" AND NOT target MATCHES "^bluekey_(entropy_fallback|button_gesture)_host$")
+    if(kind STREQUAL "EXECUTABLE" AND NOT target MATCHES "^bluekey_(entropy_fallback|button_gesture|card_crypto_ccid)_host$")
         bluekey_test_trace_business(${target})
     endif()
 endforeach()

@@ -154,6 +154,10 @@ def card_vectors():
         block = b"\0\x01" + b"\xff" * (n - 3 - len(digest_info)) + b"\0" + digest_info
         components = b"".join(tlv(i + 1, part) for i, part in enumerate(parts))
         piv += apdu(0xfe, alg, 0x9d, components)
+        signed_parts = b"".join(tlv(i + 1, b"\0" + part if part[0] & 0x80 else part)
+                                for i, part in enumerate(parts))
+        piv += apdu(0xfe, alg, 0x9d, signed_parts)
+        piv += apdu(0xfe, alg, 0x9d, tlv(1, b"\x01" + parts[0]) + components[len(tlv(1, parts[0])):], status=0x6a80)
         piv += apdu(0xfe, alg, 0x9d, components[:-1] + bytes([components[-1] ^ 1]), status=0x6a80)
         piv += metadata(alg, public)
         piv += apdu(0x87, alg, 0x9d, tlv(0x7c, tlv(0x82, b"") + tlv(0x81, block)), tlv(0x7c, tlv(0x82, signature)))
@@ -168,6 +172,13 @@ def card_vectors():
             pgp += apdu(0x47, 0x81, 0, ref, tlv(0x7f49, public))
         pgp += apdu(0x2a, 0x9e, 0x9a, digest_info, signature)
         pgp += apdu(0x88, 0, 0, digest_info, signature)
+        limit = bytes([0x5a]) * (bits // 20)
+        encoded = b"\0\x01" + b"\xff" * (n - 3 - len(limit)) + b"\0" + limit
+        expected = pow(int.from_bytes(encoded, "big"), numbers.d, numbers.public_numbers.n).to_bytes(n, "big")
+        pgp += verify(0x81, b"123456")
+        for ins, p1, p2 in ((0x2a, 0x9e, 0x9a), (0x88, 0, 0)):
+            pgp += apdu(ins, p1, p2, limit + b"\0", status=0x6700)
+            pgp += apdu(ins, p1, p2, limit, expected)
         encrypted = key.public_key().encrypt(message, padding.PKCS1v15())
         pgp += apdu(0x2a, 0x80, 0x86, b"\0" + encrypted, message)
         pgp += apdu(0x2a, 0x80, 0x86, bytes(n + 1), status=0x6a80)
@@ -212,6 +223,7 @@ def inside_host(rp2350_oath=False):
         print(run([str(build / "bluekey_board_interaction_host"), "usb-only"]), flush=True)
         print(run([str(build / "bluekey_link_host")]), flush=True)
         print(run([str(build / "bluekey_entropy_fallback_host")]), flush=True)
+        print(run([str(build / "bluekey_card_crypto_ccid_host")]), flush=True)
         with tempfile.TemporaryDirectory(prefix="bluekey-ppuat-") as fixture:
             print(run([str(build / "bluekey_ctap_ppuat_host"), "ctap-ppuat"], cwd=fixture), flush=True)
             verify_ed25519(Path(fixture))

@@ -377,9 +377,16 @@ bool piv_wire_decode_import(const smartcard_apdu *apdu, uint8_t *scalar,
         if (!ber_read_tlv(apdu->data, apdu->length, &pos, &tag, &value, &len)) return false;
         if (rsa && tag >= 1 && tag <= 5) {
             const unsigned mask = 1u << (tag - 1);
-            if (len != rsa / 2 || (components & mask)) return false;
+            const size_t half = rsa / 2;
+            if (!len || (components & mask)) return false;
+            /* Accept a single positive INTEGER sign byte beyond the unsigned width. */
+            if (len > half) {
+                if (len != half + 1 || value[0] != 0 || !(value[1] & 0x80)) return false;
+                ++value;
+                --len;
+            }
             components |= mask;
-            memcpy(scalar + (tag - 1) * len, value, len);
+            memcpy(scalar + tag * half - len, value, len);
         } else if (!rsa && tag == key_tag && !has_scalar) {
             if (!len || len > width || (key_tag != 0x06 && len != width)) return false;
             memcpy(scalar + width - len, value, len);

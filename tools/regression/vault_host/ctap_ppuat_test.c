@@ -1073,21 +1073,32 @@ static void test_attestation(void)
 
 static void test_ed25519_nonresident(void)
 {
-    passkey_item_data row = {.algorithm = PASSKEY_EDDSA, .rp_id = "nr.example", .rp_id_length = 10};
-    passkey_rp_id_hash rp;
-    assert(!bluekey_sha256((const uint8_t *)row.rp_id, row.rp_id_length, rp.bytes));
-    uint8_t id[FIDO_SEALED_ID_MAX], sig[64];
-    size_t length;
-    passkey_public_key key;
-    assert(!fido_register(&row, rp.bytes, false, id, &length, &key, NULL));
-    assert(length == 66 && !memcmp(id, "BKNR\x02", 5));
-    assert(!fido_find(id, length, &rp, true, &row) && row.algorithm == PASSKEY_EDDSA);
-    assert(!fido_sign_eddsa(row.key_material, id, length, sig));
-    write_fixture("nonresident.pub", key.bytes + 1, 32);
-    write_fixture("nonresident.msg", id, length);
-    write_fixture("nonresident.sig", sig, sizeof(sig));
-    id[4] = 1;
-    assert(fido_find(id, length, &rp, true, &row) != BLUEKEY_OK);
+    const passkey_algorithm algorithms[] = {PASSKEY_EDDSA, PASSKEY_ED25519};
+    for (size_t i = 0; i < 2; ++i) {
+        const passkey_algorithm alg = algorithms[i];
+        const uint8_t tag = passkey_algorithm_tag(alg);
+        passkey_item_data row = {.algorithm = alg, .rp_id = "nr.example", .rp_id_length = 10};
+        passkey_rp_id_hash rp;
+        assert(!bluekey_sha256((const uint8_t *)row.rp_id, row.rp_id_length, rp.bytes));
+        uint8_t id[FIDO_SEALED_ID_MAX], sig[64];
+        size_t length;
+        passkey_public_key key;
+        assert(!fido_register(&row, rp.bytes, false, id, &length, &key, NULL));
+        assert(length == 66 && !memcmp(id, "BKNR", 4) && id[4] == tag);
+        assert(!fido_find(id, length, &rp, true, &row) && row.algorithm == alg);
+        assert(!fido_sign_eddsa(row.key_material, id, length, sig));
+        if (!i) {
+            write_fixture("nonresident.pub", key.bytes + 1, 32);
+            write_fixture("nonresident.msg", id, length);
+            write_fixture("nonresident.sig", sig, sizeof(sig));
+        } else {
+            mbedtls_svc_key_id_t pk = MBEDTLS_SVC_KEY_ID_INIT;
+            (void)pk;
+            assert(!bluekey_ed25519_public_key(row.key_material, (uint8_t[32]){0}));
+        }
+        id[4] = 1;
+        assert(fido_find(id, length, &rp, true, &row) != BLUEKEY_OK);
+    }
 }
 
 static void run_ctap_ppuat_test(void)
@@ -1598,6 +1609,75 @@ static void run_ctap_ppuat_test(void)
         write_fixture("restored.sig", restored_sig, sizeof(restored_sig));
         mbedtls_platform_zeroize(&restored, sizeof(restored));
         printf("PASS CTAP2 Ed25519 (%d) + hmac-secret-mc round-trip and deterministic signing\n", alg);
+    }
+
+    /* Verify resident ESP256 (-9) MakeCredential, hmac-secret-mc, GetAssertion, and restore. */
+    {
+        uint8_t tok[32], pub[65], secret[64], salt[32], salt_enc[48], salt_auth[32];
+        assert(pin_v2_get_token(&usb, "123456", 1, "esp256.example", tok) == 0x00);
+        establish_pin_v2_secret(&usb, pub, secret);
+        memset(salt, 0x3c, sizeof(salt));
+        assert(random_bytes(salt_enc, 16) == BLUEKEY_OK);
+        aes_cbc_op(true, secret + 32, 32, salt_enc, salt, salt_enc + 16, 32);
+        assert(!bluekey_hmac(BK_HASH_SHA256, secret, 32, salt_enc, sizeof(salt_enc), salt_auth));
+
+        uint8_t cdh[32] = {0x44}, mac[32];
+        assert(!bluekey_hmac(BK_HASH_SHA256, tok, 32, cdh, 32, mac));
+        uint8_t mc_req[512];
+        mc_req[0] = 0x01;
+        cbor_writer w = {.data = mc_req + 1, .capacity = sizeof(mc_req) - 1};
+        cbor_head(&w, 5, 8);
+        cbor_int(&w, 1); cbor_bytes(&w, cdh, 32);
+        cbor_int(&w, 2); cbor_head(&w, 5, 1); cbor_text(&w, "id"); cbor_text(&w, "esp256.example");
+        cbor_int(&w, 3); cbor_head(&w, 5, 2); cbor_text(&w, "id"); cbor_bytes(&w, (const uint8_t *)"u9", 2);
+            cbor_text(&w, "name"); cbor_text(&w, "esp");
+        cbor_int(&w, 4); cbor_head(&w, 4, 1); cbor_head(&w, 5, 2);
+            cbor_text(&w, "alg"); cbor_int(&w, -9); cbor_text(&w, "type"); cbor_text(&w, "public-key");
+        cbor_int(&w, 6); cbor_head(&w, 5, 2);
+            cbor_text(&w, "hmac-secret"); cbor_bool(&w, true);
+            cbor_text(&w, "hmac-secret-mc"); cbor_head(&w, 5, 4);
+                cbor_int(&w, 1); write_cose_ecdh(&w, pub);
+                cbor_int(&w, 2); cbor_bytes(&w, salt_enc, sizeof(salt_enc));
+                cbor_int(&w, 3); cbor_bytes(&w, salt_auth, sizeof(salt_auth));
+                cbor_int(&w, 4); cbor_int(&w, 2);
+        cbor_int(&w, 7); cbor_head(&w, 5, 1); cbor_text(&w, "rk"); cbor_bool(&w, true);
+        cbor_int(&w, 8); cbor_bytes(&w, mac, 32);
+        cbor_int(&w, 9); cbor_int(&w, 2);
+        assert(!w.bad);
+        n = bluekey_fido_cbor_request(mc_req, 1 + w.length, rsp, &usb);
+        assert(n > 1 && rsp[0] == 0x00);
+        cbor_item mc_rsp = {0};
+        assert(cbor_parse(rsp + 1, n - 1, &mc_rsp));
+        cbor_item ad = cbor_key(mc_rsp, 2);
+        assert(ad.type == 2 && ad.length > 55 + 32);
+        assert(((ad.data[53] << 8) | ad.data[54]) == 32);
+        uint8_t esp_id[32], esp_pub[64];
+        memcpy(esp_id, ad.data + 55, 32);
+        cbor_item cose = {0}, mc_exts = {0};
+        cbor_reader ad_tail = {.next = ad.data + 55 + 32, .end = ad.data + ad.length};
+        assert(cbor_read(&ad_tail, &cose) && cbor_read(&ad_tail, &mc_exts) && ad_tail.next == ad_tail.end);
+        assert(cbor_int_is(cbor_key(cose, 1), 2) && cbor_int_is(cbor_key(cose, 3), -9) &&
+               cbor_int_is(cbor_key(cose, -1), 1));
+        cbor_item x = cbor_key(cose, -2), y = cbor_key(cose, -3);
+        assert(x.length == 32 && y.length == 32);
+        memcpy(esp_pub, x.data, 32);
+        memcpy(esp_pub + 32, y.data, 32);
+        cbor_item hs_mc = cbor_field(mc_exts, "hmac-secret-mc");
+        assert(hs_mc.type == 2 && hs_mc.length == 48);
+        uint8_t mc_plain[32];
+        aes_cbc_op(false, secret + 32, 32, hs_mc.data, hs_mc.data + 16, mc_plain, 32);
+
+        assert(assert_with_id(&usb, "123456", "esp256.example", esp_id, 32, false, false, esp_pub, NULL) == 0x00);
+        passkey_item_data restored;
+        passkey_credential_id resident;
+        memcpy(resident.bytes, esp_id, sizeof(resident.bytes));
+        assert(!fido_find(esp_id, sizeof(esp_id), NULL, true, &restored) && restored.algorithm == PASSKEY_ESP256);
+        assert(!fido_delete_credential(&resident));
+        assert(!fido_create_resident(&resident, &restored));
+        mbedtls_platform_zeroize(&restored, sizeof(restored));
+        assert(assert_with_id(&usb, "123456", "esp256.example", esp_id, 32, false, false, esp_pub, NULL) == 0x00);
+        assert(!fido_delete_credential(&resident));
+        puts("PASS CTAP2 resident ESP256 (-9) + hmac-secret-mc, assertion, and restore");
     }
 
     /* 8. FIDO Reset wipes PPUAT, identifier, and credentials; persist id1 + nr_id for cold post-reset check. */

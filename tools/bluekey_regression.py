@@ -65,6 +65,7 @@ def run_group(group, extra):
         deps = [arg for item in PYTHON_DEPS for arg in ("--with", item)]
         execute("uv", "run", *deps, "python", "-B", "-m", "unittest", "discover", "-s", str(REGRESSION),
             "-p", "bluekey*_test.py")
+        execute("uv", "run", "--script", str(REGRESSION / "bluekey_usb_cards_regression.py"), "--self-test")
     elif group == "web":
         files = sorted(ROOT.glob("web/*.test.js")) + sorted(ROOT.glob("web/**/*.test.mjs"))
         execute("node", "--test", *(str(file) for file in files))

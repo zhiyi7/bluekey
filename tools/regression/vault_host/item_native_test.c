@@ -836,11 +836,12 @@ static void settings_and_shortcuts(void)
 /* FIDO and OATH use-case stand-ins isolate the real archive and transfer,
  * while Login/Card/Note/Shortcut go through their native Record modules. */
 static const passkey_credential_id fixture_credential = {.bytes = "a379a6tial0123456789abcdefghijkl"};
-static const passkey_item_data fixture_passkey = {
+static passkey_item_data fixture_passkey = {
     .algorithm = BLUEKEY_SECURE_NOTES ? PASSKEY_EDDSA : PASSKEY_ES256, .uv_policy = PASSKEY_UV_REQUIRED,
     .rp_id = "example.com", .rp_id_length = 11, .user_id = {1}, .user_id_length = 1,
     .key_material = {[31] = 19}, .has_hmac_secret = true, .has_large_blob_key = true
 };
+static passkey_algorithm expected_restored_algorithm;
 static bool test_passkey_present, passkey_recreated;
 bluekey_result fido_inventory_next(vault_item_cursor *cursor, passkey_credential_id *out)
 {
@@ -857,7 +858,8 @@ bluekey_result fido_find(const uint8_t *id, size_t n, const passkey_rp_id_hash *
 bluekey_result fido_create_resident(const passkey_credential_id *id, const passkey_item_data *item)
 {
     assert(!memcmp(id, &fixture_credential, sizeof(*id)) &&
-        item->algorithm == fixture_passkey.algorithm && !memcmp(item->key_material, fixture_passkey.key_material, 32) && item->has_large_blob_key && item->has_hmac_secret &&
+        item->algorithm == (expected_restored_algorithm ? expected_restored_algorithm : fixture_passkey.algorithm) &&
+        !memcmp(item->key_material, fixture_passkey.key_material, 32) && item->has_large_blob_key && item->has_hmac_secret &&
         item->uv_policy == PASSKEY_UV_REQUIRED);
     passkey_recreated = true;
     return BLUEKEY_OK;
@@ -1105,7 +1107,30 @@ static void backup_between_devices(void)
     }
     fake_device = 0;
     memset(rows, 0, sizeof(rows));
-    puts("PASS direct backup restore across device roots/areas, retained IDs and FIDO2 key, rebuilt index, destination settings, empty guard, abort retention and tamper rejection");
+    const passkey_algorithm saved_alg = fixture_passkey.algorithm;
+    const passkey_algorithm all_algs[] = {PASSKEY_ES256, PASSKEY_EDDSA, PASSKEY_ESP256, PASSKEY_ED25519};
+    for (size_t i = 0; i < sizeof(all_algs) / sizeof(all_algs[0]); ++i) {
+        fixture_passkey.algorithm = all_algs[i];
+        expected_restored_algorithm = all_algs[i];
+        test_passkey_present = true;
+        passkey_recreated = false;
+        vault_item_cursor alg_cursor = {0};
+        uint8_t alg_wire[256];
+        size_t alg_len = 0;
+        assert(bluekey_device_backup_read_entry(DEVICE_BACKUP_PASSKEY, false, &alg_cursor,
+            alg_wire, sizeof(alg_wire), &alg_len) == BLUEKEY_OK);
+        cbor_item arr, flag_item;
+        assert(cbor_parse(alg_wire, alg_len, &arr) && arr.type == 4 && arr.value == 8);
+        cbor_reader elems = cbor_children(arr);
+        for (unsigned idx = 0; idx < 8; ++idx) assert(cbor_read(&elems, &flag_item));
+        assert(flag_item.type == 0 && (flag_item.value >> 4) == i);
+        assert(bluekey_device_backup_create_entry(DEVICE_BACKUP_PASSKEY, false, alg_wire, alg_len) == BLUEKEY_OK);
+        assert(passkey_recreated);
+    }
+    fixture_passkey.algorithm = saved_alg;
+    expected_restored_algorithm = 0;
+    test_passkey_present = false;
+    puts("PASS direct backup restore across device roots/areas, retained IDs and FIDO2 key (incl. -7/-8/-9/-19), rebuilt index, destination settings, empty guard, abort retention and tamper rejection");
 }
 
 int main(void)
