@@ -3,7 +3,7 @@
 #include <stdint.h>
 #include <string.h>
 
-enum { BLUEKEY_ES256_DER_MAX = 72 };
+enum { BLUEKEY_ES256_DER_MAX = 72, BLUEKEY_ES384_DER_MAX = 104 };
 
 /* Fixed-width P-256 or P-384 r || s to minimal DER INTEGERs. */
 static inline size_t bluekey_ecdsa_encode_der(uint8_t *signature, const uint8_t *raw, size_t bytes)

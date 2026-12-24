@@ -71,7 +71,7 @@ static uint8_t cm_next_summary(cbor_writer *writer, uint8_t command)
             passkey_item_data data = {0};
             bluekey_result loaded = fido_find(row->id.bytes, sizeof(row->id.bytes), &row->rp_hash, true, &data);
             if (loaded == BLUEKEY_OK && data.has_large_blob_key) {
-                loaded = fido_large_blob_key(data.key_material, blob_key);
+                loaded = fido_large_blob_key(&data, blob_key);
                 include_key = loaded == BLUEKEY_OK;
             }
             mbedtls_platform_zeroize(&data, sizeof(data));
@@ -421,16 +421,19 @@ mc_cleanup:
     return status;
 }
 
-static int sign(const uint8_t scalar[32], const uint8_t *message, size_t size,
-                uint8_t signature[BLUEKEY_ES256_DER_MAX], size_t *length)
+static int sign(const passkey_item_data *row, const uint8_t *message, size_t size,
+                uint8_t signature[BLUEKEY_ES384_DER_MAX], size_t *length)
 {
-    uint8_t raw[64];
-    if (fido_sign(scalar, message, size, raw) != BLUEKEY_OK) {
+    uint8_t raw[96];
+    const bool wide = row->algorithm == PASSKEY_ES384;
+    const bluekey_result rc = wide ? fido_sign_es384(row->key_material, message, size, raw) :
+                                     fido_sign(row->key_material, message, size, raw);
+    if (rc != BLUEKEY_OK) {
         mbedtls_platform_zeroize(raw, sizeof(raw));
         return -1;
     }
 
-    *length = bluekey_es256_encode_der(signature, raw);
+    *length = bluekey_ecdsa_encode_der(signature, raw, passkey_key_bytes(row->algorithm));
     mbedtls_platform_zeroize(raw, sizeof(raw));
     return 0;
 }
@@ -447,7 +450,7 @@ static uint8_t append_hmac_secret(const assertion_row *entry, bool verified,
         bluekey_fido_verify_pin_proof(protocol, secret, encrypted.data, encrypted.length, auth)) {
         status = BLUEKEY_CTAP_STATUS_OTHER;
         if (bluekey_ctap_pin_cipher(protocol, false, secret, encrypted.data, salts, length) ||
-            fido_hmac_secret(entry->data.key_material, verified, salts, length, outputs) != BLUEKEY_OK)
+            fido_hmac_secret(&entry->data, verified, salts, length, outputs) != BLUEKEY_OK)
             goto cleanup;
         if (bluekey_ctap_pin_cipher(protocol, true, secret, outputs, response, length)) goto cleanup;
         ctap_wire_write_hmac_secret(writer, response, bluekey_ctap_pin_encrypted_length(protocol, length));
@@ -471,7 +474,7 @@ static uint8_t write_assertion(assertion_row *entry, const uint8_t *cred_id, siz
     if (ui->cancelled(ui->context)) status = BLUEKEY_CTAP_STATUS_CANCELLED;
     if (!passkey_algorithm_tag(entry->data.algorithm))
         status = BLUEKEY_CTAP_STATUS_OTHER;
-    uint8_t message[37 + 160 + 32], signature[BLUEKEY_ES256_DER_MAX], lb_key[32];
+    uint8_t message[37 + 160 + 32], signature[BLUEKEY_ES384_DER_MAX], lb_key[32];
     size_t signature_length = 0;
     cbor_writer data = {.data = message, .capacity = sizeof(message) - 32, .length = 37};
     bool hmac_enabled = hmac_input && entry->data.has_hmac_secret;
@@ -490,7 +493,7 @@ static uint8_t write_assertion(assertion_row *entry, const uint8_t *cred_id, siz
         }
     }
     if (status == BLUEKEY_CTAP_STATUS_OK && emit_lb_key) {
-        if (fido_large_blob_key(entry->data.key_material, lb_key) != BLUEKEY_OK) status = BLUEKEY_CTAP_STATUS_OTHER;
+        if (fido_large_blob_key(&entry->data, lb_key) != BLUEKEY_OK) status = BLUEKEY_CTAP_STATUS_OTHER;
     }
     if (status == BLUEKEY_CTAP_STATUS_OK) {
         ctap_wire_write_auth_header(message, entry->rp_hash, flags | credential_backup_flags(entry) |
@@ -504,7 +507,7 @@ static uint8_t write_assertion(assertion_row *entry, const uint8_t *cred_id, siz
                     status = BLUEKEY_CTAP_STATUS_OTHER;
                 else
                     signature_length = 64;
-            } else if (sign(entry->data.key_material, message, data.length + 32, signature, &signature_length)) {
+            } else if (sign(&entry->data, message, data.length + 32, signature, &signature_length)) {
                 status = BLUEKEY_CTAP_STATUS_OTHER;
             }
         }

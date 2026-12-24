@@ -98,7 +98,7 @@ set(TF_PSA_CRYPTO_FATAL_WARNINGS OFF CACHE BOOL "" FORCE)
 # The ESP-IDF fork also exposes its MPI and ECP interfaces through port headers.
 include_directories(include "${TF_PSA_CRYPTO_SOURCE}/../../port/include")
 add_subdirectory("${TF_PSA_CRYPTO_SOURCE}" psa)
-add_library(bluekey_card_crypto STATIC ../../../firmware/platform/common/card_crypto.c)
+add_library(bluekey_card_crypto STATIC ../../../firmware/platform/common/nist.c ../../../firmware/platform/common/card_crypto.c)
 target_include_directories(bluekey_card_crypto PRIVATE ../../../firmware/main "${TF_PSA_CRYPTO_SOURCE}/drivers/builtin/src"
     PUBLIC "${TF_PSA_CRYPTO_SOURCE}/drivers/builtin/include" "${TF_PSA_CRYPTO_SOURCE}/platform/include")
 target_link_libraries(bluekey_card_crypto PUBLIC tfpsacrypto)

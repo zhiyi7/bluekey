@@ -3,7 +3,7 @@
 #include <stdbool.h>
 
 enum { PASSKEY_USER_ID_MAX = 64, PASSKEY_USER_NAME_MAX = 64, PASSKEY_RP_ID_MAX = 253,
-       PASSKEY_CRED_BLOB_MAX = 32, PASSKEY_KEY_MATERIAL_BYTES = 32, PASSKEY_RECORD_PROOF_BYTES = 85 };
+       PASSKEY_CRED_BLOB_MAX = 32, PASSKEY_KEY_MATERIAL_BYTES = 48, PASSKEY_RECORD_PROOF_BYTES = 85 };
 
 typedef struct { uint8_t bytes[32]; } passkey_credential_id;
 typedef struct { uint8_t bytes[32]; } passkey_rp_id_hash;
@@ -16,7 +16,12 @@ typedef struct {
 
 enum { PASSKEY_EDDSA_PUBKEY_TAG = 0x01 };
 typedef enum { PASSKEY_ES256 = -7, PASSKEY_EDDSA = -8,
-    PASSKEY_ESP256 = -9, PASSKEY_ED25519 = -19 } passkey_algorithm;
+    PASSKEY_ESP256 = -9, PASSKEY_ED25519 = -19, PASSKEY_ES384 = -35 } passkey_algorithm;
+
+static inline size_t passkey_key_bytes(passkey_algorithm alg)
+{
+    return alg == PASSKEY_ES384 ? 48 : 32;
+}
 
 static inline bool passkey_is_ed25519(passkey_algorithm alg)
 {
@@ -26,13 +31,13 @@ static inline bool passkey_is_ed25519(passkey_algorithm alg)
 /* Shared by resident records, sealed IDs and backup flags. */
 static inline passkey_algorithm passkey_from_tag(uint8_t tag)
 {
-    static const passkey_algorithm algorithms[] = {0, PASSKEY_ES256, PASSKEY_EDDSA, PASSKEY_ESP256, PASSKEY_ED25519};
-    return tag <= 4 ? algorithms[tag] : 0;
+    static const passkey_algorithm algorithms[] = {0, PASSKEY_ES256, PASSKEY_EDDSA, PASSKEY_ESP256, PASSKEY_ED25519, PASSKEY_ES384};
+    return tag < sizeof(algorithms) / sizeof(algorithms[0]) ? algorithms[tag] : 0;
 }
 
 static inline uint8_t passkey_algorithm_tag(passkey_algorithm alg)
 {
-    for (uint8_t i = 1; i <= 4; ++i)
+    for (uint8_t i = 1; passkey_from_tag(i); ++i)
         if (passkey_from_tag(i) == alg) return i;
     return 0;
 }
@@ -63,7 +68,7 @@ typedef struct {
     const vault_item_key *body_key, *proof_key, *summary_key;
 } passkey_record_context;
 
-typedef struct { uint8_t bytes[65]; } passkey_public_key;
+typedef struct { uint8_t bytes[97]; } passkey_public_key;
 typedef struct {
     passkey_item_summary account;
     passkey_public_key public_key;
@@ -101,7 +106,7 @@ bluekey_result passkey_refresh_readonly_summary(const passkey_record_context *st
     const passkey_credential_id *id, const passkey_public_key *public_key);
 
 /* Maximum plaintext sizes of the serialized passkey records. */
-enum { PASSKEY_BODY_WIRE_LIMIT = 6 + 32 + 32 + PASSKEY_RP_ID_MAX + PASSKEY_USER_ID_MAX +
+enum { PASSKEY_BODY_WIRE_LIMIT = 6 + 32 + PASSKEY_KEY_MATERIAL_BYTES + PASSKEY_RP_ID_MAX + PASSKEY_USER_ID_MAX +
         PASSKEY_USER_NAME_MAX + PASSKEY_CRED_BLOB_MAX,
-    PASSKEY_SUMMARY_WIRE_LIMIT = PASSKEY_RECORD_PROOF_BYTES + 65 + 3 +
+    PASSKEY_SUMMARY_WIRE_LIMIT = PASSKEY_RECORD_PROOF_BYTES + 97 + 3 +
         PASSKEY_RP_ID_MAX + PASSKEY_USER_ID_MAX + PASSKEY_USER_NAME_MAX };

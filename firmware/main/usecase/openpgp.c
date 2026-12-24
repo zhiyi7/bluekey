@@ -312,7 +312,17 @@ static openpgp_outcome public_key(pgp_storage_state *state, openpgp_role role, b
         out->key_length = rsa;
         return generate ? replace_key(state, role, slot, PGP_KEY_GENERATED) : OPENPGP_OK;
     }
-    if (capacity < (slot->algorithm == PGP_ALG_P256 ? 65u : 32u)) return OPENPGP_BAD_LENGTH;
+    const size_t width = pgp_nist_bytes(slot->algorithm);
+    out->key_length = width ? 2 * width + 1 : 32;
+    /* The APDU reserves the short header. P-521 needs two long-form lengths. */
+    if (capacity < out->key_length + (width == 66 ? 2 : 0)) return OPENPGP_BAD_LENGTH;
+    if (width > 32) {
+        if (!generate && !slot->origin) return OPENPGP_NOT_FOUND;
+        if (bluekey_nist_public(width, generate ? NULL : slot->scalar,
+                                generate ? slot->scalar : NULL, out->data.key))
+            return OPENPGP_STORAGE_FAILURE;
+        return generate ? replace_key(state, role, slot, PGP_KEY_GENERATED) : OPENPGP_OK;
+    }
     if (generate) {
         bluekey_result rc;
         if (slot->algorithm == PGP_ALG_ED25519) {
@@ -364,19 +374,24 @@ static openpgp_outcome import_key(pgp_storage_state *state, const openpgp_reques
         /* OpenPGP Card 3.4 encodes Cv25519 private keys in big-endian; RFC 7748 uses little-endian. */
         for (size_t i = 0; i < 32; ++i) slot->scalar[i] = request->value[31 - i];
     } else {
-        if (!request->length || request->length > 32) return OPENPGP_BAD_DATA;
-        uint8_t scalar[32] = {0};
-        memcpy(scalar + 32 - request->length, request->value, request->length);
-        bluekey_p256_key test = {0};
-        const bool valid = !bluekey_p256_key_import(&test,
-            request->role == OPENPGP_DECRYPTION ? BK_P256_DERIVE : BK_P256_SIGN_HASH,
-            scalar, sizeof(scalar));
-        bluekey_p256_key_clear(&test);
+        const size_t width = pgp_nist_bytes(slot->algorithm);
+        if (!request->length || request->length > width) return OPENPGP_BAD_DATA;
+        uint8_t scalar[66] = {0};
+        memcpy(scalar + width - request->length, request->value, request->length);
+        bool valid;
+        if (width > 32) {
+            valid = !bluekey_nist_public(width, scalar, NULL, NULL);
+        } else {
+            bluekey_p256_key test = {0};
+            valid = !bluekey_p256_key_import(&test,
+                request->role == OPENPGP_DECRYPTION ? BK_P256_DERIVE : BK_P256_SIGN_HASH, scalar, width);
+            bluekey_p256_key_clear(&test);
+        }
         if (!valid) {
             mbedtls_platform_zeroize(scalar, sizeof(scalar));
             return OPENPGP_BAD_DATA;
         }
-        memcpy(slot->scalar, scalar, sizeof(scalar));
+        memcpy(slot->scalar, scalar, width);
         mbedtls_platform_zeroize(scalar, sizeof(scalar));
     }
     return replace_key(state, request->role, slot, PGP_KEY_IMPORTED);
@@ -396,14 +411,18 @@ static openpgp_outcome private_operation(pgp_storage_state *state, const openpgp
     if (rsa && (agreement ? request->length != rsa : !request->length || request->length > rsa * 2 / 5))
         return OPENPGP_BAD_LENGTH;
     if (rsa && !agreement && request->response_capacity < rsa) return OPENPGP_BAD_LENGTH;
-    if (!rsa && agreement && request->length != (slot->algorithm == PGP_ALG_X25519 ? 32u : 65u))
+    const size_t width = pgp_nist_bytes(slot->algorithm);
+    const size_t result_size = (agreement ? 1 : 2) * (width ? width : 32);
+    if (!rsa && request->response_capacity < result_size) return OPENPGP_BAD_LENGTH;
+    if (!rsa && agreement && request->length != (width ? 2 * width + 1 : 32))
         return OPENPGP_BAD_DATA;
-    if (!agreement && slot->algorithm == PGP_ALG_P256 && request->length != 32u)
+    if (!agreement && width && request->length != (width == 66 ? 64 : width) &&
+        !(width == 48 && request->length == 64))
         return OPENPGP_BAD_LENGTH;
     if (!grants.authorize || !grants.authorize(slot->uif, grants.epoch)) return OPENPGP_PIN_REQUIRED;
 
     bool okay;
-    out->key_length = agreement ? 32 : 64;
+    out->key_length = result_size;
     if (rsa) {
         out->key_length = rsa;
         okay = !bluekey_rsa_use(agreement ? BK_RSA_DECRYPT : BK_RSA_SIGN, rsa, slot->scalar,
@@ -412,6 +431,9 @@ static openpgp_outcome private_operation(pgp_storage_state *state, const openpgp
         okay = bluekey_x25519_agree(slot->scalar, request->value, out->data.agreement) == BLUEKEY_OK;
     } else if (slot->algorithm == PGP_ALG_ED25519) {
         okay = bluekey_ed25519_sign(slot->scalar, request->value, request->length, out->data.signature) == BLUEKEY_OK;
+    } else if (width > 32) {
+        okay = !bluekey_nist_use(width, slot->scalar, agreement, request->value, request->length,
+                                 agreement ? out->data.agreement : out->data.signature);
     } else {
         bluekey_p256_key key = {0};
         if (bluekey_p256_key_import(&key, agreement ? BK_P256_DERIVE : BK_P256_SIGN_HASH,

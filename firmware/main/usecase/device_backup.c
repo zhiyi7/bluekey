@@ -151,7 +151,7 @@ static bluekey_result read_passkey(vault_item_cursor *cursor, cbor_writer *out)
         cbor_bytes(out, row.rp_id, row.rp_id_length);
         cbor_bytes(out, row.user_id, row.user_id_length);
         cbor_bytes(out, row.user_name, row.user_name_length);
-        cbor_bytes(out, row.key_material, sizeof(row.key_material));
+        cbor_bytes(out, row.key_material, passkey_key_bytes(row.algorithm));
         cbor_bytes(out, row.cred_blob, row.cred_blob_length);
         cbor_head(out, 0, row.uv_policy);
         uint8_t flags = row.backup_eligible | (row.backed_up << 1) |
@@ -222,8 +222,8 @@ static bluekey_result create_passkey(const cbor_item v[8])
 {
     if (!binary(v[0], 32, 32) || !binary(v[1], 1, PASSKEY_RP_ID_MAX) ||
         !binary(v[2], 0, PASSKEY_USER_ID_MAX) || !binary(v[3], 0, PASSKEY_USER_NAME_MAX) ||
-        !binary(v[4], 32, 32) || !binary(v[5], 0, PASSKEY_CRED_BLOB_MAX) ||
-        !number(v[6], PASSKEY_UV_REQUIRED) || !number(v[7], 63))
+        !binary(v[4], 32, PASSKEY_KEY_MATERIAL_BYTES) || !binary(v[5], 0, PASSKEY_CRED_BLOB_MAX) ||
+        !number(v[6], PASSKEY_UV_REQUIRED) || !number(v[7], 255))
         return BLUEKEY_ERR_RECORD_FORMAT_INVALID;
     passkey_credential_id id;
     passkey_item_data row = {.algorithm = passkey_from_tag(1 + (v[7].value >> 4)),
@@ -232,11 +232,13 @@ static bluekey_result create_passkey(const cbor_item v[8])
         .uv_policy = v[6].value,
         .backup_eligible = (v[7].value & 1) != 0, .backed_up = (v[7].value & 2) != 0,
         .has_large_blob_key = (v[7].value & 4) != 0, .has_hmac_secret = (v[7].value & 8) != 0};
+    if (!row.algorithm || v[4].length != passkey_key_bytes(row.algorithm))
+        return BLUEKEY_ERR_RECORD_FORMAT_INVALID;
     memcpy(id.bytes, v[0].data, sizeof(id.bytes));
     memcpy(row.rp_id, v[1].data, v[1].length);
     memcpy(row.user_id, v[2].data, v[2].length);
     memcpy(row.user_name, v[3].data, v[3].length);
-    memcpy(row.key_material, v[4].data, sizeof(row.key_material));
+    memcpy(row.key_material, v[4].data, v[4].length);
     memcpy(row.cred_blob, v[5].data, v[5].length);
     const bluekey_result rc = fido_create_resident(&id, &row);
     mbedtls_platform_zeroize(&row, sizeof(row));

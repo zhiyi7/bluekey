@@ -17,7 +17,7 @@ enum {
     ID_BYTES = 32, RP_BYTES = 32, SHORT_BYTES = 15, RP_PREFIX = 6, PATH_BYTES = 32,
     PROOF_RP = ID_BYTES, PROOF_REV = ID_BYTES + RP_BYTES,
     PROOF_UV = PROOF_REV + 4, PROOF_STAMP = PROOF_UV + 1, PROOF_SIZE = PROOF_STAMP + 16,
-    BODY_FIXED = 6 + ID_BYTES + 32,
+    BODY_HEADER = 6 + ID_BYTES,
     BODY_MAX = PASSKEY_BODY_WIRE_LIMIT,
     META_FIXED = PROOF_SIZE + 65 + 3,
     META_MAX = PASSKEY_SUMMARY_WIRE_LIMIT,
@@ -55,7 +55,7 @@ static uint8_t credential_flags(const passkey_item_data *data)
         (data->has_large_blob_key ? FLAG_LARGE : 0) | (data->has_hmac_secret ? FLAG_HMAC : 0);
 }
 
-/* Check representability in this fixed 32-byte key layout, not credential semantics. */
+/* Check representability in the record layout, not credential semantics. */
 static bool fits_record(const passkey_item_data *data)
 {
     return data && passkey_algorithm_tag(data->algorithm) &&
@@ -105,8 +105,8 @@ static size_t encode_body(const passkey_item_data *data, const passkey_credentia
     body[4] = data->user_name_length;
     body[5] = data->cred_blob_length;
     memcpy(body + 6, id->bytes, ID_BYTES);
-    memcpy(body + 6 + ID_BYTES, data->key_material, sizeof(data->key_material));
-    size_t n = BODY_FIXED;
+    memcpy(body + 6 + ID_BYTES, data->key_material, passkey_key_bytes(data->algorithm));
+    size_t n = BODY_HEADER + passkey_key_bytes(data->algorithm);
     memcpy(body + n, data->rp_id, data->rp_id_length); n += data->rp_id_length;
     memcpy(body + n, data->user_id, data->user_id_length); n += data->user_id_length;
     memcpy(body + n, data->user_name, data->user_name_length); n += data->user_name_length;
@@ -117,9 +117,9 @@ static size_t encode_body(const passkey_item_data *data, const passkey_credentia
 static bluekey_result decode_body(const uint8_t *body, size_t n, const uint8_t proof[PROOF_SIZE],
     passkey_item_data *out)
 {
-    if (n < BODY_FIXED || !passkey_from_tag(body[0]) || (body[1] & ~(FLAG_BE | FLAG_BS | FLAG_LARGE | FLAG_HMAC)) ||
+    if (n < BODY_HEADER || !passkey_from_tag(body[0]) || (body[1] & ~(FLAG_BE | FLAG_BS | FLAG_LARGE | FLAG_HMAC)) ||
         !valid_lengths(body[2], body[3], body[4]) || body[5] > PASSKEY_CRED_BLOB_MAX ||
-        n != BODY_FIXED + (size_t)body[2] + body[3] + body[4] + body[5])
+        n != BODY_HEADER + passkey_key_bytes(passkey_from_tag(body[0])) + (size_t)body[2] + body[3] + body[4] + body[5])
         return BLUEKEY_ERR_RECORD_FORMAT_INVALID;
     if (mbedtls_ct_memcmp(body + 6, proof, ID_BYTES)) return BLUEKEY_ERR_RECORD_BINDING_MISMATCH;
     *out = (passkey_item_data){.algorithm = passkey_from_tag(body[0]),
@@ -128,8 +128,8 @@ static bluekey_result decode_body(const uint8_t *body, size_t n, const uint8_t p
         .cred_blob_length = body[5], .backup_eligible = (body[1] & FLAG_BE) != 0,
         .backed_up = (body[1] & FLAG_BS) != 0, .has_large_blob_key = (body[1] & FLAG_LARGE) != 0,
         .has_hmac_secret = (body[1] & FLAG_HMAC) != 0};
-    memcpy(out->key_material, body + 6 + ID_BYTES, sizeof(out->key_material));
-    size_t i = BODY_FIXED;
+    memcpy(out->key_material, body + 6 + ID_BYTES, passkey_key_bytes(out->algorithm));
+    size_t i = BODY_HEADER + passkey_key_bytes(out->algorithm);
     memcpy(out->rp_id, body + i, body[2]); i += body[2];
     memcpy(out->user_id, body + i, body[3]); i += body[3];
     memcpy(out->user_name, body + i, body[4]); i += body[4];
@@ -216,11 +216,12 @@ bluekey_result passkey_probe_item(const passkey_record_context *storage,
 
 /* Internal summary tags distinguish the two COSE names per curve. Restore
  * the canonical public point prefix before handing it to any caller. */
-enum { SUMMARY_ESP256 = 0x05, SUMMARY_ED25519 = 0x02 };
+enum { SUMMARY_ESP256 = 0x05, SUMMARY_ED25519 = 0x02, SUMMARY_ES384 = 0x06 };
 
 static passkey_algorithm summary_algorithm(const uint8_t bytes[65])
 {
     static const uint8_t zero[32] = {0};
+    if (bytes[0] == SUMMARY_ES384) return PASSKEY_ES384;
     if (bytes[0] == SUMMARY_ESP256) return PASSKEY_ESP256;
     if (bytes[0] == SUMMARY_ED25519 && !memcmp(bytes + 33, zero, sizeof(zero))) return PASSKEY_ED25519;
     if (bytes[0] == 0x04) return PASSKEY_ES256;
@@ -235,13 +236,15 @@ static bluekey_result store_summary(const passkey_record_context *storage, const
     char path[PATH_BYTES];
     uint8_t record[META_MAX];
     memcpy(record, proof, PROOF_SIZE);
-    memcpy(record + PROOF_SIZE, public_key->bytes, sizeof(public_key->bytes));
+    const size_t point = data->algorithm == PASSKEY_ES384 ? 97 : 65;
+    memcpy(record + PROOF_SIZE, public_key->bytes, point);
+    if (data->algorithm == PASSKEY_ES384) record[PROOF_SIZE] = SUMMARY_ES384;
     if (data->algorithm == PASSKEY_ESP256) record[PROOF_SIZE] = SUMMARY_ESP256;
     if (data->algorithm == PASSKEY_ED25519) record[PROOF_SIZE] = SUMMARY_ED25519;
-    record[PROOF_SIZE + 65] = (uint8_t)data->rp_id_length;
-    record[PROOF_SIZE + 66] = data->user_id_length;
-    record[PROOF_SIZE + 67] = data->user_name_length;
-    size_t n = META_FIXED;
+    record[PROOF_SIZE + point] = (uint8_t)data->rp_id_length;
+    record[PROOF_SIZE + point + 1] = data->user_id_length;
+    record[PROOF_SIZE + point + 2] = data->user_name_length;
+    size_t n = PROOF_SIZE + point + 3;
     memcpy(record + n, data->rp_id, data->rp_id_length); n += data->rp_id_length;
     memcpy(record + n, data->user_id, data->user_id_length); n += data->user_id_length;
     memcpy(record + n, data->user_name, data->user_name_length); n += data->user_name_length;
@@ -260,11 +263,14 @@ static bluekey_result load_summary(const passkey_record_context *storage, const 
     if (rc != BLUEKEY_OK) return rc == BLUEKEY_ERR_BUFFER_TOO_SMALL ? BLUEKEY_ERR_RECORD_FORMAT_INVALID : rc;
     if (n < META_FIXED) return BLUEKEY_ERR_RECORD_FORMAT_INVALID;
     if (mbedtls_ct_memcmp(record, proof, PROOF_SIZE)) return BLUEKEY_ERR_PASSKEY_CURRENT_SUMMARY_UNAVAILABLE;
-    const uint8_t rp = record[PROOF_SIZE + 65], user = record[PROOF_SIZE + 66], name = record[PROOF_SIZE + 67];
-    if (!valid_lengths(rp, user, name) || n != META_FIXED + (size_t)rp + user + name)
+    const size_t point = record[PROOF_SIZE] == SUMMARY_ES384 ? 97 : 65;
+    const size_t fixed = PROOF_SIZE + point + 3;
+    if (n < fixed) return BLUEKEY_ERR_RECORD_FORMAT_INVALID;
+    const uint8_t rp = record[PROOF_SIZE + point], user = record[PROOF_SIZE + point + 1], name = record[PROOF_SIZE + point + 2];
+    if (!valid_lengths(rp, user, name) || n != fixed + (size_t)rp + user + name)
         return BLUEKEY_ERR_RECORD_FORMAT_INVALID;
     uint8_t hash[RP_BYTES];
-    if (bluekey_sha256(record + META_FIXED, rp, hash) != BLUEKEY_OK) return BLUEKEY_ERR_CRYPTO_OPERATION_FAILED;
+    if (bluekey_sha256(record + fixed, rp, hash) != BLUEKEY_OK) return BLUEKEY_ERR_CRYPTO_OPERATION_FAILED;
     if (mbedtls_ct_memcmp(hash, proof + PROOF_RP, RP_BYTES)) return BLUEKEY_ERR_RECORD_BINDING_MISMATCH;
     const passkey_algorithm alg = summary_algorithm(record + PROOF_SIZE);
     if (!alg) return BLUEKEY_ERR_RECORD_FORMAT_INVALID;
@@ -273,11 +279,11 @@ static bluekey_result load_summary(const passkey_record_context *storage, const 
         .account = {.rp_length = rp, .user_length = user, .name_length = name}};
     memcpy(out->account.id.bytes, proof, ID_BYTES);
     memcpy(out->account.rp_hash.bytes, proof + PROOF_RP, RP_BYTES);
-    memcpy(out->public_key.bytes, record + PROOF_SIZE, sizeof(out->public_key.bytes));
+    memcpy(out->public_key.bytes, record + PROOF_SIZE, point);
     out->public_key.bytes[0] = passkey_is_ed25519(alg) ? PASSKEY_EDDSA_PUBKEY_TAG : 0x04;
-    memcpy(out->account.rp, record + META_FIXED, rp);
-    memcpy(out->account.user, record + META_FIXED + rp, user);
-    memcpy(out->account.name, record + META_FIXED + rp + user, name);
+    memcpy(out->account.rp, record + fixed, rp);
+    memcpy(out->account.user, record + fixed + rp, user);
+    memcpy(out->account.name, record + fixed + rp + user, name);
     return BLUEKEY_OK;
 }
 
@@ -476,7 +482,7 @@ static bluekey_result carry_summary(const passkey_record_context *storage, const
     rc = read_body(storage, proof, &previous);
     if (rc == BLUEKEY_OK &&
         (previous.algorithm != data->algorithm ||
-         mbedtls_ct_memcmp(previous.key_material, data->key_material, sizeof(previous.key_material))))
+         mbedtls_ct_memcmp(previous.key_material, data->key_material, passkey_key_bytes(previous.algorithm))))
         rc = BLUEKEY_ERR_PASSKEY_REPLACEMENT_PUBLIC_KEY_REQUIRED;
     mbedtls_platform_zeroize(&previous, sizeof(previous));
     if (rc != BLUEKEY_OK) return rc;

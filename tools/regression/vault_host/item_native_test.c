@@ -859,7 +859,7 @@ bluekey_result fido_create_resident(const passkey_credential_id *id, const passk
 {
     assert(!memcmp(id, &fixture_credential, sizeof(*id)) &&
         item->algorithm == (expected_restored_algorithm ? expected_restored_algorithm : fixture_passkey.algorithm) &&
-        !memcmp(item->key_material, fixture_passkey.key_material, 32) && item->has_large_blob_key && item->has_hmac_secret &&
+        !memcmp(item->key_material, fixture_passkey.key_material, passkey_key_bytes(item->algorithm)) && item->has_large_blob_key && item->has_hmac_secret &&
         item->uv_policy == PASSKEY_UV_REQUIRED);
     passkey_recreated = true;
     return BLUEKEY_OK;
@@ -1108,9 +1108,10 @@ static void backup_between_devices(void)
     fake_device = 0;
     memset(rows, 0, sizeof(rows));
     const passkey_algorithm saved_alg = fixture_passkey.algorithm;
-    const passkey_algorithm all_algs[] = {PASSKEY_ES256, PASSKEY_EDDSA, PASSKEY_ESP256, PASSKEY_ED25519};
+    const passkey_algorithm all_algs[] = {PASSKEY_ES256, PASSKEY_EDDSA, PASSKEY_ESP256, PASSKEY_ED25519, PASSKEY_ES384};
     for (size_t i = 0; i < sizeof(all_algs) / sizeof(all_algs[0]); ++i) {
         fixture_passkey.algorithm = all_algs[i];
+        fixture_passkey.key_material[47] = all_algs[i] == PASSKEY_ES384 ? 0x73 : 0;
         expected_restored_algorithm = all_algs[i];
         test_passkey_present = true;
         passkey_recreated = false;
@@ -1130,7 +1131,7 @@ static void backup_between_devices(void)
     fixture_passkey.algorithm = saved_alg;
     expected_restored_algorithm = 0;
     test_passkey_present = false;
-    puts("PASS direct backup restore across device roots/areas, retained IDs and FIDO2 key (incl. -7/-8/-9/-19), rebuilt index, destination settings, empty guard, abort retention and tamper rejection");
+    puts("PASS direct backup restore across device roots/areas, retained IDs and FIDO2 key (incl. -7/-8/-9/-19/-35), rebuilt index, destination settings, empty guard, abort retention and tamper rejection");
 }
 
 int main(void)

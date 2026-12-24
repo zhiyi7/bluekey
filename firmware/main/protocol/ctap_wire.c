@@ -49,7 +49,7 @@ uint8_t ctap_wire_decode_mac_catalog(cbor_item args, size_t rp_max, uint16_t cap
     return BLUEKEY_CTAP_STATUS_OK;
 }
 
-void ctap_wire_cose_key(cbor_writer *writer, int algorithm, const uint8_t public_key[65])
+void ctap_wire_cose_key(cbor_writer *writer, int algorithm, const uint8_t *public_key)
 {
     if (algorithm == -8 || algorithm == -19) {
         cbor_head(writer, 5, 4);
@@ -62,12 +62,13 @@ void ctap_wire_cose_key(cbor_writer *writer, int algorithm, const uint8_t public
     cbor_head(writer, 5, 5);
     cbor_int(writer, 1); cbor_int(writer, 2);
     cbor_int(writer, 3); cbor_int(writer, algorithm);
-    cbor_int(writer, -1); cbor_int(writer, 1);
-    cbor_int(writer, -2); cbor_bytes(writer, public_key + 1, 32);
-    cbor_int(writer, -3); cbor_bytes(writer, public_key + 33, 32);
+    const size_t width = algorithm == -35 ? 48 : 32;
+    cbor_int(writer, -1); cbor_int(writer, algorithm == -35 ? 2 : 1);
+    cbor_int(writer, -2); cbor_bytes(writer, public_key + 1, width);
+    cbor_int(writer, -3); cbor_bytes(writer, public_key + 1 + width, width);
 }
 
-static const int cose_algorithms[] = {-7, -8, -9, -19};
+static const int cose_algorithms[] = {-7, -8, -9, -19, -35};
 enum { ALGORITHM_COUNT = sizeof(cose_algorithms) / sizeof(cose_algorithms[0]) };
 
 static int ctap_wire_select_algorithm(cbor_item parameters)
@@ -276,10 +277,10 @@ uint8_t ctap_wire_decode_make_credential(cbor_item args, size_t rp_max, size_t b
 
 void ctap_wire_write_make_response(cbor_writer *writer, const ctap_wire_make_request *request,
     const uint8_t rp_hash[32], uint8_t backup_flags, const uint8_t *id, size_t id_length,
-    const uint8_t public_key[65], uint8_t min_pin, const uint8_t *large_blob_key,
+    const uint8_t *public_key, uint8_t min_pin, const uint8_t *large_blob_key,
     const uint8_t *hmac_mc, size_t hmac_mc_length)
 {
-    uint8_t auth_data[448];
+    uint8_t auth_data[480];
     const bool has_hmac_mc = hmac_mc && hmac_mc_length;
     const size_t ext_count = (request->cred_blob.data != NULL) + (request->protection.data != NULL) +
                              request->hmac_secret + (min_pin != 0) + has_hmac_mc;
@@ -387,7 +388,7 @@ void ctap_wire_write_pin_retries(cbor_writer *writer, uint32_t retries)
     cbor_int(writer, 3); cbor_int(writer, retries);
 }
 
-void ctap_wire_write_pin_agreement(cbor_writer *writer, const uint8_t public_key[65])
+void ctap_wire_write_pin_agreement(cbor_writer *writer, const uint8_t *public_key)
 {
     cbor_head(writer, 5, 1);
     cbor_int(writer, 1); ctap_wire_cose_key(writer, -25, public_key);
@@ -460,7 +461,7 @@ void ctap_wire_write_cm_rp(cbor_writer *writer, const char *rp, size_t length, c
 
 void ctap_wire_write_cm_credential(cbor_writer *writer, const uint8_t *user, size_t user_length,
     const uint8_t *name, size_t name_length, const uint8_t *id, size_t id_length, int algorithm,
-    const uint8_t point[65], bool first, size_t total, uint8_t protection, const uint8_t *blob_key)
+    const uint8_t *point, bool first, size_t total, uint8_t protection, const uint8_t *blob_key)
 {
     cbor_head(writer, 5, 4 + first + (blob_key != NULL));
     cbor_int(writer, 6); cbor_head(writer, 5, name_length ? 2 : 1);

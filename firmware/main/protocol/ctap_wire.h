@@ -24,7 +24,7 @@ ctap_body_kind ctap_command_body(uint8_t command, bool usb_fido);
 bool ctap_parse_map(const uint8_t *message, size_t length, cbor_item *args);
 
 
-void ctap_wire_cose_key(cbor_writer *writer, int algorithm, const uint8_t public_key[65]);
+void ctap_wire_cose_key(cbor_writer *writer, int algorithm, const uint8_t *public_key);
 bool ctap_wire_decode_agreement(cbor_item peer, uint8_t encoded[65]);
 void ctap_wire_write_auth_header(uint8_t *auth_data, const uint8_t rp_hash[32], uint8_t flags);
 
@@ -63,7 +63,7 @@ typedef struct {
 uint8_t ctap_wire_decode_make_credential(cbor_item args, size_t rp_max, size_t blob_max, ctap_wire_make_request *out);
 void ctap_wire_write_make_response(cbor_writer *writer, const ctap_wire_make_request *request,
     const uint8_t rp_hash[32], uint8_t backup_flags, const uint8_t *id, size_t id_length,
-    const uint8_t public_key[65], uint8_t min_pin, const uint8_t *large_blob_key,
+    const uint8_t *public_key, uint8_t min_pin, const uint8_t *large_blob_key,
     const uint8_t *hmac_mc, size_t hmac_mc_length);
 
 typedef struct {
@@ -84,7 +84,7 @@ typedef struct { uint8_t protocol, command; cbor_item peer, old_pin, new_pin, pr
     ctap_wire_pin_request;
 uint8_t ctap_wire_decode_pin(cbor_item args, bool mac_resume, bool management, bool standard_pin, ctap_wire_pin_request *out);
 void ctap_wire_write_pin_retries(cbor_writer *writer, uint32_t retries);
-void ctap_wire_write_pin_agreement(cbor_writer *writer, const uint8_t public_key[65]);
+void ctap_wire_write_pin_agreement(cbor_writer *writer, const uint8_t *public_key);
 void ctap_wire_write_pin_token(cbor_writer *writer, const uint8_t *encrypted, size_t length);
 
 typedef struct { uint8_t command; cbor_item params, protocol, proof; } ctap_wire_privileged_request;
@@ -97,7 +97,7 @@ void ctap_wire_write_cm_rp(cbor_writer *writer, const char *rp, size_t length, c
     bool first, size_t total);
 void ctap_wire_write_cm_credential(cbor_writer *writer, const uint8_t *user, size_t user_length,
     const uint8_t *name, size_t name_length, const uint8_t *id, size_t id_length, int algorithm,
-    const uint8_t point[65], bool first, size_t total, uint8_t protection, const uint8_t *blob_key);
+    const uint8_t *point, bool first, size_t total, uint8_t protection, const uint8_t *blob_key);
 
 typedef struct { uint32_t offset; cbor_item get, set, total, proof, protocol; } ctap_wire_blob_request;
 uint8_t ctap_wire_decode_large_blob(cbor_item args, size_t maximum, ctap_wire_blob_request *out);

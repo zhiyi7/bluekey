@@ -33,7 +33,9 @@ static bool valid_roles(const pgp_storage_state *row)
 static size_t role_width(const pgp_key_role_state *role)
 {
     const unsigned rsa = pgp_rsa_bytes(role->algorithm);
-    return rsa && role->origin ? card_rsa_key_size(rsa) : 32;
+    if (!role->origin) return 32;
+    const unsigned width = pgp_nist_bytes(role->algorithm);
+    return rsa ? card_rsa_key_size(rsa) : width ? width : 32;
 }
 
 static uint8_t *pack_role(uint8_t *wire, const pgp_key_role_state *role)
@@ -101,7 +103,9 @@ bluekey_result pgp_state_upsert(const pgp_storage_state *row)
         row->language_length > sizeof(row->language) || row->url_length > sizeof(row->url) ||
         row->login_length > sizeof(row->login)) return BLUEKEY_ERR_INVALID_ARGUMENT;
     if (row->kdf_length > sizeof(row->kdf)) return BLUEKEY_ERR_INVALID_ARGUMENT;
-    const bool wide = row->kdf_length || pgp_rsa_bytes(row->signature.algorithm) ||
+    const bool wide = row->kdf_length || role_width(&row->signature) > 32 ||
+        role_width(&row->decryption) > 32 || role_width(&row->authentication) > 32 ||
+        pgp_rsa_bytes(row->signature.algorithm) ||
         pgp_rsa_bytes(row->decryption.algorithm) || pgp_rsa_bytes(row->authentication.algorithm);
     const size_t size = HEADER + 3 * 27 + role_width(&row->signature) + role_width(&row->decryption) +
         role_width(&row->authentication) + TAIL_SIZE + (wide ? 1 + sizeof(row->kdf) : 0);

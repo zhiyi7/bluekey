@@ -178,7 +178,7 @@ static bluekey_result slot_public_key(const piv_slot_key *blob, uint8_t *out, si
     }
     if (blob->algorithm == BLUEKEY_PIV_P384) {
         *out_len = 97;
-        return bluekey_p384_public(blob->bytes, NULL, out);
+        return bluekey_nist_public(48, blob->bytes, NULL, out);
     }
     if (blob->algorithm == BLUEKEY_PIV_ED25519) {
         *out_len = 32;
@@ -297,7 +297,7 @@ bluekey_result bluekey_piv_generate(uint8_t slot, uint8_t algorithm, uint8_t pin
         rc = bluekey_rsa_generate(piv_rsa_bytes(algorithm), key.bytes);
         if (rc == BLUEKEY_OK) rc = slot_public_key(&key, public_key, public_key_length);
     } else if (algorithm == BLUEKEY_PIV_P384) {
-        rc = bluekey_p384_public(NULL, key.bytes, public_key);
+        rc = bluekey_nist_public(48, NULL, key.bytes, public_key);
         *public_key_length = 97;
     } else if (algorithm == BLUEKEY_PIV_ED25519) {
         rc = bluekey_crypto_result(bluekey_ed25519_generate(key.bytes, public_key));
@@ -330,7 +330,7 @@ bluekey_result bluekey_piv_import(uint8_t slot, uint8_t algorithm, uint8_t pin, 
         if (!valid) return BLUEKEY_ERR_INVALID_ARGUMENT;
     }
     piv_slot_key key = {.algorithm = algorithm, .length = piv_private_bytes(algorithm)};
-    if (algorithm == BLUEKEY_PIV_P384 && bluekey_p384_public(scalar, NULL, NULL))
+    if (algorithm == BLUEKEY_PIV_P384 && bluekey_nist_public(48, scalar, NULL, NULL))
         return BLUEKEY_ERR_INVALID_ARGUMENT;
     if (rsa) {
         if (bluekey_rsa_import(rsa, scalar, length, key.bytes)) return BLUEKEY_ERR_INVALID_ARGUMENT;
@@ -393,7 +393,7 @@ bluekey_result bluekey_piv_finish_key_use(bluekey_piv_key_use *use, const uint8_
             result = bluekey_rsa_use(BK_RSA_RAW, piv_rsa_bytes(use->algorithm), use->raw_key,
                 input, input_length, output, NULL);
         } else if (use->algorithm == BLUEKEY_PIV_P384) {
-            result = bluekey_p384_use(use->raw_key, use->agreement, input, input_length, output);
+            result = bluekey_nist_use(48, use->raw_key, use->agreement, input, input_length, output);
         } else if (use->algorithm == BLUEKEY_PIV_ED25519) {
             result = bluekey_ed25519_sign(use->raw_key, input, input_length, output);
         } else if (use->algorithm == BLUEKEY_PIV_X25519) {
@@ -418,7 +418,7 @@ static bluekey_result sign_certificate(const void *context, const uint8_t *messa
     if (piv_rsa_bytes(key->algorithm))
         return bluekey_rsa_use(BK_RSA_SIGN_CERT, piv_rsa_bytes(key->algorithm), key->bytes, message, length, raw, NULL);
     if (key->algorithm == BLUEKEY_PIV_P384)
-        return bluekey_p384_sign_cert(key->bytes, message, length, raw);
+        return bluekey_p384_sign_message(true, key->bytes, message, length, raw);
     if (key->algorithm == BLUEKEY_PIV_ED25519)
         return bluekey_crypto_result(bluekey_ed25519_sign(key->bytes, message, length, raw));
     bluekey_p256_key signer = {0};

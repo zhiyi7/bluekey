@@ -188,11 +188,12 @@ static uint16_t encode(const smartcard_apdu *apdu, openpgp_operation operation,
             *written = card_wire_rsa_public(output, reply->data.key, reply->key_length, false);
             break;
         }
-        const size_t key_len = reply->key_length == CARD_KEY25519_BYTES ? CARD_KEY25519_BYTES : CARD_P256_POINT_BYTES;
-        if (capacity < CARD_PUBLIC_KEY_PREFIX_BYTES + key_len) return BLUEKEY_APDU_SW_WRONG_LENGTH;
-        memcpy(output + CARD_PUBLIC_KEY_PREFIX_BYTES, reply->data.key, key_len);
-        *written = key_len == CARD_KEY25519_BYTES ?
-            card_wire_write_key25519_header(output) : card_wire_write_p256_header(output);
+        const size_t key_len = reply->key_length;
+        const size_t header = key_len >= 128 ? 4 : 3;
+        if (capacity < key_len + 2 * header - 1) return BLUEKEY_APDU_SW_WRONG_LENGTH;
+        output[0] = 0x7f;
+        const size_t inner = pgp_wire_write_tlv(output + header, 0x86, reply->data.key, key_len);
+        *written = 1 + pgp_wire_write_tlv(output + 1, 0x49, output + header, inner);
         break;
     }
     case OPENPGP_SIGN: case OPENPGP_AUTHENTICATE:

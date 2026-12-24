@@ -1,5 +1,5 @@
 /* Exercise the real APDU adapter, business, permission state and native Record codec.
- * Flash and the original EC providers are substituted. RSA uses the production provider. */
+ * Flash and the original EC providers are substituted. RSA, P-384 and P-521 use the production provider. */
 #include "card_vectors.h"
 #include "auth/card_pin_sessions.h"
 #include "hal/random.h"
@@ -330,11 +330,16 @@ int main(int argc, char **argv)
     checked(0x20, 0, 0x83, "12345678", 8, 0x9000);
     checked(0x20, 0, 0x81, "123456", 6, 0x9000);
     checked(0x20, 0, 0x82, "123456", 6, 0x9000);
-    assert(checked(0xca, 0, 0xfa, NULL, 0, 0x9000) == 145 && reply[0] == 0xfa && reply[1] == 0x81 && reply[2] == 142);
+    assert(checked(0xca, 0, 0xfa, NULL, 0, 0x9000) == 193 && reply[0] == 0xfa && reply[1] == 0x81 && reply[2] == 190);
     size_t pos = 3;
     for (uint8_t tag = 0xc1; tag <= 0xc3; ++tag) {
         assert(reply[pos] == tag && reply[pos + 1] == 9 && reply[pos + 2] == (tag == 0xc2 ? 0x12 : 0x13));
         pos += 11;
+        for (unsigned oid = 0x22; oid <= 0x23; ++oid) {
+            assert(!memcmp(reply + pos, (uint8_t[]){tag, 6, tag == 0xc2 ? 0x12 : 0x13,
+                                                    0x2b, 0x81, 4, 0, oid}, 8));
+            pos += 8;
+        }
         assert(reply[pos] == tag && reply[pos + 1] == (tag == 0xc2 ? 11 : 10) &&
                reply[pos + 2] == (tag == 0xc2 ? 0x12 : 0x16));
         pos += 2 + reply[pos + 1];
@@ -345,7 +350,7 @@ int main(int argc, char **argv)
             pos += 8;
         }
     }
-    assert(pos == 145);
+    assert(pos == 193);
     const uint8_t ed25519_attr[] = {0x16, 0x2b, 0x06, 0x01, 0x04, 0x01, 0xda, 0x47, 0x0f, 0x01};
     const uint8_t x25519_attr[] = {0x12, 0x2b, 0x06, 0x01, 0x04, 0x01, 0x97, 0x55, 0x01, 0x05, 0x01};
     checked(0xda, 0, 0xc1, ed25519_attr, sizeof(ed25519_attr), 0x9000);
@@ -451,6 +456,36 @@ int main(int argc, char **argv)
             17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32
         };
         assert(checked(0x2a, 0x9e, 0x9a, digest_info, sizeof(digest_info), 0x9000) == 256);
+    }
+    for (unsigned width = 48; width <= 66; width += 18) {
+        assert(!bluekey_openpgp_clear_records());
+        usb_ccid_openpgp_reset();
+        checked(0x20, 0, 0x83, "12345678", 8, 0x9000);
+        const uint8_t attr[] = {0x13, 0x2b, 0x81, 4, 0, width == 48 ? 0x22 : 0x23};
+        const size_t header = width == 48 ? 5 : 7, point = width * 2 + 1;
+        for (unsigned auth = 0; auth < 2; ++auth) {
+            const size_t hash = width == 48 && !auth ? 48 : 64;
+            const psa_algorithm_t alg = PSA_ALG_ECDSA(hash == 48 ? PSA_ALG_SHA_384 : PSA_ALG_SHA_512);
+            const uint8_t *ref = auth ? auth_reference : sign_reference;
+            checked(0xda, 0, auth ? 0xc3 : 0xc1, attr, sizeof(attr), 0x9000);
+            assert(checked(0x47, 0x80, 0, ref, 2, 0x9000) == point + header);
+            uint8_t pub[140], digest[64] = {0x5c};
+            memcpy(pub, reply, point + header);
+            assert(checked(0x47, 0x81, 0, ref, 2, 0x9000) == point + header);
+            assert(!memcmp(pub, reply, point + header));
+            psa_key_attributes_t a = PSA_KEY_ATTRIBUTES_INIT;
+            psa_set_key_type(&a, PSA_KEY_TYPE_ECC_PUBLIC_KEY(PSA_ECC_FAMILY_SECP_R1));
+            psa_set_key_algorithm(&a, alg);
+            psa_set_key_usage_flags(&a, PSA_KEY_USAGE_VERIFY_HASH);
+            mbedtls_svc_key_id_t pk = MBEDTLS_SVC_KEY_ID_INIT;
+            assert(!psa_import_key(&a, pub + header, point, &pk));
+            checked(0x20, 0, auth ? 0x82 : 0x81, "123456", 6, 0x9000);
+            checked(auth ? 0x88 : 0x2a, auth ? 0 : 0x9e, auth ? 0 : 0x9a, digest, 32, 0x6700);
+            assert(checked(auth ? 0x88 : 0x2a, auth ? 0 : 0x9e, auth ? 0 : 0x9a,
+                           digest, hash, 0x9000) == width * 2);
+            assert(!psa_verify_hash(pk, alg, digest, hash, reply, width * 2));
+            assert(!psa_destroy_key(pk));
+        }
     }
     if (argc == 2 && !strcmp(argv[1], "--vectors")) {
         assert(!bluekey_openpgp_clear_records());

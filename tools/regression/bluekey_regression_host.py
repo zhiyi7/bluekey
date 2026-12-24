@@ -140,6 +140,23 @@ def card_vectors():
     piv += apdu(0x87, 0x14, 0x9d, tlv(0x7c, tlv(0x82, b"") + tlv(0x85, point(peer))),
                 tlv(0x7c, tlv(0x82, private.exchange(ec.ECDH(), peer))))
 
+    for curve, width, oid in ((ec.SECP384R1(), 48, 0x22), (ec.SECP521R1(), 66, 0x23)):
+        key = ec.generate_private_key(curve)
+        peer = ec.generate_private_key(curve).public_key()
+        attr = bytes([0x12, 0x2b, 0x81, 4, 0, oid])
+        pgp += apdu(0xda, 0, 0xc2, attr) + apdu(0xca, 0, 0xc2, reply=attr)
+        ref = tlv(0xb8, b"")
+        template = ref + tlv(0x7f48, header(0x92, width))
+        for scalar in (bytes(width), b"\xff" * width):
+            pgp += apdu(0xdb, 0x3f, 0xff, tlv(0x4d, template + tlv(0x5f48, scalar)), status=0x6a80)
+        scalar = key.private_numbers().private_value.to_bytes(width, "big")
+        pgp += apdu(0xdb, 0x3f, 0xff, tlv(0x4d, template + tlv(0x5f48, scalar)))
+        pgp += apdu(0x47, 0x81, 0, ref, tlv(0x7f49, tlv(0x86, point(key.public_key()))))
+        pgp += apdu(0x2a, 0x80, 0x86, tlv(0xa6, tlv(0x7f49, tlv(0x86, point(peer)))),
+                    key.exchange(ec.ECDH(), peer))
+        pgp += apdu(0x2a, 0x80, 0x86, tlv(0xa6, tlv(0x7f49, tlv(0x86, b"\x04" + bytes(2 * width)))),
+                    status=0x6a80)
+
     message = b"BlueKey card interoperability"
     digest_info = bytes.fromhex("3031300d060960864801650304020105000420") + hashlib.sha256(message).digest()
     for bits, alg in ((2048, 7), (3072, 5), (4096, 0x16)):
@@ -227,6 +244,12 @@ def inside_host(rp2350_oath=False):
         with tempfile.TemporaryDirectory(prefix="bluekey-ppuat-") as fixture:
             print(run([str(build / "bluekey_ctap_ppuat_host"), "ctap-ppuat"], cwd=fixture), flush=True)
             verify_ed25519(Path(fixture))
+            from cryptography.hazmat.primitives import hashes
+            from cryptography.hazmat.primitives.asymmetric import ec
+            public = ec.EllipticCurvePublicKey.from_encoded_point(
+                ec.SECP384R1(), b"\x04" + (Path(fixture) / "es384.pub").read_bytes())
+            public.verify((Path(fixture) / "es384.sig").read_bytes(),
+                          (Path(fixture) / "es384.msg").read_bytes(), ec.ECDSA(hashes.SHA384()))
             verify_piv_attestation(Path(fixture))
             print(run([str(build / "bluekey_ctap_ppuat_host"), "ctap-ppuat-post-reset"], cwd=fixture), flush=True)
 

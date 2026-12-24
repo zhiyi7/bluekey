@@ -48,7 +48,7 @@ set(common
 list(TRANSFORM common PREPEND "${main}/")
 list(TRANSFORM common APPEND ".c")
 add_executable(bluekey_rp2350_zero
-    ${common} "${main}/app.c" ../../platform/common/entropy_fallback.c app_start.c gpio.c runtime.c security.c crypto_rp2350.c sha256_hw.c platform_capabilities.c vault_storage_lfs.c
+    ${common} "${main}/app.c" ../../platform/common/entropy_fallback.c ../../platform/common/nist.c app_start.c gpio.c runtime.c security.c crypto_rp2350.c sha256_hw.c platform_capabilities.c vault_storage_lfs.c
     button_input.c "../../platform/common/button_gesture.c"
     usb_platform.c "../../platform/tinyusb/usb_capabilities.c" ${BLUEKEY_USB_BASE_SOURCES}
     "${LITTLEFS_SOURCE}/lfs.c" "${LITTLEFS_SOURCE}/lfs_util.c")

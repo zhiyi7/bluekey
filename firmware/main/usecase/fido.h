@@ -2,7 +2,7 @@
 #include "record/passkey_record.h"
 #include "record/fido_record.h"
 
-enum { FIDO_SEALED_ID_MIN = 66, FIDO_SEALED_ID_MAX = 98 };
+enum { FIDO_SEALED_ID_MIN = 66, FIDO_SEALED_ID_MAX = 114 };
 
 bluekey_result fido_register(const passkey_item_data *attributes, const uint8_t rp_hash[32], bool resident,
     uint8_t id[FIDO_SEALED_ID_MAX], size_t *id_length, passkey_public_key *public_key,
@@ -54,9 +54,10 @@ bluekey_result fido_catalog_next(fido_passkey_page *page, uint16_t *ordinal, fid
 bluekey_result fido_delete_credential(const passkey_credential_id *id);
 bluekey_result fido_update_user(const passkey_credential_id *id, const uint8_t *user, size_t user_length,
     const uint8_t *name, size_t name_length);
+bluekey_result fido_sign_es384(const uint8_t scalar[48], const uint8_t *message, size_t length, uint8_t raw[96]);
 bluekey_result fido_sign(const uint8_t scalar[32], const uint8_t *message, size_t length, uint8_t raw[64]);
 bluekey_result fido_sign_eddsa(const uint8_t seed[32], const uint8_t *message, size_t length, uint8_t sig[64]);
-bluekey_result fido_large_blob_key(const uint8_t scalar[32], uint8_t out[32]);
+bluekey_result fido_large_blob_key(const passkey_item_data *row, uint8_t out[32]);
 uint32_t fido_catalog_revision(void);
 bluekey_result fido_read_config(fido_config_data *out);
 bluekey_result fido_toggle_always_uv(void);
@@ -99,5 +100,5 @@ bluekey_result fido_ppuat_store_state(uint8_t out[16]);
 bluekey_result fido_write_large_blob_chunk(uint32_t owner, size_t offset, size_t total,
     const uint8_t *data, size_t length);
 void fido_cancel_large_blob_write(void);
-bluekey_result fido_hmac_secret(const uint8_t scalar[32], bool verified,
+bluekey_result fido_hmac_secret(const passkey_item_data *row, bool verified,
     const uint8_t *salts, size_t length, uint8_t *out);

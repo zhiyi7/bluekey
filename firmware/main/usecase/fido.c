@@ -54,7 +54,7 @@ static bluekey_result open_records(bool need_pin, fido_records *out)
 enum { NR_HEADER = 5, NR_NONCE = 12, NR_TAG = 16, NR_BODY = 33 };
 static const uint8_t nr_magic[] = {'B', 'K', 'N', 'R'};
 _Static_assert(FIDO_SEALED_ID_MIN == NR_HEADER + NR_NONCE + NR_BODY + NR_TAG, "sealed ID minimum");
-_Static_assert(FIDO_SEALED_ID_MAX == FIDO_SEALED_ID_MIN + PASSKEY_CRED_BLOB_MAX, "sealed ID maximum");
+_Static_assert(FIDO_SEALED_ID_MAX == FIDO_SEALED_ID_MIN + PASSKEY_KEY_MATERIAL_BYTES - 32 + PASSKEY_CRED_BLOB_MAX, "sealed ID maximum");
 
 static bluekey_result nr_key(bool create, vault_item_key *key)
 {
@@ -67,7 +67,7 @@ static bluekey_result nr_key(bool create, vault_item_key *key)
 
 static bluekey_result seal_credential(const passkey_item_data *row, uint8_t *id, size_t *length)
 {
-    uint8_t plain[NR_BODY + PASSKEY_CRED_BLOB_MAX] = {0};
+    uint8_t plain[1 + PASSKEY_KEY_MATERIAL_BYTES + PASSKEY_CRED_BLOB_MAX] = {0};
     uint8_t aad[NR_HEADER + 32];
     vault_item_key key = {0};
     bluekey_result rc = nr_key(true, &key);
@@ -81,12 +81,13 @@ static bluekey_result seal_credential(const passkey_item_data *row, uint8_t *id,
         plain[0] = (row->has_hmac_secret ? 0x80 : 0) | (row->has_large_blob_key ? 4 : 0) |
             (row->backup_eligible ? 8 : 0) | (row->backed_up ? 16 : 0) |
             ((uint8_t)row->uv_policy << 5);
-        memcpy(plain + 1, row->key_material, 32);
-        memcpy(plain + NR_BODY, row->cred_blob, row->cred_blob_length);
-        const size_t n = NR_BODY + row->cred_blob_length;
+        const size_t width = passkey_key_bytes(row->algorithm);
+        memcpy(plain + 1, row->key_material, width);
+        memcpy(plain + 1 + width, row->cred_blob, row->cred_blob_length);
+        const size_t n = 1 + width + row->cred_blob_length;
         rc = bluekey_crypto_result(bluekey_gcm(true, key.bytes, id + NR_HEADER, aad, sizeof(aad),
             plain, n, id + NR_HEADER + NR_NONCE, n + NR_TAG));
-        if (rc == BLUEKEY_OK) *length = FIDO_SEALED_ID_MIN + row->cred_blob_length;
+        if (rc == BLUEKEY_OK) *length = NR_HEADER + NR_NONCE + n + NR_TAG;
     }
     mbedtls_platform_zeroize(&key, sizeof(key));
     mbedtls_platform_zeroize(plain, sizeof(plain));
@@ -100,7 +101,11 @@ static bluekey_result unseal_credential(const uint8_t *id, size_t length, const 
         memcmp(id, nr_magic, sizeof(nr_magic)) || !passkey_from_tag(id[NR_HEADER - 1]))
         return BLUEKEY_ERR_RECORD_NOT_FOUND;
     const passkey_algorithm alg = passkey_from_tag(id[NR_HEADER - 1]);
-    uint8_t plain[NR_BODY + PASSKEY_CRED_BLOB_MAX] = {0}, aad[NR_HEADER + 32];
+    const size_t width = passkey_key_bytes(alg);
+    const size_t minimum = NR_HEADER + NR_NONCE + 1 + width + NR_TAG;
+    if (length < minimum || length > minimum + PASSKEY_CRED_BLOB_MAX)
+        return BLUEKEY_ERR_RECORD_NOT_FOUND;
+    uint8_t plain[1 + PASSKEY_KEY_MATERIAL_BYTES + PASSKEY_CRED_BLOB_MAX] = {0}, aad[NR_HEADER + 32];
     vault_item_key key = {0};
     bluekey_result rc = nr_key(false, &key);
     if (rc == BLUEKEY_OK) {
@@ -114,9 +119,9 @@ static bluekey_result unseal_credential(const uint8_t *id, size_t length, const 
             *out = (passkey_item_data){.algorithm = alg, .uv_policy = (plain[0] >> 5) & 3,
                 .backup_eligible = (plain[0] & 8) != 0, .backed_up = (plain[0] & 16) != 0,
                 .has_large_blob_key = (plain[0] & 4) != 0, .has_hmac_secret = (plain[0] & 128) != 0,
-                .cred_blob_length = (uint8_t)(length - FIDO_SEALED_ID_MIN)};
-            memcpy(out->key_material, plain + 1, 32);
-            memcpy(out->cred_blob, plain + NR_BODY, out->cred_blob_length);
+                .cred_blob_length = (uint8_t)(length - minimum)};
+            memcpy(out->key_material, plain + 1, width);
+            memcpy(out->cred_blob, plain + 1 + width, out->cred_blob_length);
         }
     }
     mbedtls_platform_zeroize(&key, sizeof(key));
@@ -124,10 +129,10 @@ static bluekey_result unseal_credential(const uint8_t *id, size_t length, const 
     return rc;
 }
 
-bluekey_result fido_large_blob_key(const uint8_t scalar[32], uint8_t out[32])
+bluekey_result fido_large_blob_key(const passkey_item_data *row, uint8_t out[32])
 {
     static const uint8_t purpose[] = "BlueKey largeBlobKey v1";
-    return bluekey_crypto_result(bluekey_hmac(BK_HASH_SHA256, scalar, 32, purpose, sizeof(purpose) - 1, out));
+    return bluekey_crypto_result(bluekey_hmac(BK_HASH_SHA256, row->key_material, passkey_key_bytes(row->algorithm), purpose, sizeof(purpose) - 1, out));
 }
 
 /* Find the account before writing. Restart after deleting legacy duplicates:
@@ -174,13 +179,16 @@ static uint8_t *prepare_ed25519_public(passkey_public_key *key)
 
 static bluekey_result passkey_public_from_row(const passkey_item_data *row, passkey_public_key *out)
 {
+    *out = (passkey_public_key){0};
+    if (row->algorithm == PASSKEY_ES384)
+        return bluekey_nist_public(48, row->key_material, NULL, out->bytes);
     if (passkey_is_ed25519(row->algorithm)) {
         const bluekey_result rc = bluekey_ed25519_public_key(row->key_material, prepare_ed25519_public(out));
         if (rc != BLUEKEY_OK) mbedtls_platform_zeroize(out, sizeof(*out));
         return rc;
     }
     return bluekey_crypto_result(bluekey_p256_public_key(
-        row->key_material, sizeof(row->key_material), out->bytes));
+        row->key_material, passkey_key_bytes(row->algorithm), out->bytes));
 }
 
 bluekey_result fido_register_with_hmac(const passkey_item_data *attributes, const uint8_t rp_hash[32], bool resident,
@@ -195,14 +203,17 @@ bluekey_result fido_register_with_hmac(const passkey_item_data *attributes, cons
     if (!pin_vault_is_unlocked()) return BLUEKEY_ERR_ACCESS_DENIED;
     passkey_item_data row = *attributes;
     bluekey_result rc;
-    if (passkey_is_ed25519(row.algorithm)) {
+    *public_key = (passkey_public_key){0};
+    if (row.algorithm == PASSKEY_ES384) {
+        rc = bluekey_nist_public(48, NULL, row.key_material, public_key->bytes);
+    } else if (passkey_is_ed25519(row.algorithm)) {
         rc = bluekey_ed25519_generate(row.key_material, prepare_ed25519_public(public_key));
     } else {
         rc = bluekey_crypto_result(bluekey_p256_generate(row.key_material, public_key->bytes));
     }
-    if (rc == BLUEKEY_OK && blob_key) rc = fido_large_blob_key(row.key_material, blob_key);
+    if (rc == BLUEKEY_OK && blob_key) rc = fido_large_blob_key(&row, blob_key);
     if (rc == BLUEKEY_OK && hmac_salts && hmac_out)
-        rc = fido_hmac_secret(row.key_material, true, hmac_salts, hmac_salts_length, hmac_out);
+        rc = fido_hmac_secret(&row, true, hmac_salts, hmac_salts_length, hmac_out);
     if (rc == BLUEKEY_OK && resident) {
         fido_records access = {0};
         passkey_credential_id saved;
@@ -408,6 +419,11 @@ bluekey_result fido_update_user(const passkey_credential_id *id, const uint8_t *
     mbedtls_platform_zeroize(&row, sizeof(row));
     mbedtls_platform_zeroize(&access, sizeof(access));
     return rc;
+}
+
+bluekey_result fido_sign_es384(const uint8_t scalar[48], const uint8_t *message, size_t length, uint8_t raw[96])
+{
+    return bluekey_p384_sign_message(false, scalar, message, length, raw);
 }
 
 bluekey_result fido_sign(const uint8_t scalar[32], const uint8_t *message, size_t length, uint8_t raw[64])
@@ -1059,14 +1075,14 @@ bluekey_result fido_write_large_blob_chunk(uint32_t owner, size_t offset, size_t
     return rc;
 }
 
-bluekey_result fido_hmac_secret(const uint8_t scalar[32], bool verified,
+bluekey_result fido_hmac_secret(const passkey_item_data *row, bool verified,
     const uint8_t *salts, size_t length, uint8_t *out)
 {
-    if (!scalar || !salts || !out || (length != 32 && length != 64)) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (!row || !salts || !out || (length != 32 && length != 64)) return BLUEKEY_ERR_INVALID_ARGUMENT;
     uint8_t label[] = "BlueKey CredRandom v1";
     label[sizeof(label) - 1] = verified;
     uint8_t secret[32] = {0};
-    bluekey_result rc = bluekey_crypto_result(bluekey_hmac(BK_HASH_SHA256, scalar, 32, label, sizeof(label), secret));
+    bluekey_result rc = bluekey_crypto_result(bluekey_hmac(BK_HASH_SHA256, row->key_material, passkey_key_bytes(row->algorithm), label, sizeof(label), secret));
     for (size_t offset = 0; rc == BLUEKEY_OK && offset < length; offset += 32)
         rc = bluekey_crypto_result(bluekey_hmac(BK_HASH_SHA256, secret, sizeof(secret), salts + offset, 32, out + offset));
     mbedtls_platform_zeroize(secret, sizeof(secret));

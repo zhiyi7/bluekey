@@ -98,6 +98,12 @@ bluekey_result bluekey_sha256(const uint8_t *in, size_t length, uint8_t out[32])
     memset(out, *in, 32);
     return BLUEKEY_OK;
 }
+bluekey_result bluekey_nist_public(size_t width, const uint8_t *scalar, uint8_t *generated, uint8_t *point)
+{
+    assert(width == 48 && scalar[47] == 0xe1 && !generated);
+    memset(point, 0x04, 97);
+    return BLUEKEY_OK;
+}
 bluekey_result bluekey_p256_public_key(const uint8_t *scalar, size_t length, uint8_t out[65])
 {
     assert(length == 32 && scalar[0] == 0xe1);
@@ -144,7 +150,7 @@ bluekey_result passkey_find_unique(const passkey_record_context *access, const p
     *out = (passkey_item_data){.rp_id = {relying_party[row]}, .rp_id_length = 1,
         .user_id = {(uint8_t)('U' + row)}, .user_id_length = 1,
         .user_name = {(uint8_t)('k' + row)}, .user_name_length = 1,
-        .algorithm = PASSKEY_ES256, .uv_policy = PASSKEY_UV_REQUIRED,
+        .algorithm = row == 1 ? PASSKEY_ES384 : PASSKEY_ES256, .uv_policy = PASSKEY_UV_REQUIRED,
         .cred_blob_length = PASSKEY_CRED_BLOB_MAX};
     memset(out->key_material, 0xe1, sizeof(out->key_material));
     memset(out->cred_blob, 0xe2, sizeof(out->cred_blob));
