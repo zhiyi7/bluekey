@@ -218,7 +218,7 @@ bluekey_result passkey_probe_item(const passkey_record_context *storage,
  * the canonical public point prefix before handing it to any caller. */
 enum { SUMMARY_ESP256 = 0x05, SUMMARY_ED25519 = 0x02, SUMMARY_ES384 = 0x06 };
 
-static passkey_algorithm summary_algorithm(const uint8_t bytes[65])
+static passkey_algorithm summary_algorithm(const uint8_t *bytes)
 {
     static const uint8_t zero[32] = {0};
     if (bytes[0] == SUMMARY_ES384) return PASSKEY_ES384;

@@ -2,6 +2,7 @@
  * Flash and the original EC providers are substituted. RSA, P-384 and P-521 use the production provider. */
 #include "card_vectors.h"
 #include "auth/card_pin_sessions.h"
+#include "hal/crypto.h"
 #include "hal/random.h"
 #include "protocol/openpgp_apdu.h"
 #include "protocol/ccid_dispatch.h"
@@ -486,6 +487,25 @@ int main(int argc, char **argv)
             assert(!psa_verify_hash(pk, alg, digest, hash, reply, width * 2));
             assert(!psa_destroy_key(pk));
         }
+        const uint8_t ecdh_attr[] = {0x12, 0x2b, 0x81, 4, 0, attr[5]};
+        checked(0xda, 0, 0xc2, ecdh_attr, sizeof(ecdh_attr), 0x9000);
+        uint8_t pub[140];
+        assert(checked(0x47, 0x80, 0, decrypt_reference, 2, 0x9000) == point + header);
+        memcpy(pub, reply, point + header);
+        assert(checked(0x47, 0x81, 0, decrypt_reference, 2, 0x9000) == point + header);
+        assert(!memcmp(pub, reply, point + header));
+
+        /* With peer scalar 1, ECDH returns the generated public key's X coordinate. */
+        uint8_t one[66] = {0}, request[143] = {0xa6};
+        one[width - 1] = 1;
+        const size_t prefix = width == 48 ? 2 : 3;
+        if (prefix == 3) request[1] = 0x81;
+        request[prefix - 1] = point + header;
+        memcpy(request + prefix, pub, header);
+        assert(!bluekey_nist_public(width, one, NULL, request + prefix + header));
+        checked(0x20, 0, 0x82, "123456", 6, 0x9000);
+        assert(checked(0x2a, 0x80, 0x86, request, prefix + header + point, 0x9000) == width);
+        assert(!memcmp(reply, pub + header + 1, width));
     }
     if (argc == 2 && !strcmp(argv[1], "--vectors")) {
         assert(!bluekey_openpgp_clear_records());

@@ -149,11 +149,18 @@ def card_vectors():
         template = ref + tlv(0x7f48, header(0x92, width))
         for scalar in (bytes(width), b"\xff" * width):
             pgp += apdu(0xdb, 0x3f, 0xff, tlv(0x4d, template + tlv(0x5f48, scalar)), status=0x6a80)
-        scalar = key.private_numbers().private_value.to_bytes(width, "big")
-        pgp += apdu(0xdb, 0x3f, 0xff, tlv(0x4d, template + tlv(0x5f48, scalar)))
-        pgp += apdu(0x47, 0x81, 0, ref, tlv(0x7f49, tlv(0x86, point(key.public_key()))))
-        pgp += apdu(0x2a, 0x80, 0x86, tlv(0xa6, tlv(0x7f49, tlv(0x86, point(peer)))),
-                    key.exchange(ec.ECDH(), peer))
+        scalars = [key.private_numbers().private_value.to_bytes(width, "big")]
+        if width == 66:
+            # Same P-521 scalar in fixed-width and minimal unsigned encodings.
+            short = b"\x80" + bytes(range(64))
+            scalars = [b"\x00" + short, *scalars, short]
+        for scalar in scalars:
+            imported = ec.derive_private_key(int.from_bytes(scalar, "big"), curve)
+            template = ref + tlv(0x7f48, header(0x92, len(scalar)))
+            pgp += apdu(0xdb, 0x3f, 0xff, tlv(0x4d, template + tlv(0x5f48, scalar)))
+            pgp += apdu(0x47, 0x81, 0, ref, tlv(0x7f49, tlv(0x86, point(imported.public_key()))))
+            pgp += apdu(0x2a, 0x80, 0x86, tlv(0xa6, tlv(0x7f49, tlv(0x86, point(peer)))),
+                        imported.exchange(ec.ECDH(), peer))
         pgp += apdu(0x2a, 0x80, 0x86, tlv(0xa6, tlv(0x7f49, tlv(0x86, b"\x04" + bytes(2 * width)))),
                     status=0x6a80)
 
@@ -246,10 +253,12 @@ def inside_host(rp2350_oath=False):
             verify_ed25519(Path(fixture))
             from cryptography.hazmat.primitives import hashes
             from cryptography.hazmat.primitives.asymmetric import ec
-            public = ec.EllipticCurvePublicKey.from_encoded_point(
-                ec.SECP384R1(), b"\x04" + (Path(fixture) / "es384.pub").read_bytes())
-            public.verify((Path(fixture) / "es384.sig").read_bytes(),
-                          (Path(fixture) / "es384.msg").read_bytes(), ec.ECDSA(hashes.SHA384()))
+            for name in ("es384", "es384-nr"):
+                base = Path(fixture) / name
+                public = ec.EllipticCurvePublicKey.from_encoded_point(
+                    ec.SECP384R1(), b"\x04" + base.with_suffix(".pub").read_bytes())
+                public.verify(base.with_suffix(".sig").read_bytes(),
+                              base.with_suffix(".msg").read_bytes(), ec.ECDSA(hashes.SHA384()))
             verify_piv_attestation(Path(fixture))
             print(run([str(build / "bluekey_ctap_ppuat_host"), "ctap-ppuat-post-reset"], cwd=fixture), flush=True)
 

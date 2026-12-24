@@ -476,9 +476,10 @@ static uint8_t assert_with_key(const ctap_ui *ui, const char *pin, const char *r
         assert(auth_data.length + 32 <= sizeof(msg));
         memcpy(msg, auth_data.data, auth_data.length);
         memcpy(msg + auth_data.length, challenge, 32);
-        write_fixture("es384.pub", pub_xy, 96);
-        write_fixture("es384.msg", msg, auth_data.length + 32);
-        write_fixture("es384.sig", sig.data, sig.length);
+        const bool resident = cred_len == RESIDENT_ID_BYTES;
+        write_fixture(resident ? "es384.pub" : "es384-nr.pub", pub_xy, 96);
+        write_fixture(resident ? "es384.msg" : "es384-nr.msg", msg, auth_data.length + 32);
+        write_fixture(resident ? "es384.sig" : "es384-nr.sig", sig.data, sig.length);
     } else if (pub_xy) {
         uint8_t uncompressed[65] = {4};
         memcpy(uncompressed + 1, pub_xy, 64);
@@ -1715,7 +1716,7 @@ static void run_ctap_ppuat_test(void)
         assert(!fido_find(id, length, &rp, true, &row) && row.algorithm == PASSKEY_ES384);
         assert(row.cred_blob_length == 32 && row.cred_blob[31] == 0x39);
         assert(!bluekey_nist_public(48, row.key_material, NULL, point) && !memcmp(point, key.bytes, 97));
-        assert(!assert_with_id(&ble, "123456", "nr.example", id, length, false, false, NULL, NULL));
+        assert(!assert_with_key(&ble, "123456", "nr.example", id, length, false, false, key.bytes + 1, NULL, 48));
     }
 
     /* 8. FIDO Reset wipes PPUAT, identifier, and credentials; persist id1 + nr_id for cold post-reset check. */
