@@ -1,0 +1,68 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>BlueKey USB management hardware regression</title>
+<p>Use only an approved ESP32-S3 or RP2350 test board. Use one board at a time. Check the daily USB interfaces again after exit.</p>
+<button id="open">After five BOOT / BOOTSEL presses, check encrypted PIN entry and cancellation</button>
+<button id="login">Isolated board with test PIN 1111 only — sign in and read settings</button>
+<button id="closed">After a previous grant, check disappearance on timeout</button>
+<pre id="result"></pre>
+<script type="module">
+import { UsbBoard } from "./usb.js";
+import { BlueKeyOp } from "./bluekey_protocol.generated.js";
+import { fields, pinConfirmationArguments, unlock } from "./transport.js";
+
+let granted = false;
+async function checkLogin(board, entry, result) {
+    board.setManagementIdentityToken(entry.get(93));
+    board.pinEntry = entry.get(90).slice();
+    const token = await unlock(board, "1111", async (challenge, label, { identityToken }, proceed) => {
+        result.textContent = "Short-press the board to confirm login";
+        const id = challenge.get(90);
+        const deadline = performance.now() + challenge.get(91);
+        while (performance.now() < deadline && board.connected && !document.hidden) {
+            await new Promise(resolve => setTimeout(resolve, 350));
+            const state = await board.send(BlueKeyOp.pin_confirm_poll, pinConfirmationArguments(11, id, identityToken));
+            if (state.get(92) === true) return proceed(id);
+        }
+        throw Error("Confirmation did not complete");
+    });
+    try {
+        const settings = await board.sendManagement(BlueKeyOp.settings_read, fields([1, 1], [99, token]));
+        if (typeof settings.get(1) !== "string") throw Error("Settings unavailable");
+    } finally {
+        token.fill(0);
+    }
+}
+
+async function check(mode) {
+    const result = document.querySelector("#result");
+    const board = new UsbBoard();
+    result.textContent = "Waiting for device";
+    try {
+        if (mode === "closed") {
+            if (!granted) throw Error("First grant access on this page, then reopen and let the window expire");
+            if ((await navigator.hid.getDevices()).some(d => d.vendorId === 0x1209 && d.productId === 4))
+                throw Error("Management interface still present");
+            result.textContent = "PASS no authorized management interface. Repeat after exit or timeout.";
+            return;
+        }
+        await board.connect();
+        granted = true;
+        const entry = await board.send(BlueKeyOp.pin_openentry);
+        if (entry.get(90)?.length !== 16 || entry.get(93)?.length !== 16 ||
+            !(entry.get(91) > 0 && entry.get(91) <= 60000)) throw Error("Invalid PIN entry");
+        if (mode === "login") await checkLogin(board, entry, result);
+        else await board.send(BlueKeyOp.pin_confirm_cancel, pinConfirmationArguments(12, entry.get(90), entry.get(93)));
+        const device = board.device;
+        await board.disconnect();
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        if ((await navigator.hid.getDevices()).includes(device)) throw Error("Management device still present");
+        result.textContent = "PASS " + mode + " and USB disconnect. Verify daily FIDO, CCID and OTP interfaces.";
+    } catch (error) {
+        result.textContent = "FAIL " + error.message;
+    } finally {
+        if (board.connected) await board.disconnect();
+    }
+}
+for (const button of document.querySelectorAll("button")) button.onclick = () => check(button.id);
+</script>

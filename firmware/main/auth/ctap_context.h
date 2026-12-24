@@ -11,7 +11,7 @@ typedef struct {
     bool (*cancelled)(void *context);
     void (*succeeded)(void);
     void (*open_management)(void);
-    const uint8_t *mac_peer_id; // Authenticated BLE identity, only on the Mac relay.
+    const uint8_t *mac_peer_id; // Private peer binding. Only BLE identities can bind a keyboard or relay.
     bool standard_fido;
     bool usb_fido;
     int64_t reset_allowed_until;

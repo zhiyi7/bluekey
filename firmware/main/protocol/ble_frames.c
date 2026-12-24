@@ -106,6 +106,27 @@ bluekey_ble_frame_result bluekey_ble_receive_private(bluekey_ble_rx *l, const ui
     return result;
 }
 
+size_t bluekey_private_next_frame(bluekey_ble_tx *tx, uint8_t type, uint32_t request_id,
+    const uint8_t *data, size_t length, uint8_t *frame, size_t frame_limit)
+{
+    if (length > CTAP_LIMIT || tx->offset >= length || frame_limit <= HEADER) return 0;
+    const size_t offset = tx->offset;
+    frame[0] = type;
+    frame[1] = request_id >> 24;
+    frame[2] = request_id >> 16;
+    frame[3] = request_id >> 8;
+    frame[4] = request_id;
+    frame[5] = length >> 8;
+    frame[6] = length;
+    frame[7] = offset >> 8;
+    frame[8] = offset;
+    const size_t capacity = frame_limit - HEADER;
+    const size_t part = length - offset < capacity ? length - offset : capacity;
+    memcpy(frame + HEADER, data + offset, part);
+    tx->offset += part;
+    return HEADER + part;
+}
+
 size_t bluekey_ble_next_frame(bluekey_ble_tx *tx, uint16_t mtu, uint8_t fido_command,
     uint8_t type, uint32_t request_id, const uint8_t *data, size_t length,
     uint8_t frame[BLUEKEY_BLE_PRIVATE_VALUE_LIMIT])
@@ -115,19 +136,10 @@ size_t bluekey_ble_next_frame(bluekey_ble_tx *tx, uint16_t mtu, uint8_t fido_com
     const size_t value_limit = fido_command ? BLUEKEY_BLE_FIDO_VALUE_LIMIT : BLUEKEY_BLE_PRIVATE_VALUE_LIMIT;
     const size_t att_capacity = mtu - 3;
     const size_t frame_limit = att_capacity < value_limit ? att_capacity : value_limit;
+    if (!fido_command)
+        return bluekey_private_next_frame(tx, type, request_id, data, length, frame, frame_limit);
     size_t header;
-    if (!fido_command) {
-        header = HEADER;
-        frame[0] = type;
-        frame[1] = request_id >> 24;
-        frame[2] = request_id >> 16;
-        frame[3] = request_id >> 8;
-        frame[4] = request_id;
-        frame[5] = length >> 8;
-        frame[6] = length;
-        frame[7] = offset >> 8;
-        frame[8] = offset;
-    } else if (!offset) {
+    if (!offset) {
         header = 3;
         frame[0] = type == KEEPALIVE ? FIDO_KEEPALIVE : fido_command;
         frame[1] = length >> 8;

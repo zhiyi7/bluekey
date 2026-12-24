@@ -81,7 +81,7 @@
       <div class="hero-copy">
         <h1 data-i18n="welcome.title">常用手势</h1>
         <dl class="hero-gestures">
-          <div><dt data-i18n="welcome.g1.dt">快速五击 BOOT</dt><dd data-i18n="welcome.g1.dd">打开网页管理窗口，灯闪后点「进入管理」。</dd></div>
+          <div><dt data-i18n="welcome.g1.dt">快速五击 BOOT 或 BOOTSEL</dt><dd data-i18n="welcome.g1.dd">打开网页管理窗口，灯闪后点「进入管理」。</dd></div>
           <div><dt data-i18n="welcome.g2.dt">长按 BOOT 5 秒</dt><dd data-i18n="welcome.g2.dd">管理窗口外进入蓝牙配对，窗口内关闭蓝牙。</dd></div>
           <div><dt data-i18n="welcome.g3.dt">等待确认时短按</dt><dd data-i18n="welcome.g3.dd">BOOT 或已配置的主按键都可以确认。</dd></div>
           <div><dt data-i18n="welcome.g4.dt">主按键快捷输入</dt><dd data-i18n="welcome.g4.dd">未连 USB 时，单击、双击、三击或长按 3 秒可通过蓝牙发送已配置的文本。</dd></div>
@@ -791,28 +791,29 @@
     <ol class="entry-steps step-list">
       <li>
         <span class="step-num">1</span>
-        <div><strong data-i18n="manage.s1.title">快速五击 BOOT</strong><p data-i18n="manage.s1.desc">BlueKey 上的指示灯开始闪烁，说明管理入口已经打开（若蓝牙已关闭会自动开启）。</p></div>
+        <div><strong data-i18n="manage.s1.title">快速五击 BOOT 或 BOOTSEL</strong><p data-i18n="manage.s1.desc">指示灯闪烁后，USB 会暂时切换到管理模式，退出或超时后恢复。ESP32-S3 会自动开启蓝牙。</p></div>
       </li>
       <li>
         <span class="step-num">2</span>
         <div>
           <strong data-i18n="manage.s2.title">指示灯闪烁时连接设备</strong>
-          <p data-i18n="manage.s2.desc">通过蓝牙连接 BlueKey。</p>
+          <p data-i18n="manage.s2.desc">USB 需使用数据线和支持 USB 管理的固件。</p>
           <button id="manage-connect" class="btn btn-primary btn-lg" type="button" data-i18n="manage.s2.btn">
-            连接 BlueKey
+            蓝牙连接
           </button>
+          <button id="manage-usb" class="btn btn-primary btn-lg" type="button" data-i18n="manage.s2.usb">USB 连接</button>
         </div>
       </li>
       <li>
         <span class="step-num">3</span>
-        <div><strong data-i18n="manage.s3.title">在弹窗里选择 BlueKey</strong><p data-i18n="manage.s3.desc">选择名称以 BlueKey 开头的设备；已经授权过时可能直接连接。</p></div>
+        <div><strong data-i18n="manage.s3.title">在弹窗里选择 BlueKey</strong><p data-i18n="manage.s3.desc">USB 请选择 BlueKey Management。已授权的蓝牙设备可能直接连接。</p></div>
       </li>
       <li>
         <span class="step-num">4</span>
         <div><strong data-i18n="manage.s4.title">输入 PIN 并短按确认</strong><p data-i18n="manage.s4.desc">首次使用会先设置 PIN；输入后短按设备确认登录。</p></div>
       </li>
     </ol>
-    <p class="fineprint"><span data-i18n="manage.note.prefix">首次通过蓝牙连接时，非管理窗口期间长按 BOOT 5 秒即可进入系统配对（若蓝牙已关闭会自动开启）；带蓝牙开关的设备在管理窗口期间长按 BOOT 5 秒可关闭蓝牙。本页需要 Chrome 或 Edge。USB 安全密钥请用 </span><code>ykman fido</code><span data-i18n="manage.note.suffix"> 管理。</span></p>
+    <p class="fineprint"><span data-i18n="manage.note.prefix">首次通过蓝牙连接时，非管理窗口期间长按 BOOT 5 秒即可进入系统配对（若蓝牙已关闭会自动开启）；带蓝牙开关的设备在管理窗口期间长按 BOOT 5 秒可关闭蓝牙。请使用桌面版 Chrome 或 Edge。命令行管理 FIDO 可用 </span><code>ykman fido</code><span data-i18n="manage.note.suffix">。</span></p>
     <div class="modal-footer">
       <button id="manage-dialog-cancel" class="btn btn-ghost" type="button" data-i18n="dialog.cancel">取消</button>
     </div>

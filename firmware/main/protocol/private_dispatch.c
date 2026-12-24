@@ -88,10 +88,19 @@ static size_t dispatch_message(const bluekey_private_link *link, bool encrypted,
             status = BLUEKEY_PRIVATE_STATUS_INVALIDCOMMAND;
         } else if (route == BLUEKEY_PRIVATE_ROUTE_RESERVED) {
             status = BLUEKEY_PRIVATE_STATUS_UNSUPPORTED;
+        } else if (link->carrier == BLUEKEY_PRIVATE_CARRIER_USB &&
+                   (route == BLUEKEY_PRIVATE_ROUTE_FILL ||
+                    definition->internal_route == CTAP_MAC_RESUME ||
+                    definition->internal_route == CTAP_MAC_CATALOG ||
+                    definition->business_operation == BLUEKEY_PRIVATE_BUSINESS_DEVICE_SHORTCUT_BIND)) {
+            // USB has no authenticated Bluetooth peer for relay or keyboard binding.
+            status = BLUEKEY_PRIVATE_STATUS_UNSUPPORTED;
         } else if (route == BLUEKEY_PRIVATE_ROUTE_FORWARD) {
             const uint8_t *payload;
             size_t payload_length;
             status = bluekey_private_decode_forward(args, &payload, &payload_length);
+            if (status == BLUEKEY_PRIVATE_STATUS_OK && link->carrier == BLUEKEY_PRIVATE_CARRIER_USB &&
+                (payload_length != 1 || payload[0] != 0x04)) status = BLUEKEY_PRIVATE_STATUS_UNSUPPORTED;
             if (status == BLUEKEY_PRIVATE_STATUS_OK) {
                 size_t inner_result = bluekey_fido_cbor_request(payload, payload_length, private_inner_response, ui);
                 if (!inner_result) status = BLUEKEY_PRIVATE_STATUS_OTHER;

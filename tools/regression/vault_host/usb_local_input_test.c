@@ -29,6 +29,7 @@ bool usb_platform_shares_application(void) { return shared; }
 unsigned usb_platform_reset_epoch(void) { return link_epoch; }
 unsigned usb_platform_handled_epoch(void) { return handled_epoch; }
 bool usb_platform_attached(void) { return true; }
+bool bluekey_device_reset_pending(void) { return false; }
 bool bluekey_usb_interaction_busy(void) { return false; }
 void usb_platform_note_event(bool reset, bool in_isr) { assert(!reset && !in_isr); }
 int64_t platform_time_us(void) { return tick; }

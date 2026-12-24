@@ -1,5 +1,8 @@
 /* Schedule USB protocol adapters under application ownership without TinyUSB dependencies. */
 #include "protocol/usb_dispatch.h"
+#ifdef BLUEKEY_USB_WEB
+#include "protocol/usb_private.h"
+#endif
 #include "auth/credential_sessions.h"
 #include "auth/usb_fido_access.h"
 #include "auth/usb_local_input.h"
@@ -27,6 +30,34 @@
 #include "protocol/usb_keyboard.h"
 #include "protocol/usb_otp.h"
 #include "protocol/usb_otp_reports.h"
+#endif
+
+#ifdef BLUEKEY_USB_WEB
+static int64_t reconnect_at, profile_check_at, restore_at;
+static bool next_profile;
+
+// Only the USB worker changes descriptors. Invalidate all old endpoints
+// before reconnecting, leaving time for the host to observe the detach.
+static void check_profile(int64_t now)
+{
+    const bool web = usb_private_wanted(now);
+    profile_check_at = now + 100000;
+    if (web == usb_platform_web_mode()) {
+        restore_at = 0;
+        return;
+    }
+    if (!web && !restore_at) {
+        // Allow the last IN transfer to finish before disconnecting.
+        restore_at = now + 100000;
+        return;
+    }
+    if (!web && now < restore_at) return;
+    restore_at = 0;
+    next_profile = web;
+    usb_platform_detach();
+    bluekey_usb_on_umount();
+    reconnect_at = now + 250000;
+}
 #endif
 
 static bool servicing;
@@ -158,6 +189,9 @@ void bluekey_usb_worker_start(int64_t boot_time)
 
 bool bluekey_usb_worker_needs_idle_tick(void)
 {
+#ifdef BLUEKEY_USB_WEB
+    if (reconnect_at || usb_platform_web_mode()) return true;
+#endif
     bool ccid_pending = false;
 #ifdef BLUEKEY_USB_CCID
     ccid_pending = usb_ccid_pending();
@@ -168,6 +202,9 @@ bool bluekey_usb_worker_needs_idle_tick(void)
 
 static void run_shared_reset_cleanup(void)
 {
+#ifdef BLUEKEY_USB_WEB
+    usb_private_reset();
+#endif
     bluekey_usb_fido_clear_channels();
     usb_local_input_link_ended();
     if (usb_platform_reset_shared_session()) ctap_new_session();
@@ -205,6 +242,16 @@ void bluekey_usb_worker_poll(void)
         usb_platform_set_handled_epoch(target_epoch);
     }
 
+#ifdef BLUEKEY_USB_WEB
+    if (reconnect_at) {
+        if (platform_time_us() >= reconnect_at) {
+            reconnect_at = 0;
+            usb_platform_set_attached(false);
+            usb_platform_reconnect(next_profile);
+        }
+        return;
+    }
+#endif
     usb_hid_message message;
     const bool input_ready = usb_hid_link_peek(&message);
     const bool transport_command = input_ready && bluekey_usb_ctaphid_can_run_early(&message);
@@ -216,6 +263,10 @@ void bluekey_usb_worker_poll(void)
     }
 
     bool need_app = shared_reset_pending || opened_channels || usb_hid_link_peek(NULL);
+#ifdef BLUEKEY_USB_WEB
+    need_app |= usb_private_pending() ||
+        ((usb_web_requested() || usb_platform_web_mode()) && platform_time_us() >= profile_check_at);
+#endif
 #ifdef BLUEKEY_USB_U2F
     need_app |= cancelled_count != 0;
 #endif
@@ -263,6 +314,9 @@ void bluekey_usb_worker_poll(void)
             bluekey_usb_otp_feature_drain(usb_platform_attached(), link_reset_pending());
 #endif
         apply_channel_changes();
+#ifdef BLUEKEY_USB_WEB
+        if (usb_platform_web_mode() && !link_reset_pending()) usb_private_poll();
+#endif
         if (usb_hid_link_take(&message)) {
             bluekey_usb_ctaphid_dispatch(&message, true, usb_platform_bootloader_request());
             usb_hid_link_release(&message);
@@ -271,6 +325,10 @@ void bluekey_usb_worker_poll(void)
         if (!usb_platform_shares_application()) bluekey_usb_fido_expire_grants(now);
         usb_local_input_service(now);
         if (!usb_platform_shares_application() && bluekey_device_reset_step(now)) platform_restart();
+#ifdef BLUEKEY_USB_WEB
+        if (!link_reset_pending() && now >= profile_check_at &&
+            (usb_web_requested() || usb_platform_web_mode())) check_profile(now);
+#endif
         usb_platform_leave_application();
     } else if (usb_platform_shares_application() && usb_hid_link_peek(NULL)) {
         if (reject_waiting_request()) {
@@ -335,6 +393,13 @@ void bluekey_usb_on_hid_set_report(uint8_t instance, uint8_t report_id, bool is_
     if (instance == BLUEKEY_USB_KEYBOARD_HID_INTERFACE && !report_id && is_feature) {
         bluekey_usb_otp_feature_set(buffer, length, usb_platform_attached(),
                                     usb_platform_defer_feature_reports(), usb_platform_reset_epoch());
+        return;
+    }
+#endif
+#ifdef BLUEKEY_USB_WEB
+    if (usb_platform_web_mode()) {
+        if (instance == USB_WEB_HID && !report_id && is_output && !is_feature &&
+            length == USB_WEB_REPORT && platform_link_active()) usb_private_report(buffer);
         return;
     }
 #endif

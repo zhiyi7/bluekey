@@ -11,4 +11,4 @@ typedef struct {
     size_t record_limit;
 } bluekey_private_link;
 
-enum { BLUEKEY_PRIVATE_CARRIER_BLE = 1 };
+enum { BLUEKEY_PRIVATE_CARRIER_BLE = 1, BLUEKEY_PRIVATE_CARRIER_USB = 2 };

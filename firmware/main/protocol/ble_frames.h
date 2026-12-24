@@ -29,6 +29,9 @@ typedef struct {
     uint8_t sequence;
 } bluekey_ble_tx;
 
+size_t bluekey_private_next_frame(bluekey_ble_tx *tx, uint8_t type, uint32_t request_id,
+    const uint8_t *data, size_t length, uint8_t *frame, size_t frame_limit);
+
 /* Build the next ATT value; the link adapter sends it and applies backpressure. */
 size_t bluekey_ble_next_frame(bluekey_ble_tx *tx, uint16_t mtu, uint8_t fido_command,
     uint8_t type, uint32_t request_id, const uint8_t *data, size_t length,

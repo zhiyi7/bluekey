@@ -6,6 +6,11 @@
 /* Board-specific USB controller, task and event plumbing. */
 uint32_t usb_device_serial(void);
 void usb_platform_start(void);
+#ifdef BLUEKEY_USB_WEB
+bool usb_platform_web_mode(void);
+void usb_platform_detach(void);
+void usb_platform_reconnect(bool web);
+#endif
 void usb_platform_pump(void);
 /* Service cancellation and other wire events during a serialized hardware wait. */
 void usb_platform_service_wait(void);

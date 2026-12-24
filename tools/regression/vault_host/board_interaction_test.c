@@ -398,6 +398,12 @@ static void test_idle_bindings(void)
     assert(count == 2 &&
            has_idle_binding(bindings, count, LOCAL_BUTTON_USB_OTP, BUTTON_CLICK_1, 0) &&
            has_idle_binding(bindings, count, LOCAL_BUTTON_USB_OTP, BUTTON_HOLD_REACHED, 3000));
+    profile.single_only = false;
+    count = bluekey_input_idle_bindings(profile, bindings);
+    assert(count == 3 &&
+           has_idle_binding(bindings, count, LOCAL_BUTTON_BOOT, BUTTON_CLICK_5, 0) &&
+           has_idle_binding(bindings, count, LOCAL_BUTTON_USB_OTP, BUTTON_CLICK_1, 0) &&
+           has_idle_binding(bindings, count, LOCAL_BUTTON_USB_OTP, BUTTON_HOLD_REACHED, 3000));
     puts("PASS idle binding profiles: wireless, USB priority, BOOT fallback and one-key USB");
 }
 
@@ -419,6 +425,9 @@ static void test_input_policy(void)
         bluekey_input_action_kind kind;
         unsigned slot;
     } cases[] = {
+        {LOCAL_BUTTON_BOOT | LOCAL_BUTTON_MAIN | LOCAL_BUTTON_USB_OTP, BUTTON_CLICK_5, NULL, false, true, false, BLUEKEY_INPUT_OPEN_MANAGEMENT, 0},
+        {LOCAL_BUTTON_BOOT, BUTTON_CLICK_5, NULL, true, true, false, BLUEKEY_INPUT_NONE, 0},
+        {LOCAL_BUTTON_BOOT, BUTTON_CLICK_5, NULL, false, true, true, BLUEKEY_INPUT_NONE, 0},
         {LOCAL_BUTTON_BOOT, BUTTON_CLICK_5, &on, false, true, false, BLUEKEY_INPUT_OPEN_MANAGEMENT, 0},
         {LOCAL_BUTTON_BOOT, BUTTON_CLICK_5, &off, false, false, false, BLUEKEY_INPUT_WAKE_MANAGEMENT, 0},
         {LOCAL_BUTTON_BOOT, BUTTON_CLICK_5, &off, false, false, true, BLUEKEY_INPUT_NONE, 0},

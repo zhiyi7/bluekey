@@ -19,6 +19,16 @@ bool bluekey_usb_fido_cancelled(void *context);
 void bluekey_usb_fido_startup_window(int64_t boot_time);
 void bluekey_usb_fido_open_channel(size_t slot);
 void bluekey_usb_fido_clear_channels(void);
+#ifdef BLUEKEY_USB_WEB
+ctap_pin_cache *usb_web_grant(void);
+void usb_web_new_grant(void);
+ctap_ui usb_web_context(const uint8_t peer[CTAP_PEER_ID_SIZE], uint16_t max_frame,
+                        bool (*cancelled)(void *));
+bool usb_web_requested(void);
+void usb_web_open_window(void);
+int64_t usb_web_window_until(void);
+void usb_web_close_window(void);
+#endif
 ctap_ui bluekey_usb_fido_context(size_t slot, uint16_t max_frame);
 void bluekey_usb_fido_expire_grants(int64_t now);
 /* Called by either peer while it holds application ownership. */

@@ -136,6 +136,16 @@ bool bluekey_ble_auth_commit_radio_state(bool enabled)
     return saved && reseeded;
 }
 
+static void open_management_window(void)
+{
+#ifdef BLUEKEY_USB_WEB
+    usb_web_open_window();
+    if (usb_platform_attached()) usb_platform_note_event(false, false);
+#else
+    ble_platform_open_management();
+#endif
+}
+
 void bluekey_ble_auth_radio_finished(bool enabled, bool success, bool bond_ready, int64_t now)
 {
     if (!success) {
@@ -145,7 +155,7 @@ void bluekey_ble_auth_radio_finished(bool enabled, bool success, bool bond_ready
         const ble_wake_action action = wake_action;
         wake_action = BLE_WAKE_NONE;
         if (action == BLE_WAKE_MANAGEMENT) {
-            ble_platform_open_management();
+            open_management_window();
         } else if (action == BLE_WAKE_PAIRING && bond_ready) {
             ble_platform_open_pairing(now);
             ble_platform_refresh_discovery();
@@ -255,7 +265,7 @@ static void poll_input(int64_t now)
     const bool open_management = action.kind == BLUEKEY_INPUT_OPEN_MANAGEMENT;
     if (got) ble_platform_report_press(event.gesture);
     if (action.kind == BLUEKEY_INPUT_RADIO_OFF) bluekey_private_confirmation_cancel_login();
-    if (open_management) ble_platform_open_management();
+    if (open_management) open_management_window();
     if (input.keyboard_disconnected) bluekey_ble_shortcut_cancel();
 
     const bool reset_pending = bluekey_device_reset_pending();

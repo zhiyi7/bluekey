@@ -33,7 +33,7 @@ add_subdirectory("${TF_PSA_CRYPTO_SOURCE}" psa)
 
 include("../../cmake/usb-sources.cmake")
 include("../../cmake/usb-identity.cmake")
-# USB-only target: do not compile the BLE private-command and Web record usecases.
+# Keep the Web interface out of isolated card fixtures.
 set(common
     usecase/local_input_policy input/local_buttons input/button_dispatch state_machine/light_state auth/physical_touch protocol/cbor protocol/ctap_wire
     hal/crypto hal/random usecase/settings usecase/shortcut bootstrap hal/oath_crypto auth/oath_session
@@ -45,6 +45,14 @@ set(common
     usecase/device_backup record/device_reset_record usecase/device usecase/item_access usecase/autofill
     auth/item_view_grants auth/private_session auth/ctap_grants auth/ctap_token auth/fido_access
     auth/autofill_session auth/ctap_pin_protocol auth/private_management protocol/private_message)
+if(NOT bluekey_fixture)
+    list(APPEND common protocol/usb_private protocol/ble_frames protocol/private_record
+        protocol/private_fragments protocol/private_dispatch protocol/private_confirmation
+        protocol/private_pin protocol/private_oath protocol/private_passkey protocol/private_settings
+        protocol/private_reset protocol/private_backup protocol/private_items protocol/item_wire
+        protocol/private_autofill auth/autofill_selection hal/mlkem768 common/public_suffix
+        usecase/login usecase/card usecase/note record/card_record record/note_record)
+endif()
 list(TRANSFORM common PREPEND "${main}/")
 list(TRANSFORM common APPEND ".c")
 add_executable(bluekey_rp2350_zero
@@ -61,7 +69,7 @@ if(BLUEKEY_CCID_FIXTURE OR BLUEKEY_OATH_FIXTURE OR BLUEKEY_PIV_FIXTURE OR BLUEKE
 endif()
 if(NOT bluekey_fixture)
     target_sources(bluekey_rp2350_zero PRIVATE ${BLUEKEY_USB_CCID_SOURCES} ${BLUEKEY_USB_APPS_SOURCES})
-    target_compile_definitions(bluekey_rp2350_zero PRIVATE BLUEKEY_USB_CCID=1 BLUEKEY_USB_OATH=1 BLUEKEY_USB_PIV=1 BLUEKEY_USB_OPENPGP=1 BLUEKEY_USB_U2F=1 BLUEKEY_USB_OTP=1)
+    target_compile_definitions(bluekey_rp2350_zero PRIVATE BLUEKEY_USB_WEB=1 BLUEKEY_USB_CCID=1 BLUEKEY_USB_OATH=1 BLUEKEY_USB_PIV=1 BLUEKEY_USB_OPENPGP=1 BLUEKEY_USB_U2F=1 BLUEKEY_USB_OTP=1)
 endif()
 if(BLUEKEY_OATH_FIXTURE)
     target_sources(bluekey_rp2350_zero PRIVATE "../../fixtures/rp2350-zero/usb_oath_fixture.c" "${main}/protocol/oath_apdu.c" "${main}/protocol/oath_wire.c")

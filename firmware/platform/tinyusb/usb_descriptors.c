@@ -55,6 +55,34 @@ static const uint8_t otp_reports[] = {
     0xc0
 };
 #endif
+#ifdef BLUEKEY_USB_WEB
+// A separate product keeps host driver and descriptor caches independent.
+static bool web_mode;
+static const tusb_desc_device_t web_device = {
+    .bLength = sizeof(web_device), .bDescriptorType = TUSB_DESC_DEVICE, .bcdUSB = 0x0200,
+    .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE, .idVendor = 0x1209, .idProduct = 0x0004,
+    .bcdDevice = 0x0100, .iManufacturer = 1, .iProduct = 2, .iSerialNumber = 3,
+    .bNumConfigurations = 1
+};
+static const uint8_t web_reports[] = {
+    0x06, 0x42, 0xff, 0x09, 0x01, 0xa1, 0x01,
+    0x15, 0x00, 0x26, 0xff, 0x00, 0x75, 0x08, 0x95, 0x40,
+    0x09, 0x02, 0x81, 0x02, 0x09, 0x03, 0x91, 0x02, 0xc0
+};
+static const uint8_t web_configuration[] = {
+    TUD_CONFIG_DESCRIPTOR(1, 1, 0, TUD_CONFIG_DESC_LEN + TUD_HID_INOUT_DESC_LEN, 0, 100),
+    TUD_HID_INOUT_DESCRIPTOR(0, 0, HID_ITF_PROTOCOL_NONE, sizeof(web_reports), OUT, IN, 64, 1)
+};
+
+bool usb_platform_web_mode(void) { return web_mode; }
+void usb_platform_detach(void) { tud_disconnect(); }
+void usb_platform_reconnect(bool web)
+{
+    web_mode = web;
+    tud_connect();
+}
+#endif
+
 static const uint8_t configuration[] = {
 #if defined(BLUEKEY_USB_CCID) && defined(BLUEKEY_USB_OTP)
     TUD_CONFIG_DESCRIPTOR(1, 3, 0, TUD_CONFIG_DESC_LEN + TUD_HID_INOUT_DESC_LEN + CCID_DESCRIPTOR_BYTES + TUD_HID_DESC_LEN, 0, 100),
@@ -75,10 +103,26 @@ static const uint8_t configuration[] = {
 #endif
 };
 
-const uint8_t *tud_descriptor_device_cb(void) { return (const uint8_t *)&device; }
-const uint8_t *tud_descriptor_configuration_cb(uint8_t index) { return index == 0 ? configuration : NULL; }
+const uint8_t *tud_descriptor_device_cb(void)
+{
+#ifdef BLUEKEY_USB_WEB
+    if (web_mode) return (const uint8_t *)&web_device;
+#endif
+    return (const uint8_t *)&device;
+}
+const uint8_t *tud_descriptor_configuration_cb(uint8_t index)
+{
+    if (index) return NULL;
+#ifdef BLUEKEY_USB_WEB
+    if (web_mode) return web_configuration;
+#endif
+    return configuration;
+}
 const uint8_t *tud_hid_descriptor_report_cb(uint8_t instance)
 {
+#ifdef BLUEKEY_USB_WEB
+    if (web_mode) return instance == 0 ? web_reports : NULL;
+#endif
     if (instance == 0) return reports;
 #ifdef BLUEKEY_USB_OTP
     if (instance == 1) return otp_reports;
@@ -97,6 +141,12 @@ const uint16_t *tud_descriptor_string_cb(uint8_t index, uint16_t langid)
     }
     const char *value;
     char serial[9];
+#ifdef BLUEKEY_USB_WEB
+    if (web_mode && index != 3) {
+        if (index != 1 && index != 2) return NULL;
+        value = index == 1 ? "BlueKey" : "BlueKey Management";
+    } else
+#endif
     switch (index) {
 #ifdef BLUEKEY_USB_CCID_PROFILE
         case 1: value = BLUEKEY_USB_MANUFACTURER; break;

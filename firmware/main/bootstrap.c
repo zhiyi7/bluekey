@@ -74,7 +74,11 @@ bluekey_bootstrap_outcome bluekey_bootstrap_start(bool allow_crypto_failure, boo
 #ifdef BLUEKEY_APP_BLE
     if (!local_buttons_start(false, BLUEKEY_BLE_RADIO_HOLD_MS, BLUEKEY_OTP_SLOT_2_HOLD_MS)) return BLUEKEY_BOOTSTRAP_FAILED;
 #elif defined(BLUEKEY_USB_OTP)
+#ifdef BLUEKEY_USB_WEB
+    if (!local_buttons_start(false, 0, BLUEKEY_OTP_SLOT_2_HOLD_MS)) return BLUEKEY_BOOTSTRAP_FAILED;
+#else
     if (!local_buttons_start(true, 0, BLUEKEY_OTP_SLOT_2_HOLD_MS)) return BLUEKEY_BOOTSTRAP_FAILED;
+#endif
 #else
     if (!local_buttons_start(true, 0, 0)) return BLUEKEY_BOOTSTRAP_FAILED;
 #endif

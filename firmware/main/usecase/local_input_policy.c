@@ -75,7 +75,9 @@ bluekey_input_action bluekey_input_route_idle(const local_button_event *event,
                 return (bluekey_input_action){.kind = reset_pending ? BLUEKEY_INPUT_NONE : BLUEKEY_INPUT_RADIO_OFF};
             return (bluekey_input_action){.kind = radio->bond_ready ? BLUEKEY_INPUT_PAIR : BLUEKEY_INPUT_NONE};
         case IDLE_MANAGEMENT:
-            if (!radio || radio->pairing_open) break;
+            if (!radio) return (bluekey_input_action){.kind = usb_output && !reset_pending
+                ? BLUEKEY_INPUT_OPEN_MANAGEMENT : BLUEKEY_INPUT_NONE};
+            if (radio->pairing_open) break;
             if (radio->live) return (bluekey_input_action){.kind = BLUEKEY_INPUT_OPEN_MANAGEMENT};
             return (bluekey_input_action){.kind = radio->switchable && reset_pending
                 ? BLUEKEY_INPUT_NONE : BLUEKEY_INPUT_WAKE_MANAGEMENT};

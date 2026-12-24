@@ -155,9 +155,11 @@ add_executable(bluekey_board_interaction_host
     ../../../firmware/main/state_machine/light_state.c ../../../firmware/main/auth/physical_touch.c ../../../firmware/main/protocol/cbor.c ${BLUEKEY_HOST_BOARD_GPIO})
 target_include_directories(bluekey_board_interaction_host PRIVATE include ../../../firmware/main)
 
-add_executable(bluekey_link_host link_test.c
+add_executable(bluekey_link_host link_test.c usb_private_test.c
+    ../../../firmware/main/protocol/usb_private.c
     ../../../firmware/main/protocol/ble_frames.c ../../../firmware/main/transport/ble.c
     ../../../firmware/main/protocol/usb_ctaphid.c ../../../firmware/main/protocol/usb_ctaphid_link.c)
+target_compile_definitions(bluekey_link_host PRIVATE BLUEKEY_USB_WEB=1)
 target_include_directories(bluekey_link_host PRIVATE ../../../firmware/main ../private_protocol_host_stubs)
 target_compile_options(bluekey_link_host PRIVATE -Wall -Wextra -Werror -UNDEBUG)
 

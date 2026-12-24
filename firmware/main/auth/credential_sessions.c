@@ -105,7 +105,7 @@ void ctap_expire_pin_grants(const ctap_pin_cache *links, size_t count, int64_t n
     for (size_t i = 0; i < count; i++) {
         const ctap_pin_cache *cache = &links[i];
         bool fido = grant_valid(cache, now);
-        // Management owns a live BLE link, independent of Passkey's PIN cache.
+        // Management owns a live private link, independent of Passkey's PIN cache.
         bool management = cache->relay_active && bluekey_management_owner() && cache->generation == bluekey_management_owner();
         valid |= fido || management;
         token_valid |= fido && cache->generation == bluekey_ctap_token_owner();

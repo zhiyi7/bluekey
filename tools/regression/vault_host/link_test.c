@@ -8,6 +8,9 @@
 #include <stdio.h>
 #include <string.h>
 
+void usb_private_test(void);
+bool web_test_report(const uint8_t *report);
+static bool testing_web;
 static int64_t now;
 static unsigned attempts, busy, updates, errors;
 void mbedtls_platform_zeroize(void *p, size_t n) { memset(p, 0, n); }
@@ -47,6 +50,17 @@ static void ble(void)
     assert(rx.cancelled);
     bluekey_ble_invalidate_rx(&rx, false);
     assert(!bluekey_ble_message_ready(&rx));
+    uint8_t record[CTAP_LIMIT];
+    for (size_t i = 0; i < sizeof(record); ++i) record[i] = (uint8_t)i;
+    tx = (bluekey_ble_tx){0};
+    while (tx.offset < sizeof(record)) {
+        size_t n = bluekey_private_next_frame(&tx, 1, 42, record, sizeof(record), frame, 63);
+        assert(n > 9 && n <= 63);
+        assert(bluekey_ble_receive_private(&rx, frame, n, false, 1) == BLUEKEY_OK);
+    }
+    assert(bluekey_ble_message_ready(&rx) && rx.request_id == 42 &&
+           !memcmp(record, rx.incoming, sizeof(record)));
+    bluekey_ble_clear_request(&rx);
     busy = 6;
     assert(!bluekey_ble_send_frame(0, 1, false, frame, 3, false, NULL));
     assert(attempts == 1 && !now);
@@ -65,7 +79,9 @@ bool usb_hid_try_send(uint8_t iface, uint8_t id, const uint8_t *p, uint16_t n)
 }
 bool usb_hid_send(uint8_t iface, uint8_t id, const uint8_t *p, uint16_t n, int64_t timeout)
 {
-    assert(!iface && !id && n == 64 && timeout > 0 && p[4] == USB_HID_ERROR);
+    assert(!iface && !id && n == 64 && timeout > 0);
+    if (testing_web) return web_test_report(p);
+    assert(p[4] == USB_HID_ERROR);
     assert(p[7] == BLUEKEY_FIDO_TRANSPORT_ERR_MESSAGE_TIMEOUT);
     errors++;
     return true;
@@ -134,5 +150,7 @@ int main(void)
 {
     ble();
     usb();
+    testing_web = true;
+    usb_private_test();
     puts("PASS BLE and CTAPHID fragment deadlines, cancellation, backpressure and keepalive");
 }

@@ -11,6 +11,12 @@ bool usb_management_bootloader_admitted(bool reset_in_progress)
 }
 
 #if defined(BLUEKEY_USB_DEVICE) && BLUEKEY_USB_DEVICE
+#ifdef BLUEKEY_USB_WEB
+#include <stdatomic.h>
+#ifdef BLUEKEY_APP_BLE
+#include "hal/ble_platform.h"
+#endif
+#endif
 #include "auth/credential_sessions.h"
 #include "auth/physical_touch.h"
 #include "auth/private_management.h"
@@ -73,6 +79,52 @@ static ctap_pin_cache channel_grants[USB_HID_CHANNEL_COUNT];
 static uint32_t generation;
 static int64_t reset_deadline;
 
+#ifdef BLUEKEY_USB_WEB
+// Allocate from the same generation sequence as CTAPHID, never from its slots.
+static ctap_pin_cache web_grant;
+ctap_pin_cache *usb_web_grant(void) { return &web_grant; }
+void usb_web_new_grant(void)
+{
+    web_grant = (ctap_pin_cache){.generation = platform_next_generation(&generation), .relay_active = true};
+}
+
+ctap_ui usb_web_context(const uint8_t peer[CTAP_PEER_ID_SIZE], uint16_t max_frame,
+                        bool (*cancelled)(void *))
+{
+    return (ctap_ui){
+        .cancelled = cancelled, .succeeded = board_success,
+        .open_management = usb_web_open_window, .management_until = usb_web_window_until(),
+        .mac_peer_id = peer, .pin_cache = &web_grant, .max_frame = max_frame,
+    };
+}
+
+static atomic_bool requested;
+bool usb_web_requested(void) { return atomic_load(&requested); }
+#ifndef BLUEKEY_APP_BLE
+static int64_t window_until;
+#endif
+void usb_web_open_window(void)
+{
+#ifdef BLUEKEY_APP_BLE
+    ble_platform_open_management();
+#else
+    window_until = platform_time_us() + INT64_C(60000000);
+#endif
+    atomic_store(&requested, true);
+}
+#ifdef BLUEKEY_APP_BLE
+int64_t usb_web_window_until(void) { return ble_platform_management_until(); }
+void usb_web_close_window(void)
+{
+    atomic_store(&requested, false);
+    if (ble_platform_close_management()) ble_platform_refresh_discovery();
+}
+#else
+int64_t usb_web_window_until(void) { return window_until; }
+void usb_web_close_window(void) { atomic_store(&requested, false); window_until = 0; }
+#endif
+#endif
+
 void bluekey_usb_fido_startup_window(int64_t boot_time)
 {
     reset_deadline = boot_time + INT64_C(10000000);
@@ -87,10 +139,9 @@ void bluekey_usb_fido_clear_channels(void) { memset(channel_grants, 0, sizeof(ch
 
 bool bluekey_usb_interaction_busy(void)
 {
-    return platform_shares_application() &&
-           (bluekey_reset_confirmation_waiting_since() ||
-            bluekey_management_confirmation_waiting_since() ||
-            bluekey_management_confirmation_kind() == BLUEKEY_CONFIRMATION_PIN);
+    return bluekey_reset_confirmation_waiting_since() ||
+           bluekey_management_confirmation_waiting_since() ||
+           bluekey_management_confirmation_kind() == BLUEKEY_CONFIRMATION_PIN;
 }
 
 bool bluekey_usb_fido_cancelled(void *context)
@@ -141,9 +192,9 @@ ctap_ui bluekey_usb_fido_context(size_t slot, uint16_t max_frame)
 
 void bluekey_usb_fido_expire_grants(int64_t now)
 {
-    ctap_pin_cache snapshot[USB_HID_CHANNEL_COUNT];
-    memcpy(snapshot, channel_grants, sizeof(snapshot));
-    ctap_expire_pin_grants(snapshot, USB_HID_CHANNEL_COUNT, now);
+    ctap_pin_cache snapshot[usb_fido_pin_cache_capacity()];
+    size_t count = usb_fido_pin_caches(snapshot, usb_fido_pin_cache_capacity());
+    ctap_expire_pin_grants(snapshot, count, now);
 }
 
 #ifdef BLUEKEY_USB_OATH
@@ -176,12 +227,22 @@ bool usb_card_confirm_touch(int64_t timeout_us, bool (*still_valid)(uint32_t), u
 }
 #endif
 
-size_t usb_fido_pin_cache_capacity(void) { return USB_HID_CHANNEL_COUNT; }
+size_t usb_fido_pin_cache_capacity(void)
+{
+#ifdef BLUEKEY_USB_WEB
+    return USB_HID_CHANNEL_COUNT + 1;
+#else
+    return USB_HID_CHANNEL_COUNT;
+#endif
+}
 
 size_t usb_fido_pin_caches(ctap_pin_cache *out, size_t capacity)
 {
     if (!out || !platform_link_active()) return 0;
     size_t count = 0;
+#ifdef BLUEKEY_USB_WEB
+    if (web_grant.generation && capacity) out[count++] = web_grant;
+#endif
     for (size_t i = 0; i < USB_HID_CHANNEL_COUNT && count < capacity; ++i)
         if (channel_grants[i].generation) out[count++] = channel_grants[i];
     return count;

@@ -1,4 +1,5 @@
 import { hexBytes } from "./byte-format.mjs";
+import { UsbBoard } from "./usb.js";
 import { Board, bytes, text, fields, join, pinBytes, pinConfirmationArguments, unlock, setPIN, changePIN, isPINConfigured } from "./transport.js";
 import { BLUEKEY_STATUS_CODE, BlueKeyOp, BlueKeyBusinessOperation, BlueKeyPinOperation } from "./bluekey_protocol.generated.js";
 import { BoardKeyPrompt } from "./board-prompt.js";
@@ -278,9 +279,13 @@ function setDevice(label, state) {
     $("#device-pill").dataset.state = state;
 }
 
+function connectedDeviceName() {
+    return (deviceName || "BlueKey") + (board instanceof UsbBoard ? " · USB" : t(" · 蓝牙", " · BLE"));
+}
+
 function deviceStatusLabel() {
     if (!board) return deviceState === "connecting" ? t("正在连接…", "Connecting…") : t("尚未连接", "Not connected");
-    const base = deviceName || "BlueKey";
+    const base = connectedDeviceName();
     return token
         ? (isEnglish() ? `${base} · Unlocked` : `${base} · 已解锁`)
         : (isEnglish() ? `${base} · Connected` : `${base} · 已连接`);
@@ -331,7 +336,7 @@ function render() {
                 "解锁这次管理会话。PIN 只在这台电脑和 BlueKey 之间使用。",
                 "Unlock this management session. Your PIN is used only between this computer and BlueKey."
             );
-    if (connected) $("#lock-device-name").textContent = deviceName || "BlueKey";
+    if (connected) $("#lock-device-name").textContent = connectedDeviceName();
 }
 
 function locked() {
@@ -1167,18 +1172,18 @@ function rotationStatus(info) {
     return [label, slotText, errors[error]].filter(Boolean).join(isEnglish() ? ", " : "，");
 }
 
-async function connectDevice() {
+async function connectDevice(usb) {
     if (board) return;
-    const current = new Board();
-    current.device = lastDevice;
+    const current = usb ? new UsbBoard() : new Board();
+    if (!usb) current.device = lastDevice;
     current.onDisconnect = () => {
         if (current !== board) return;
         const expectedResetMessage = resetExpectingDisconnect;
         cancelBoardConfirmation();
         disconnected();
         status(expectedResetMessage || t(
-            "蓝牙已断开。请重新五击 BOOT，再点「连接 BlueKey」。",
-            "Bluetooth disconnected. Press BOOT 5 times, then click “Connect BlueKey”."
+            "连接已断开。请重新五击 BOOT 或 BOOTSEL，再连接设备。",
+            "Disconnected. Press BOOT or BOOTSEL five times and reconnect."
         ));
     };
     current.onManagementSessionEnded = () => {
@@ -1192,33 +1197,39 @@ async function connectDevice() {
     };
     setDevice(t("正在连接…", "Connecting…"), "connecting");
     try {
-        if (chooseDevice && navigator.bluetooth) await current.selectDevice();
+        if (!usb && chooseDevice && navigator.bluetooth) await current.selectDevice();
         const name = await current.connect();
         if (current.vaultPhase === 0) {
             const configured = await isPINConfigured(current).catch(() => undefined);
             if (configured === false) current.vaultPhase = 3;
         }
-        lastDevice = current.device;
-        chooseDevice = false;
+        if (!usb) {
+            lastDevice = current.device;
+            chooseDevice = false;
+        }
         board = current;
-        deviceName = (name || "BlueKey") + t(" · 蓝牙", " · BLE");
+        deviceName = name || "BlueKey";
+        $("#bind").closest(".card").hidden = usb;
         locked();
         if (current.vaultPhase !== 4) {
             try { await showPinEntry(current); }
             catch (error) {
                 if (error.code !== 0xe2) throw error;
                 status(t(
-                    "蓝牙已连接。请五击 BOOT 打开管理窗口。",
-                    "Bluetooth connected. Press BOOT 5 times to open the management window. "
+                    "已连接。请五击 BOOT 或 BOOTSEL 打开管理窗口。",
+                    "Connected. Press BOOT or BOOTSEL 5 times to open the management window. "
                 ) + pinPrompt(current));
                 return;
             }
         }
         status(pinPrompt(current));
     } catch (error) {
-        current.disconnect();
+        await current.disconnect();
         if (current === board) disconnected();
         else setDevice(t("尚未连接", "Not connected"), "offline");
+        if (usb && error.name === "NotFoundError") {
+            throw Error(t("未选择设备。请用数据线连接，五击 BOOT 或 BOOTSEL 后选择 BlueKey Management。", "No device selected. Connect a data cable, press BOOT or BOOTSEL five times, then select BlueKey Management."));
+        }
         if (error.name === "NotFoundError") {
             throw Error(t(
                 "没有选到 BlueKey。请快速五击 BOOT，指示灯闪烁时再点「连接设备」。",
@@ -1226,7 +1237,7 @@ async function connectDevice() {
             ));
         }
         if (current.device) {
-            chooseDevice = true;
+            if (!usb) chooseDevice = true;
             const stagePrefix = current.connectionStage
                 ? (isEnglish() ? `${current.connectionStage} failed. ` : `${current.connectionStage}失败。 `)
                 : "";
@@ -1239,11 +1250,11 @@ async function connectDevice() {
 $("#manage-entry").addEventListener("click", () => $("#manage-dialog").showModal());
 $("#manage-dialog-x").addEventListener("click", () => $("#manage-dialog").close());
 $("#manage-dialog-cancel").addEventListener("click", () => $("#manage-dialog").close());
-$("#manage-connect").addEventListener("click", () => {
+for (const id of ["manage-connect", "manage-usb"]) $(`#${id}`).addEventListener("click", () => {
     $("#manage-dialog").close();
     void run(async () => {
         try {
-            await connectDevice();
+            await connectDevice(id === "manage-usb");
         } catch (error) {
             if (!board) $("#manage-dialog").showModal();
             throw error;
@@ -1261,7 +1272,7 @@ click("#disconnect", async () => {
         await manage(16).catch(() => {});
     }
     disconnected();
-    current?.disconnect();
+    await current?.disconnect();
     status(t("网页连接已断开", "Disconnected from device"));
 });
 
@@ -2963,7 +2974,15 @@ click("#reset-resume-btn", async () => {
 /* ---------- session ---------- */
 
 click("#lock", async () => {
+    const current = board;
     await manage(16);
+    if (current !== board) return;
+    if (current instanceof UsbBoard) {
+        disconnected();
+        await current.disconnect();
+        status(t("已锁定，正在恢复日常 USB 功能。", "Locked. Restoring normal USB functions."));
+        return;
+    }
     board.pinEntryUntil = undefined;
     locked();
     status(t(

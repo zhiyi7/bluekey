@@ -1,6 +1,10 @@
 #include "usecase/shortcut.h"
 /* USB input arbitration and cross-link event handoff; application logic stays in its owner. */
 #include "auth/usb_local_input.h"
+#ifdef BLUEKEY_USB_WEB
+#include "protocol/private_confirmation.h"
+#endif
+#include "usecase/device_reset.h"
 #include "input/local_buttons.h"
 #ifdef BLUEKEY_APP_BLE
 #include "hal/ble_platform.h"
@@ -145,6 +149,9 @@ bool usb_local_input_queue_otp(unsigned slot)
 {
 #ifdef BLUEKEY_USB_OTP
     if (!usb_platform_shares_application()) return false;
+#ifdef BLUEKEY_USB_WEB
+    if (usb_web_requested() || usb_web_grant()->generation) return false;
+#endif
     if (!usb_platform_attached() || usb_link_reset_pending() || slot >= 2) return false;
     int expected = -1;
     if (!atomic_compare_exchange_strong(&queued_otp_slot, &expected, (int)slot)) return false;
@@ -183,10 +190,24 @@ static void poll_local_buttons(int64_t now)
     const int64_t started = usb_touch_started(target, now);
     local_buttons_set_usb_output(usb_local_input_link_present());
     local_buttons_expire(now);
-    const bool bound = target == USB_TOUCH_NONE
-        ? !local_buttons_waiting_confirmation() && local_buttons_select(LOCAL_BUTTONS_IDLE, 0, true)
-        : local_buttons_owns(LOCAL_BUTTONS_USB_PRESENCE, started);
+#ifdef BLUEKEY_USB_WEB
+    const int64_t waiting = bluekey_private_confirmation_waiting_since();
+    board_lights(now, false, usb_web_window_until() > now, bluekey_private_confirmation_pin_active());
+    if (waiting && local_buttons_owns(LOCAL_BUTTONS_MANAGEMENT, waiting)) {
+        local_button_event press;
+        if (attached && local_buttons_take(&press) && press.gesture == BUTTON_CLICK_1 &&
+            press.started_us > waiting && finish_confirmation(LOCAL_BUTTONS_MANAGEMENT, waiting))
+            bluekey_private_confirmation_note_touch(platform_time_us());
+        return;
+    }
+    const bool single_only = false;
+#else
+    const bool single_only = true;
     board_lights_tick(now);
+#endif
+    const bool bound = target == USB_TOUCH_NONE
+        ? !local_buttons_waiting_confirmation() && local_buttons_select(LOCAL_BUTTONS_IDLE, 0, single_only)
+        : local_buttons_owns(LOCAL_BUTTONS_USB_PRESENCE, started);
     if (!bound) return;
     local_button_event event;
     if (!local_buttons_take(&event)) return;
@@ -201,7 +222,11 @@ static void poll_local_buttons(int64_t now)
     }
 #ifdef BLUEKEY_USB_OTP
     const bluekey_input_action action = bluekey_input_route_idle(
-        &event, NULL, false, usb_local_input_link_present(), false);
+        &event, NULL, false, usb_local_input_link_present(), bluekey_device_reset_pending());
+#ifdef BLUEKEY_USB_WEB
+    if (action.kind == BLUEKEY_INPUT_OPEN_MANAGEMENT && attached) usb_web_open_window();
+    if (usb_platform_web_mode()) return;
+#endif
     if ((action.kind == BLUEKEY_INPUT_USB_OTP || action.kind == BLUEKEY_INPUT_USB_OTP_OR_SHORTCUT) &&
         usb_platform_attached() && !usb_link_reset_pending() && usb_bus_mounted() &&
         !bluekey_usb_interaction_busy()) {

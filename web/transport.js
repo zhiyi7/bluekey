@@ -350,13 +350,18 @@ export class Board {
             if (attempt === 3) throw Error(t("BlueKey 蓝牙通道尚未就绪", "BlueKey Bluetooth channel is not ready yet"));
             await new Promise(resolve => setTimeout(resolve, 120));
         }
+        const name = await this.startManagement();
+        localStorage.setItem(savedDeviceKey, this.device.id);
+        return name;
+    }
+
+    async startManagement() {
         const info = await this.sendPlain(BlueKeyOp.device_hello, new Map());
         this.chunk = Math.max(11, Math.min(235, (info.get(2) ?? 20) - 9));
         this.vaultPhase = info.get(3) ?? 0;
         await this.openPrivateChannel();
         this.connectionStage = undefined;
-        localStorage.setItem(savedDeviceKey, this.device.id);
-        return info.get(1) ?? this.device.name;
+        return info.get(1) ?? this.device.name ?? this.device.productName;
     }
 
     async selectDevice() {
@@ -500,12 +505,12 @@ export class Board {
                 throw Error("BlueKey 私有通信设备确认失败");
             }
             if (epoch !== this.privateChannelEpoch || !this.connected) {
-                throw Error("BlueKey 蓝牙连接已变化，旧连接的私有密钥不能复用");
+                throw Error("BlueKey 连接已变化，旧连接的私有密钥不能复用");
             }
             const txKey = await crypto.subtle.importKey("raw", c2dKey, "AES-GCM", false, ["encrypt"]);
             const rxKey = await crypto.subtle.importKey("raw", d2cKey, "AES-GCM", false, ["decrypt"]);
             if (epoch !== this.privateChannelEpoch || !this.connected) {
-                throw Error("BlueKey 蓝牙连接已变化，旧连接的私有密钥不能复用");
+                throw Error("BlueKey 连接已变化，旧连接的私有密钥不能复用");
             }
             this.privateSession = {
                 sessionId, txKey, rxKey, txIv: c2dIv, rxIv: d2cIv,
@@ -678,6 +683,16 @@ export class Board {
         return envelope.get("result");
     }
 
+    async writeFrame(frame) {
+        for (let retry = 0; ; retry++) {
+            try { return await this.writer.writeValueWithResponse(frame); }
+            catch (error) {
+                if (!this.connected || error.name !== "NetworkError" || retry >= 20) throw error;
+                await new Promise(resolve => setTimeout(resolve, 100));
+            }
+        }
+    }
+
     async writeRecord(id, data) {
         if (!data.length || data.length > BLUEKEY_PRIVATE_MAX_RECORD_BYTES) throw Error("BlueKey 记录长度无效");
         for (let offset = 0; offset < data.length; offset += this.chunk) {
@@ -690,13 +705,7 @@ export class Board {
             header.setUint16(7, offset);
             frame.set(body, BLUEKEY_PRIVATE_FRAME_HEADER_BYTES);
             try {
-                for (let retry = 0; ; retry++) {
-                    try { await this.writer.writeValueWithResponse(frame); break; }
-                    catch (error) {
-                        if (!this.device.gatt.connected || error.name !== "NetworkError" || retry >= 20) throw error;
-                        await new Promise(resolve => setTimeout(resolve, 100));
-                    }
-                }
+                await this.writeFrame(frame, offset + body.length === data.length);
             } catch (error) {
                 error.bluekeyMayHaveBeenDelivered = offset + body.length === data.length;
                 throw error;
