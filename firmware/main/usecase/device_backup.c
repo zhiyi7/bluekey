@@ -127,6 +127,7 @@ static uint8_t item_kind(device_backup_kind kind)
 static size_t archive_entry_limit(device_backup_kind kind)
 {
     switch (kind) {
+    case DEVICE_BACKUP_LARGE_BLOB: return FIDO_LARGE_BLOB_MAX_BYTES;
     case DEVICE_BACKUP_PASSKEY: return 540;
     case DEVICE_BACKUP_OATH: return 540;
     case DEVICE_BACKUP_SHORTCUT: return 128;
@@ -196,6 +197,14 @@ static bluekey_result read_oath(bool granted, vault_item_cursor *cursor, cbor_wr
 bluekey_result bluekey_device_backup_read_entry(device_backup_kind kind, bool oath_granted,
     vault_item_cursor *cursor, uint8_t *out, size_t capacity, size_t *length)
 {
+    if (kind == DEVICE_BACKUP_LARGE_BLOB) {
+        if (cursor->query_kind) return BLUEKEY_CURSOR_END;
+        cursor->query_kind = kind;
+        const bluekey_result rc = fido_large_blob_find_unique(out, capacity, length);
+        if (rc == BLUEKEY_ERR_FIDO_LARGE_BLOB_NOT_FOUND ||
+            (rc == BLUEKEY_OK && *length == 17 && out[0] == 0x80)) return BLUEKEY_CURSOR_END;
+        return rc;
+    }
     if (kind == DEVICE_BACKUP_SHORTCUT) return export_shortcut(cursor, out, capacity, length);
     const uint8_t item = item_kind(kind);
     if (item) return export_vault_item(item, cursor, out, capacity, length);
@@ -271,6 +280,11 @@ static bluekey_result create_oath(bool granted, const cbor_item v[9])
 bluekey_result bluekey_device_backup_create_entry(device_backup_kind kind, bool oath_granted,
     const uint8_t *data, size_t length)
 {
+    if (kind == DEVICE_BACKUP_LARGE_BLOB) {
+        if (length < 17 || (length == 17 && data && data[0] == 0x80)) return BLUEKEY_ERR_RECORD_FORMAT_INVALID;
+        const bluekey_result rc = fido_large_blob_check_empty();
+        return rc == BLUEKEY_OK ? fido_large_blob_upsert(data, length) : rc;
+    }
     if (kind == DEVICE_BACKUP_SHORTCUT) return import_shortcut(data, length);
     const uint8_t item = item_kind(kind);
     if (item) return import_vault_item(item, data, length);
@@ -352,7 +366,8 @@ bluekey_result bluekey_device_backup_check_empty(int64_t now)
         if (rc != BLUEKEY_OK) return rc;
         if (count) return BLUEKEY_ERR_BACKUP_TARGET_NOT_EMPTY;
     }
-    return BLUEKEY_OK;
+    rc = fido_large_blob_check_empty();
+    return rc == BLUEKEY_ERR_ALREADY_EXISTS ? BLUEKEY_ERR_BACKUP_TARGET_NOT_EMPTY : rc;
 }
 
 static bool crypt(bool encrypt, uint32_t sequence, const uint8_t *input, size_t size, uint8_t *output)
@@ -401,7 +416,8 @@ bluekey_result bluekey_device_backup_begin_export(const uint8_t key[DEVICE_BACKU
     uint8_t dummy = 0;
     if (!crypt(true, 0, &dummy, 0, tag)) return fail(BLUEKEY_ERR_CRYPTO_OPERATION_FAILED);
     memcpy(header, transfer.header, sizeof(transfer.header));
-    transfer.kind = DEVICE_BACKUP_PASSKEY;
+    /* Older v10 readers reject the new kind before committing any other records. */
+    transfer.kind = DEVICE_BACKUP_LARGE_BLOB;
     transfer.skip_unreadable = skip_unreadable;
     transfer.oath_empty = count == 0;
     start(EXPORTING, now);
@@ -422,7 +438,7 @@ bluekey_result bluekey_device_backup_export_next(uint32_t sequence, bool oath_gr
         sequence != transfer.sequence || sequence == UINT32_MAX) return BLUEKEY_ERR_BACKUP_SEQUENCE_INVALID;
     if (!pin_vault_is_unlocked()) return fail(BLUEKEY_ERR_ACCESS_DENIED);
     *out = (device_backup_export_frame){0};
-    while (!transfer.length && transfer.kind <= DEVICE_BACKUP_NOTE) {
+    while (!transfer.length && transfer.kind != 0) {
         const size_t limit = transfer.kind == DEVICE_BACKUP_OATH && transfer.oath_empty ? 0 :
             archive_entry_limit(transfer.kind);
         if (limit) {
@@ -441,7 +457,8 @@ bluekey_result bluekey_device_backup_export_next(uint32_t sequence, bool oath_gr
             release_payload();
             if (rc != BLUEKEY_CURSOR_END) {
                 if (!transfer.skip_unreadable || !skippable(rc) ||
-                    !memcmp(&before, &transfer.cursor.scan.after, sizeof(before))) return fail(rc);
+                    (transfer.kind != DEVICE_BACKUP_LARGE_BLOB &&
+                     !memcmp(&before, &transfer.cursor.scan.after, sizeof(before)))) return fail(rc);
                 out->omitted = true;
                 out->record_kind = transfer.kind;
                 out->record_number = ++transfer.record_number;
@@ -450,7 +467,9 @@ bluekey_result bluekey_device_backup_export_next(uint32_t sequence, bool oath_gr
                 return BLUEKEY_OK;
             }
         }
-        transfer.kind++;
+        if (transfer.kind == DEVICE_BACKUP_LARGE_BLOB) transfer.kind = DEVICE_BACKUP_PASSKEY;
+        else if (transfer.kind == DEVICE_BACKUP_NOTE) transfer.kind = 0;
+        else transfer.kind++;
         transfer.record_number = 0;
         transfer.cursor = (vault_item_cursor){0};
     }

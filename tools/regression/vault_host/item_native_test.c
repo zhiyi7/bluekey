@@ -1134,6 +1134,69 @@ static void backup_between_devices(void)
     puts("PASS direct backup restore across device roots/areas, retained IDs and FIDO2 key (incl. -7/-8/-9/-19/-35), rebuilt index, destination settings, empty guard, abort retention and tamper rejection");
 }
 
+static void backup_large_blob(void)
+{
+    memset(rows, 0, sizeof(rows));
+    fake_device = 0;
+    passkey_recreated = false;
+    const uint8_t key[32] = {4}, salt[16] = {5};
+    uint8_t header[DEVICE_BACKUP_HEADER], tag[DEVICE_BACKUP_TAG], hash[32];
+    device_backup_export_frame frames[4];
+    uint8_t empty[17] = {0x80};
+    assert(bluekey_sha256(empty, 1, hash) == BLUEKEY_OK);
+    memcpy(empty + 1, hash, 16);
+    assert(fido_large_blob_upsert(empty, sizeof(empty)) == BLUEKEY_OK);
+    assert(bluekey_device_backup_check_empty(1) == BLUEKEY_OK);
+    assert(bluekey_device_backup_begin_export(key, salt, false, false, 1, header, tag) == BLUEKEY_OK);
+    assert(bluekey_device_backup_export_next(1, false, 1, frames) == BLUEKEY_OK);
+    assert(frames[0].length == DEVICE_BACKUP_TAG);
+
+    uint8_t blob[FIDO_LARGE_BLOB_MAX_BYTES] = {0x81, 0x59, 0x03, 0xec};
+    assert(bluekey_sha256(blob, sizeof(blob) - 16, hash) == BLUEKEY_OK);
+    memcpy(blob + sizeof(blob) - 16, hash, 16);
+    assert(fido_large_blob_upsert(blob, sizeof(blob)) == BLUEKEY_OK);
+    assert(bluekey_device_backup_check_empty(1) == BLUEKEY_ERR_BACKUP_TARGET_NOT_EMPTY);
+    struct row *stored = lookup(BLUEKEY_RECORD_NS_STATE "/fido_lblob");
+    assert(stored);
+    stored->data[5] ^= 1;
+    assert(bluekey_device_backup_begin_export(key, salt, false, false, 1, header, tag) == BLUEKEY_OK);
+    assert(bluekey_device_backup_export_next(1, false, 1, frames) == BLUEKEY_ERR_RECORD_BINDING_MISMATCH);
+    assert(bluekey_device_backup_begin_export(key, salt, false, true, 1, header, tag) == BLUEKEY_OK);
+    assert(bluekey_device_backup_export_next(1, false, 1, frames) == BLUEKEY_OK);
+    assert(frames[0].omitted && frames[0].record_kind == DEVICE_BACKUP_LARGE_BLOB);
+    assert(bluekey_device_backup_export_next(1, false, 1, frames) == BLUEKEY_OK);
+    assert(frames[0].length == DEVICE_BACKUP_TAG && frames[0].omissions == 1);
+    stored->data[5] ^= 1;
+    test_passkey_present = true;
+    assert(bluekey_device_backup_begin_export(key, salt, false, false, 1, header, tag) == BLUEKEY_OK);
+    for (unsigned i = 0; i < 4; ++i)
+        assert(bluekey_device_backup_export_next(i + 1, false, 1, &frames[i]) == BLUEKEY_OK);
+    assert(frames[0].length == DEVICE_BACKUP_FRAME_MAX && frames[3].length == DEVICE_BACKUP_TAG);
+
+    memset(rows, 0, sizeof(rows));
+    test_passkey_present = false;
+    fake_device = 1;
+    blob[5] ^= 1;
+    assert(bluekey_device_backup_create_entry(DEVICE_BACKUP_LARGE_BLOB, false, blob, sizeof(blob)) ==
+        BLUEKEY_ERR_RECORD_BINDING_MISMATCH);
+    blob[5] ^= 1;
+    assert(bluekey_device_backup_begin_restore(key, header, tag, 2) == BLUEKEY_OK);
+    assert(bluekey_device_backup_restore_next(1, frames[0].bytes, frames[0].length, false, false, 2) == BLUEKEY_OK);
+    bluekey_device_backup_abort();
+    assert(bluekey_device_backup_check_empty(2) == BLUEKEY_OK);
+    assert(bluekey_device_backup_begin_restore(key, header, tag, 2) == BLUEKEY_OK);
+    for (unsigned i = 0; i < 4; ++i)
+        assert(bluekey_device_backup_restore_next(i + 1, frames[i].bytes, frames[i].length,
+            i == 3, false, 2) == BLUEKEY_OK);
+    assert(bluekey_device_backup_create_entry(DEVICE_BACKUP_LARGE_BLOB, false, blob, sizeof(blob)) ==
+        BLUEKEY_ERR_ALREADY_EXISTS);
+    uint8_t restored[sizeof(blob)];
+    size_t length;
+    assert(fido_large_blob_find_unique(restored, sizeof(restored), &length) == BLUEKEY_OK);
+    assert(passkey_recreated && length == sizeof(blob) && !memcmp(restored, blob, length));
+    puts("PASS encrypted large blob backup, omissions, partial restore and destination protection");
+}
+
 int main(void)
 {
     fill_registration_records();
@@ -1146,6 +1209,7 @@ int main(void)
     web_card_gate();
     note_capability();
     backup_between_devices();
+    backup_large_blob();
     puts(BLUEKEY_SECURE_NOTES ?
         "PASS native Login indexing and selection binding, Card view grants and 16 KiB Note backup" :
         "PASS native Login indexing and selection binding, Card view grants, Note omitted and rejected");

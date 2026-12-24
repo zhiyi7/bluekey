@@ -16,9 +16,9 @@ typedef struct {
 
 bluekey_result fido_config_find_unique(fido_config_data *out);
 bluekey_result fido_config_upsert(const fido_config_data *config);
-bluekey_result fido_large_blob_find_unique(const vault_record_context *storage,
-    uint8_t *out, size_t capacity, size_t *out_length);
-bluekey_result fido_large_blob_upsert(const vault_record_context *storage, const uint8_t *data, size_t length);
+bluekey_result fido_large_blob_find_unique(uint8_t *out, size_t capacity, size_t *out_length);
+bluekey_result fido_large_blob_upsert(const uint8_t *data, size_t length);
+bluekey_result fido_large_blob_check_empty(void);
 /* Board-internal; persist prepared fields, do not interpret authorization. */
 bluekey_result fido_ppuat_find_unique(fido_ppuat_data *out);
 bluekey_result fido_ppuat_upsert(const fido_ppuat_data *state);

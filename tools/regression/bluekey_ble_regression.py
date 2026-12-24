@@ -985,13 +985,21 @@ def backup_entries(header, key, frames):
         plain = backup_cipher(header, key, index, frame, decrypt=True)
         verify(len(plain) > 3, "Backup frame contains a kind, fragment flags and payload")
         kind, flags, reserved = plain[:3]
-        verify(1 <= kind <= 6 and flags <= 3 and reserved == 0, "Portable entry kind and flags")
+        verify(1 <= kind <= 7 and flags <= 3 and reserved == 0, "Portable entry kind and flags")
         if flags & 1:
             verify(active is None, "Previous portable entry has no end fragment")
             active, payload = kind, bytearray()
         verify(active == kind, "Portable entry continuation without a matching start")
         payload.extend(plain[3:])
         if flags & 2:
+            if kind == 7:
+                verify(17 < len(payload) <= 1024 and hashlib.sha256(payload[:-16]).digest()[:16] == payload[-16:],
+                       "Portable large blob array has a valid integrity check")
+                verify((kind, None) not in identities, "Duplicate large blob array")
+                identities.add((kind, None))
+                entries.append((kind, bytes(payload), index))
+                active = None
+                continue
             stream = io.BytesIO(payload)
             fields = cbor2.CBORDecoder(stream).decode()
             sizes = {1: 8, 2: 9, 3: 3, 4: 2, 5: 2, 6: 2}

@@ -2,6 +2,8 @@
 #include "fido_record.h"
 #include "record_utils.h"
 #include "mbedtls/platform_util.h"
+#include "hal/crypto.h"
+#include "mbedtls/constant_time.h"
 #include <string.h>
 
 static const char config_path[] = BLUEKEY_RECORD_NS_STATE "/fido_cfg";
@@ -49,26 +51,47 @@ bluekey_result fido_config_upsert(const fido_config_data *data)
     return rc;
 }
 
-bluekey_result fido_large_blob_find_unique(const vault_record_context *storage,
-    uint8_t *out, size_t capacity, size_t *out_length)
+static bluekey_result validate_large_blob(const uint8_t *data, size_t length)
 {
-    if (!storage || !storage->record_key || !out_length || (!out && capacity))
-        return BLUEKEY_ERR_INVALID_ARGUMENT;
-    if (capacity > FIDO_LARGE_BLOB_MAX_BYTES) capacity = FIDO_LARGE_BLOB_MAX_BYTES;
-    const bluekey_result rc = vault_read_item_limited(blob_path, storage->record_key, out, capacity, FIDO_LARGE_BLOB_MAX_BYTES, out_length);
-    if (rc == BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND) return BLUEKEY_ERR_FIDO_LARGE_BLOB_NOT_FOUND;
-    if ((rc == BLUEKEY_OK || rc == BLUEKEY_ERR_BUFFER_TOO_SMALL) && *out_length > FIDO_LARGE_BLOB_MAX_BYTES) {
-        *out_length = 0;
-        return BLUEKEY_ERR_RECORD_FORMAT_INVALID;
-    }
-    return rc;
+    if (length < 17 || length > FIDO_LARGE_BLOB_MAX_BYTES) return BLUEKEY_ERR_RECORD_FORMAT_INVALID;
+    uint8_t digest[32];
+    bluekey_result rc = bluekey_crypto_result(bluekey_sha256(data, length - 16, digest));
+    if (rc != BLUEKEY_OK) return rc;
+    return mbedtls_ct_memcmp(digest, data + length - 16, 16) ? BLUEKEY_ERR_RECORD_BINDING_MISMATCH : BLUEKEY_OK;
 }
 
-bluekey_result fido_large_blob_upsert(const vault_record_context *storage, const uint8_t *data, size_t length)
+bluekey_result fido_large_blob_find_unique(uint8_t *out, size_t capacity, size_t *out_length)
 {
-    if (!storage || !storage->record_key || !data || !length) return BLUEKEY_ERR_INVALID_ARGUMENT;
-    if (length > FIDO_LARGE_BLOB_MAX_BYTES) return BLUEKEY_ERR_FIDO_LARGE_BLOB_SIZE_LIMIT_EXCEEDED;
-    return vault_write_item(blob_path, storage->record_key, data, length);
+    if (!out || !out_length) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    vault_item_key key = {0};
+    bluekey_result rc = record_prepare_root_key(BK_SCOPE_FIDO, "fido_lblob", &key);
+    if (rc == BLUEKEY_OK)
+        rc = vault_read_item_limited(blob_path, &key, out, capacity, FIDO_LARGE_BLOB_MAX_BYTES, out_length);
+    mbedtls_platform_zeroize(&key, sizeof(key));
+    if (rc == BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND) return BLUEKEY_ERR_FIDO_LARGE_BLOB_NOT_FOUND;
+    return rc == BLUEKEY_OK ? validate_large_blob(out, *out_length) : rc;
+}
+
+bluekey_result fido_large_blob_check_empty(void)
+{
+    uint8_t empty[17];
+    size_t length;
+    const bluekey_result rc = fido_large_blob_find_unique(empty, sizeof(empty), &length);
+    if (rc == BLUEKEY_ERR_FIDO_LARGE_BLOB_NOT_FOUND || (rc == BLUEKEY_OK && empty[0] == 0x80))
+        return BLUEKEY_OK;
+    return rc == BLUEKEY_OK || rc == BLUEKEY_ERR_BUFFER_TOO_SMALL ? BLUEKEY_ERR_ALREADY_EXISTS : rc;
+}
+
+bluekey_result fido_large_blob_upsert(const uint8_t *data, size_t length)
+{
+    if (!data) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    bluekey_result rc = validate_large_blob(data, length);
+    if (rc != BLUEKEY_OK) return rc;
+    vault_item_key key = {0};
+    rc = record_prepare_root_key(BK_SCOPE_FIDO, "fido_lblob", &key);
+    if (rc == BLUEKEY_OK) rc = vault_write_item(blob_path, &key, data, length);
+    mbedtls_platform_zeroize(&key, sizeof(key));
+    return rc;
 }
 
 enum { PPUAT_SIZE = 115, PPUAT_GENERATION = 3, PPUAT_BINDING = 19,

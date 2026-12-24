@@ -496,32 +496,13 @@ bluekey_result fido_update_pin_policy(uint8_t minimum_or_zero, bool force_change
 bluekey_result fido_read_large_blob(uint8_t *out, size_t capacity, size_t *length)
 {
     if (!out || !length || capacity < 17) return BLUEKEY_ERR_INVALID_ARGUMENT;
-    vault_item_key key = {0};
-    const vault_record_context storage = {.record_key = &key};
-    bluekey_result rc = record_prepare_root_key(BK_SCOPE_FIDO, "fido_lblob", &key);
-    if (rc == BLUEKEY_OK) rc = fido_large_blob_find_unique(&storage, out, capacity, length);
-    if (rc == BLUEKEY_ERR_FIDO_LARGE_BLOB_NOT_FOUND && capacity >= 17) {
+    bluekey_result rc = fido_large_blob_find_unique(out, capacity, length);
+    if (rc == BLUEKEY_ERR_FIDO_LARGE_BLOB_NOT_FOUND) {
         out[0] = 0x80;
         uint8_t hash[32];
         rc = bluekey_crypto_result(bluekey_sha256(out, 1, hash));
         if (rc == BLUEKEY_OK) { memcpy(out + 1, hash, 16); *length = 17; }
     }
-    mbedtls_platform_zeroize(&key, sizeof(key));
-    return rc;
-}
-
-static bluekey_result fido_write_large_blob(const uint8_t *data, size_t length)
-{
-    if (!data || length < 17 || length > FIDO_LARGE_BLOB_MAX_BYTES) return BLUEKEY_ERR_INVALID_ARGUMENT;
-    uint8_t digest[32];
-    bluekey_result rc = bluekey_crypto_result(bluekey_sha256(data, length - 16, digest));
-    if (rc != BLUEKEY_OK) return rc;
-    if (mbedtls_ct_memcmp(digest, data + length - 16, 16)) return BLUEKEY_ERR_RECORD_BINDING_MISMATCH;
-    vault_item_key key = {0};
-    const vault_record_context storage = {.record_key = &key};
-    rc = record_prepare_root_key(BK_SCOPE_FIDO, "fido_lblob", &key);
-    if (rc == BLUEKEY_OK) rc = fido_large_blob_upsert(&storage, data, length);
-    mbedtls_platform_zeroize(&key, sizeof(key));
     return rc;
 }
 
@@ -1070,7 +1051,7 @@ bluekey_result fido_write_large_blob_chunk(uint32_t owner, size_t offset, size_t
     memcpy(blob_write.data + offset, data, length);
     blob_write.received += length;
     if (blob_write.received != blob_write.total) return BLUEKEY_OK;
-    const bluekey_result rc = fido_write_large_blob(blob_write.data, blob_write.total);
+    const bluekey_result rc = fido_large_blob_upsert(blob_write.data, blob_write.total);
     fido_cancel_large_blob_write();
     return rc;
 }

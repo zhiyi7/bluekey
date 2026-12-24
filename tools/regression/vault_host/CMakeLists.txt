@@ -17,7 +17,7 @@ target_compile_options(bluekey_oath_native_host PRIVATE -UNDEBUG)
 target_compile_definitions(bluekey_oath_native_host PRIVATE BLUEKEY_USB_OATH=1)
 
 set(item_native_sources item_native_test.c ../../../firmware/platform/tinyusb/usb_capabilities.c
-    ../../../firmware/main/usecase/device_backup.c
+    ../../../firmware/main/usecase/device_backup.c ../../../firmware/main/record/fido_record.c
     ../../../firmware/main/record/totp_record.c ../../../firmware/main/auth/autofill_selection.c ../../../firmware/main/record/autofill_client_record.c
     ../../../firmware/main/protocol/private_settings.c ../../../firmware/main/record/settings_record.c
     ../../../firmware/main/record/shortcut_record.c ../../../firmware/main/usecase/settings.c ../../../firmware/main/usecase/shortcut.c

@@ -14,7 +14,7 @@ enum {
 /* Portable entry classes are shared by encrypted transfer and local backup tooling. */
 typedef enum {
     DEVICE_BACKUP_PASSKEY = 1, DEVICE_BACKUP_OATH, DEVICE_BACKUP_SHORTCUT,
-    DEVICE_BACKUP_LOGIN, DEVICE_BACKUP_CARD, DEVICE_BACKUP_NOTE
+    DEVICE_BACKUP_LOGIN, DEVICE_BACKUP_CARD, DEVICE_BACKUP_NOTE, DEVICE_BACKUP_LARGE_BLOB
 } device_backup_kind;
 
 bluekey_result bluekey_device_backup_read_entry(device_backup_kind kind, bool oath_granted,
