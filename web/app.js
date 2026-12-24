@@ -863,15 +863,20 @@ function renderLightDefaultPreview(state, index) {
     const defaults = boardCapabilities?.defaultLights[index];
     state.defaultPreview.hidden = !defaults;
     if (!defaults) return;
+    let summary;
     if (isEnglish()) {
         const steps = defaults.steps.map(({ color, on, off }) => `${colorName(colors[color])} ${on} ms / off ${off} ms`);
         const repeats = defaults.repeats ? `${defaults.repeats}×` : "loop until state ends";
-        state.defaultPreview.textContent = steps.length ? `Board default: ${steps.join(" → ")} (${repeats})` : "Board default: off";
+        summary = steps.length ? `${steps.join(" → ")} (${repeats})` : "Off";
     } else {
         const steps = defaults.steps.map(({ color, on, off }) => `${colorName(colors[color])}灯 ${on} ms / 间隔 ${off} ms`);
         const repeats = defaults.repeats ? `${defaults.repeats} 次` : "循环到状态结束";
-        state.defaultPreview.textContent = steps.length ? `板载默认：${steps.join(" → ")}（${repeats}）` : "板载默认：不亮灯";
+        summary = steps.length ? `${steps.join(" → ")}（${repeats}）` : "不亮灯";
     }
+    state.defaultPreview.replaceChildren(
+        element("span", "light-default-label", t("板载默认", "Board default")),
+        element("span", "", summary),
+    );
 }
 
 function applyLightTimings(sequences) {
@@ -3084,6 +3089,7 @@ for (const control of $$("form, input, select, textarea")) {
     control.setAttribute("data-1p-ignore", "true");
     control.setAttribute("data-lpignore", "true");
     control.setAttribute("data-bwignore", "true");
+    control.setAttribute("data-protonpass-ignore", "true");
     control.setAttribute("data-form-type", "other");
 }
 

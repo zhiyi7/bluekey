@@ -105,6 +105,7 @@ function disableAutofill(node) {
     node.setAttribute("data-1p-ignore", "true");
     node.setAttribute("data-lpignore", "true");
     node.setAttribute("data-bwignore", "true");
+    node.setAttribute("data-protonpass-ignore", "true");
     node.setAttribute("data-form-type", "other");
     return node;
 }

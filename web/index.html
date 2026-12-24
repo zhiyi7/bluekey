@@ -145,11 +145,11 @@
         <li data-step="2"><span>2</span><span data-i18n="lock.step2">短按确认</span></li>
         <li data-step="3"><span>3</span><span data-i18n="lock.step3">开始使用</span></li>
       </ol>
-      <form id="unlock">
+      <form id="unlock" autocomplete="off">
         <div class="field">
           <label class="field-label" for="unlock-pin" data-i18n="lock.unlock.label">设备 PIN</label>
           <span class="input-wrap">
-            <input id="unlock-pin" name="pin" type="password" autocomplete="off" required data-secret placeholder="输入 BlueKey 上的 PIN" data-i18n-placeholder="lock.unlock.placeholder">
+            <input id="unlock-pin" name="pin" type="password" autocomplete="new-password" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" data-protonpass-ignore="true" data-form-type="other" required data-secret placeholder="输入 BlueKey 上的 PIN" data-i18n-placeholder="lock.unlock.placeholder">
             <button class="reveal" type="button" aria-label="显示 PIN" data-i18n-aria-label="lock.unlock.reveal" aria-pressed="false">
               <svg class="icon icon-eye" aria-hidden="true"><use href="#icon-eye"/></svg>
               <svg class="icon icon-eye-off" aria-hidden="true"><use href="#icon-eye-off"/></svg>
@@ -159,11 +159,11 @@
         <button class="btn btn-primary btn-block" data-i18n="lock.unlock.submit">解锁管理</button>
         <p class="fineprint" data-i18n="lock.unlock.note">输错次数过多时设备会暂时锁定。管理会话在断开连接或复位后结束。</p>
       </form>
-      <form id="setup-pin" hidden>
+      <form id="setup-pin" autocomplete="off" hidden>
         <div class="field">
           <label class="field-label" for="setup-pin-new" data-i18n="lock.setup.new.label">新设备 PIN</label>
           <span class="input-wrap">
-            <input id="setup-pin-new" name="pin" type="password" autocomplete="new-password" required data-secret
+            <input id="setup-pin-new" name="pin" type="password" autocomplete="new-password" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" data-protonpass-ignore="true" data-form-type="other" required data-secret
                    placeholder="至少 4 个字符" data-i18n-placeholder="lock.setup.new.placeholder" aria-describedby="new-pin-rules">
             <button class="reveal" type="button" aria-label="显示新 PIN" data-i18n-aria-label="lock.setup.new.reveal" aria-pressed="false">
               <svg class="icon icon-eye" aria-hidden="true"><use href="#icon-eye"/></svg>
@@ -178,7 +178,7 @@
         <div class="field">
           <label class="field-label" for="setup-pin-repeat" data-i18n="lock.setup.repeat.label">再次输入新 PIN</label>
           <span class="input-wrap">
-            <input id="setup-pin-repeat" name="repeat" type="password" autocomplete="new-password" required data-secret placeholder="再输入一次" data-i18n-placeholder="lock.setup.repeat.placeholder">
+            <input id="setup-pin-repeat" name="repeat" type="password" autocomplete="new-password" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" data-protonpass-ignore="true" data-form-type="other" required data-secret placeholder="再输入一次" data-i18n-placeholder="lock.setup.repeat.placeholder">
             <button class="reveal" type="button" aria-label="显示确认 PIN" data-i18n-aria-label="lock.setup.repeat.reveal" aria-pressed="false">
               <svg class="icon icon-eye" aria-hidden="true"><use href="#icon-eye"/></svg>
               <svg class="icon icon-eye-off" aria-hidden="true"><use href="#icon-eye-off"/></svg>
@@ -352,11 +352,11 @@
               <p data-i18n="pin.change.desc">保存后当前管理会话会结束，需要用新 PIN 重新解锁。</p>
             </div>
             <div class="card-body">
-              <form id="change" class="stack-sm">
+              <form id="change" class="stack-sm" autocomplete="off">
                 <div class="field">
                   <label class="field-label" for="change-old" data-i18n="pin.change.old">当前 PIN</label>
                   <span class="input-wrap">
-                    <input id="change-old" name="old" type="password" autocomplete="off" required data-secret>
+                    <input id="change-old" name="old" type="password" autocomplete="new-password" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" data-protonpass-ignore="true" data-form-type="other" required data-secret>
                     <button class="reveal" type="button" aria-label="显示当前 PIN" data-i18n-aria-label="pin.change.old.reveal" aria-pressed="false">
                       <svg class="icon icon-eye" aria-hidden="true"><use href="#icon-eye"/></svg>
                       <svg class="icon icon-eye-off" aria-hidden="true"><use href="#icon-eye-off"/></svg>
@@ -366,7 +366,7 @@
                 <div class="field">
                   <label class="field-label" for="change-new" data-i18n="pin.change.new">新 PIN</label>
                   <span class="input-wrap">
-                    <input id="change-new" name="new" type="password" autocomplete="new-password" required data-secret>
+                    <input id="change-new" name="new" type="password" autocomplete="new-password" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" data-protonpass-ignore="true" data-form-type="other" required data-secret>
                     <button class="reveal" type="button" aria-label="显示新 PIN" data-i18n-aria-label="pin.change.new.reveal" aria-pressed="false">
                       <svg class="icon icon-eye" aria-hidden="true"><use href="#icon-eye"/></svg>
                       <svg class="icon icon-eye-off" aria-hidden="true"><use href="#icon-eye-off"/></svg>
@@ -377,7 +377,7 @@
                 <div class="field">
                   <label class="field-label" for="change-repeat" data-i18n="pin.change.repeat">再次输入新 PIN</label>
                   <span class="input-wrap">
-                    <input id="change-repeat" name="repeat" type="password" autocomplete="new-password" required data-secret>
+                    <input id="change-repeat" name="repeat" type="password" autocomplete="new-password" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" data-protonpass-ignore="true" data-form-type="other" required data-secret>
                     <button class="reveal" type="button" aria-label="显示确认 PIN" data-i18n-aria-label="pin.change.repeat.reveal" aria-pressed="false">
                       <svg class="icon icon-eye" aria-hidden="true"><use href="#icon-eye"/></svg>
                       <svg class="icon icon-eye-off" aria-hidden="true"><use href="#icon-eye-off"/></svg>
@@ -464,11 +464,11 @@
             <h2 data-i18n="totp.unlock.title">输入验证码密码</h2>
             <p data-i18n="totp.unlock.desc">此设备的验证码已设置独立密码（与 Yubico Authenticator / ykman 共用）。</p>
           </div>
-          <form id="totp-unlock-form" class="stack-sm">
+          <form id="totp-unlock-form" class="stack-sm" autocomplete="off">
             <div class="field">
               <label class="field-label" for="totp-unlock-password" data-i18n="totp.unlock.label">验证码密码</label>
               <span class="input-wrap">
-                <input id="totp-unlock-password" name="password" type="password" autocomplete="off" required placeholder="输入验证码密码" data-i18n-placeholder="totp.unlock.placeholder">
+                <input id="totp-unlock-password" name="password" type="password" autocomplete="new-password" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" data-protonpass-ignore="true" data-form-type="other" required placeholder="输入验证码密码" data-i18n-placeholder="totp.unlock.placeholder">
                 <button class="reveal" type="button" aria-label="显示密码" data-i18n-aria-label="totp.unlock.reveal" aria-pressed="false">
                   <svg class="icon icon-eye" aria-hidden="true"><use href="#icon-eye"/></svg>
                   <svg class="icon icon-eye-off" aria-hidden="true"><use href="#icon-eye-off"/></svg>
@@ -555,7 +555,7 @@
             </div>
             <button class="icon-btn" type="button" aria-label="关闭" data-i18n-aria-label="item.dialog.close" data-item-dialog-close><svg class="icon" aria-hidden="true"><use href="#icon-x"/></svg></button>
           </div>
-          <form class="item-modal-form" data-item-form></form>
+          <form class="item-modal-form" data-item-form autocomplete="off"></form>
         </dialog>
       </section>
 
@@ -665,28 +665,30 @@
                 </div>
               </div>
               <div class="card-body">
-                <form id="backup" class="stack-sm">
+                <form id="backup" class="stack-sm" autocomplete="off">
                   <label class="field">
                     <span data-i18n="backup.export.password">备份密码</span>
-                    <input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required>
+                    <input name="password" type="password" autocomplete="new-password" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" data-protonpass-ignore="true" data-form-type="other" minlength="12" maxlength="1024" required>
                     <small data-i18n="backup.export.password.hint">至少 12 个字符。恢复备份时需要这条密码。</small>
                   </label>
                   <label class="field">
                     <span data-i18n="backup.export.confirm">确认备份密码</span>
-                    <input name="confirmation" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required>
+                    <input name="confirmation" type="password" autocomplete="new-password" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" data-protonpass-ignore="true" data-form-type="other" minlength="12" maxlength="1024" required>
+                  </label>
+                  <label class="field">
+                    <span data-i18n="backup.oath.label">验证码密码（可选）</span>
+                    <input type="password" name="oathPassword" autocomplete="new-password" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" data-protonpass-ignore="true" data-form-type="other">
+                    <small data-i18n="backup.oath.hint">仅在验证码设了独立密码时填写。</small>
                   </label>
                   <label class="check">
                     <input type="checkbox" name="recovery">
-                    <span data-i18n="backup.export.recovery">恢复导出，只导出可验证的记录并列出遗漏</span>
+                    <span data-i18n="backup.export.recovery">跳过损坏记录（仅导出完好数据，并在下方列出遗漏）</span>
                   </label>
                   <details id="backup-omissions" hidden>
                     <summary data-i18n="backup.export.omissions">遗漏的记录</summary>
                     <ul></ul>
                   </details>
                   <div class="form-actions end">
-                    <label><span data-i18n="backup.oath.label">验证码密码（仅在验证码设了独立密码时填写）</span>
-                        <input type="password" name="oathPassword" autocomplete="new-password">
-                    </label>
                     <button class="btn btn-primary">
                       <svg class="icon" aria-hidden="true"><use href="#icon-download"/></svg>
                       <span data-i18n="backup.export.btn">导出加密备份</span>
@@ -702,7 +704,7 @@
                 <p data-i18n="backup.restore.desc">只能恢复到用户数据为空的 BlueKey。不会覆盖已有条目，原 PIN、设置和蓝牙配对都会保留。</p>
               </div>
               <div class="card-body">
-                <form id="restore" class="stack-sm">
+                <form id="restore" class="stack-sm" autocomplete="off">
                   <div class="field">
                     <span class="field-label" data-i18n="backup.restore.file.label">加密备份文件</span>
                     <label class="file-field">
@@ -713,16 +715,18 @@
                   </div>
                   <label class="field">
                     <span data-i18n="backup.restore.password">备份密码</span>
-                    <input name="password" type="password" autocomplete="off" maxlength="1024" required>
+                    <input name="password" type="password" autocomplete="new-password" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" data-protonpass-ignore="true" data-form-type="other" maxlength="1024" required>
+                  </label>
+                  <label class="field">
+                    <span data-i18n="backup.oath.label">验证码密码（可选）</span>
+                    <input type="password" name="oathPassword" autocomplete="new-password" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" data-protonpass-ignore="true" data-form-type="other">
+                    <small data-i18n="backup.oath.hint">仅在验证码设了独立密码时填写。</small>
                   </label>
                   <label class="check">
                     <input name="replace" type="checkbox" required>
                     <span data-i18n="backup.restore.confirm">我确认目标设备没有用户条目，准备导入这份备份。</span>
                   </label>
                   <div class="form-actions end">
-                    <label><span data-i18n="backup.oath.label">验证码密码（仅在验证码设了独立密码时填写）</span>
-                        <input type="password" name="oathPassword" autocomplete="new-password">
-                    </label>
                     <button class="btn btn-primary" data-i18n="backup.restore.btn">恢复备份</button>
                   </div>
                 </form>
@@ -821,7 +825,7 @@
 </dialog>
 
 <dialog id="totp-dialog" class="modal">
-  <form id="new-totp" class="modal-body">
+  <form id="new-totp" class="modal-body" autocomplete="off">
     <div class="modal-head">
       <div>
         <h2 id="totp-dialog-title" data-i18n="totp.dialog.title">添加验证码</h2>
@@ -845,7 +849,7 @@
       <div class="field">
         <label class="field-label" for="totp-seed" data-i18n="totp.dialog.seed">Base32 种子或 otpauth:// 链接</label>
         <span class="input-wrap">
-          <input id="totp-seed" name="seed" type="password" spellcheck="false" autocomplete="off" required data-secret placeholder="">
+          <input id="totp-seed" name="seed" type="password" spellcheck="false" autocomplete="new-password" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" data-protonpass-ignore="true" data-form-type="other" required data-secret placeholder="">
           <button class="reveal" type="button" aria-label="显示种子" data-i18n-aria-label="totp.dialog.seed.reveal" aria-pressed="false">
             <svg class="icon icon-eye" aria-hidden="true"><use href="#icon-eye"/></svg>
             <svg class="icon icon-eye-off" aria-hidden="true"><use href="#icon-eye-off"/></svg>
@@ -879,7 +883,7 @@
 </dialog>
 
 <dialog id="totp-password-dialog" class="modal">
-  <form id="totp-password-form" class="modal-body">
+  <form id="totp-password-form" class="modal-body" autocomplete="off">
     <div class="modal-head">
       <div>
         <h2 id="totp-password-title" data-i18n="totp.pw.title">验证码密码</h2>
@@ -893,7 +897,7 @@
       <div class="field">
         <label class="field-label" for="totp-new-password" data-i18n="totp.pw.new">新验证码密码</label>
         <span class="input-wrap">
-          <input id="totp-new-password" name="password" type="password" autocomplete="new-password" placeholder="输入新密码" data-i18n-placeholder="totp.pw.new.placeholder">
+          <input id="totp-new-password" name="password" type="password" autocomplete="new-password" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" data-protonpass-ignore="true" data-form-type="other" placeholder="输入新密码" data-i18n-placeholder="totp.pw.new.placeholder">
           <button class="reveal" type="button" aria-label="显示密码" data-i18n-aria-label="totp.pw.reveal" aria-pressed="false">
             <svg class="icon icon-eye" aria-hidden="true"><use href="#icon-eye"/></svg>
             <svg class="icon icon-eye-off" aria-hidden="true"><use href="#icon-eye-off"/></svg>
@@ -903,7 +907,7 @@
       <div class="field">
         <label class="field-label" for="totp-confirm-password" data-i18n="totp.pw.confirm">确认新密码</label>
         <span class="input-wrap">
-          <input id="totp-confirm-password" name="confirm" type="password" autocomplete="new-password" placeholder="再次输入新密码" data-i18n-placeholder="totp.pw.confirm.placeholder">
+          <input id="totp-confirm-password" name="confirm" type="password" autocomplete="new-password" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" data-protonpass-ignore="true" data-form-type="other" placeholder="再次输入新密码" data-i18n-placeholder="totp.pw.confirm.placeholder">
           <button class="reveal" type="button" aria-label="显示密码" data-i18n-aria-label="totp.pw.reveal" aria-pressed="false">
             <svg class="icon icon-eye" aria-hidden="true"><use href="#icon-eye"/></svg>
             <svg class="icon icon-eye-off" aria-hidden="true"><use href="#icon-eye-off"/></svg>
