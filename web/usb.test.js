@@ -42,6 +42,7 @@ function setup(t, ready) {
 
 test("USB requires an open window before hello and handshake", async t => {
     const { board, sent } = setup(t, false);
+    assert.equal(board.carrier, 2);
     await assert.rejects(board.connect(), { name: "ManagementWindowClosed" });
     await board.disconnect();
     assert.equal(sent.length, 1);

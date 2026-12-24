@@ -300,6 +300,7 @@ export class PrivateResponse {
 const savedDeviceKey = "bluekey.bluetoothDeviceId";
 
 export class Board {
+    get carrier() { return 1; }
     get connected() { return Boolean(this.device?.gatt?.connected); }
 
     async connect(select = true) {
@@ -463,7 +464,7 @@ export class Board {
             clientKemHash = await digest(kem.publicKey);
             kemCtHash = await digest(kemCiphertext);
             const prefix = bytes.encode("BlueKey-Private-v2");
-            transcript = join(prefix, Uint8Array.of(0, BLUEKEY_PRIVATE_VERSION, 2, 1), clientRandom, deviceRandom,
+            transcript = join(prefix, Uint8Array.of(0, BLUEKEY_PRIVATE_VERSION, 2, this.carrier), clientRandom, deviceRandom,
                 clientPublic, devicePublic, clientKemHash, kemCtHash);
             transcriptHash = await digest(transcript);
             salt = await digest(join(prefix, Uint8Array.of(0), bytes.encode("salt"), Uint8Array.of(0),

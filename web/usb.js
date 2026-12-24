@@ -9,6 +9,7 @@ const report = code => {
 };
 
 export class UsbBoard extends Board {
+    get carrier() { return 2; }
     get connected() { return Boolean(this.device?.opened && this.listeners); }
 
     async connect() {

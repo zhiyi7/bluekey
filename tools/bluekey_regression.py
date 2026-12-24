@@ -26,6 +26,7 @@ DRIVERS = {
     "oath-dual": "bluekey_oath_dual_regression.py",
     "backup-dual": "bluekey_dual_backup_regression.py",
     "usb-management": "bluekey_usb_management_regression.py",
+    "usb-web": "bluekey_usb_web_regression.py",
     "usb-fido": "bluekey_usb_fido_regression.py",
     "usb-cards": "bluekey_usb_cards_regression.py",
 }
@@ -66,6 +67,7 @@ def run_group(group, extra):
         execute("uv", "run", *deps, "python", "-B", "-m", "unittest", "discover", "-s", str(REGRESSION),
             "-p", "bluekey*_test.py")
         execute("uv", "run", "--script", str(REGRESSION / "bluekey_usb_cards_regression.py"), "--self-test")
+        execute("uv", "run", "--script", str(REGRESSION / "bluekey_usb_web_regression.py"), "--self-test")
     elif group == "web":
         files = sorted(ROOT.glob("web/*.test.js")) + sorted(ROOT.glob("web/**/*.test.mjs"))
         execute("node", "--test", *(str(file) for file in files))
