@@ -24,6 +24,8 @@ static void program(unsigned index, const uint8_t payload[64], bool update)
         .erase = wire.erase, .ticket_flags = wire.ticket_flags,
         .config_flags = wire.config_flags, .extended_flags = wire.ext_flags
     };
+    memcpy(in.current_access_code, wire.current_access_code, sizeof(in.current_access_code));
+    if (!wire.erase) memcpy(in.new_access_code, wire.new_access_code, sizeof(in.new_access_code));
     if (!wire.erase && !update) {
         memcpy(in.scan_codes, wire.scan_codes, sizeof(in.scan_codes));
         memcpy(in.hmac_key, wire.key, 16);

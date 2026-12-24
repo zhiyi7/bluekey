@@ -16,10 +16,16 @@ from smartcard.System import readers
 from ykman.hid import list_otp_devices
 from ykman.pcsc import ScardSmartCardConnection
 from yubikit.core import ApplicationNotAvailableError, TRANSPORT
-from yubikit.core.otp import OtpConnection
+from yubikit.core.otp import CommandRejectedError, OtpConnection
 from yubikit.management import CAPABILITY, DeviceConfig, ManagementSession
 from yubikit.oath import OathSession
-from yubikit.yubiotp import HmacSha1SlotConfiguration, SLOT, UpdateConfiguration, YubiOtpSession
+from yubikit.yubiotp import (
+    HmacSha1SlotConfiguration,
+    SLOT,
+    StaticPasswordSlotConfiguration,
+    UpdateConfiguration,
+    YubiOtpSession,
+)
 
 from bluekey_shared.usb_identity import load_usb_identity
 from bluekey_usb_fido_regression import BLUEKEY_AAGUID, require
@@ -106,8 +112,29 @@ def check_otp_update(serial):
         before = otp.get_config_state()
         require(not any(before.is_configured(slot) for slot in slots), "Both fixture slots must be empty")
         key = os.urandom(20)
+        replaced_key = os.urandom(20)
         challenge = b"BlueKey update check"
         digest = hmac.new(key, challenge, sha1).digest()
+        replaced_digest = hmac.new(replaced_key, challenge, sha1).digest()
+        code = b"111111"
+        rotated = b"222222"
+
+        def rejected(operation, *args, **kwargs):
+            try:
+                operation(*args, **kwargs)
+            except CommandRejectedError:
+                return
+            raise AssertionError(f"Protected slot accepted {operation.__name__}")
+
+        def cleanup_slot(slot):
+            for current in (None, code, rotated):
+                try:
+                    otp.delete_slot(slot, cur_acc_code=current)
+                    return
+                except CommandRejectedError:
+                    continue
+            raise AssertionError(f"Could not delete protected slot {slot}")
+
         try:
             otp.put_configuration(SLOT.TWO, HmacSha1SlotConfiguration(key))
             require(hmac.compare_digest(otp.calculate_hmac_sha1(SLOT.TWO, challenge), digest),
@@ -121,13 +148,48 @@ def check_otp_update(serial):
             otp.update_configuration(SLOT.ONE, UpdateConfiguration())
             require(hmac.compare_digest(otp.calculate_hmac_sha1(SLOT.ONE, challenge), digest),
                     "Property-only update must preserve the HMAC")
+            otp.update_configuration(SLOT.ONE, UpdateConfiguration(), acc_code=code)
+            rejected(otp.swap_slots)
+            for current in (None, b"111110"):
+                rejected(otp.put_configuration, SLOT.ONE, HmacSha1SlotConfiguration(os.urandom(20)),
+                         cur_acc_code=current)
+                rejected(otp.update_configuration, SLOT.ONE, UpdateConfiguration(), cur_acc_code=current)
+                rejected(otp.delete_slot, SLOT.ONE, cur_acc_code=current)
+            require(hmac.compare_digest(otp.calculate_hmac_sha1(SLOT.ONE, challenge), digest),
+                    "Protected credential must still work after rejected changes")
+            otp.update_configuration(SLOT.ONE, UpdateConfiguration(), acc_code=rotated, cur_acc_code=code)
+            rejected(otp.put_configuration, SLOT.ONE, HmacSha1SlotConfiguration(os.urandom(20)),
+                     cur_acc_code=code)
+            rejected(otp.update_configuration, SLOT.ONE, UpdateConfiguration(), cur_acc_code=code)
+            rejected(otp.delete_slot, SLOT.ONE, cur_acc_code=code)
+            require(hmac.compare_digest(otp.calculate_hmac_sha1(SLOT.ONE, challenge), digest),
+                    "Rotating access code must preserve the HMAC")
+            otp.put_configuration(SLOT.ONE, HmacSha1SlotConfiguration(replaced_key),
+                                  acc_code=code, cur_acc_code=rotated)
+            rejected(otp.delete_slot, SLOT.ONE, cur_acc_code=rotated)
+            require(hmac.compare_digest(otp.calculate_hmac_sha1(SLOT.ONE, challenge), replaced_digest),
+                    "Replacing protected slot must install the new HMAC")
+            otp.update_configuration(SLOT.ONE, UpdateConfiguration(), cur_acc_code=code)
+            otp.swap_slots()
+            otp.put_configuration(SLOT.TWO, HmacSha1SlotConfiguration(replaced_key), acc_code=code)
+            rejected(otp.swap_slots)
+            otp.delete_slot(SLOT.TWO, cur_acc_code=code)
+            otp.put_configuration(SLOT.TWO, StaticPasswordSlotConfiguration(b"\x04\x05\x06\x07"),
+                                  acc_code=code)
+            rejected(otp.swap_slots)
+            for current in (None, b"111110"):
+                rejected(otp.put_configuration, SLOT.TWO, StaticPasswordSlotConfiguration(b"\x08\x09"),
+                         cur_acc_code=current)
+                rejected(otp.update_configuration, SLOT.TWO, UpdateConfiguration(), cur_acc_code=current)
+                rejected(otp.delete_slot, SLOT.TWO, cur_acc_code=current)
+            otp.delete_slot(SLOT.TWO, cur_acc_code=code)
         finally:
             for slot in slots:
                 if otp.get_config_state().is_configured(slot):
-                    otp.delete_slot(slot)
+                    cleanup_slot(slot)
             require(not any(otp.get_config_state().is_configured(slot) for slot in slots),
                     "Temporary OTP configuration was not cleaned")
-    print("PASS YubiKit OTP configure/swap/update; HMAC behavior unchanged and both slots empty", flush=True)
+    print("PASS YubiKit OTP configure/swap/update and Access Code; HMAC preserved and both slots empty", flush=True)
 
 
 def main():

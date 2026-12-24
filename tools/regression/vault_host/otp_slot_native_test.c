@@ -37,6 +37,8 @@ uint16_t bluekey_settings_usb_enabled_apps(void) { apps_loaded = true; return en
 uint16_t bluekey_settings_usb_enabled_apps_cached(void) { return enabled_apps; }
 static int64_t now;
 
+int mbedtls_ct_memcmp(const void *a, const void *b, size_t n) { return memcmp(a, b, n); }
+
 void mbedtls_platform_zeroize(void *p, size_t n)
 {
     for (volatile uint8_t *bytes = p; n; --n) *bytes++ = 0;
@@ -230,6 +232,88 @@ static void test_shortcut_lock(void)
     assert(report_count == 6 && reports[4] == 6 && reports[5] == 0 && !bluekey_otp_slot_output_busy());
 }
 
+static void reload_slots(void)
+{
+    erase_pending = true;
+    usb_otp_poll(now);
+    erase_pending = false;
+    assert(!usb_otp_is_loaded());
+}
+
+static void test_access_codes(void)
+{
+    const uint8_t code[6] = {0, 2, 3, 4, 5, 6};
+    const uint8_t rotated[6] = {0, 2, 3, 4, 5, 7};
+    uint8_t config[70] = {[0] = 6, [47] = 2};
+    uint8_t update[70] = {[46] = 0x20};
+    uint8_t erase[70] = {0};
+    usb_otp_slots_state saved;
+
+    /* Simulate an existing V1 HMAC slot, then protect it through UPDATE. */
+    record[0] = 1;
+    record_length = 128;
+    reload_slots();
+    status(9, 1);
+    memcpy(update + 38, code, 6);
+    config_crc(update);
+    dispatch(BLUEKEY_USB_OTP_CMD_UPDATE1, update);
+    assert(record_length == 140 && record[0] == 2);
+    record_length = 128;
+    assert(usb_otp_slots_load(&saved) == BLUEKEY_ERR_RECORD_FORMAT_INVALID);
+    record_length = 140;
+    /* Reject a V2 record carrying an access code for an empty slot. */
+    record[134] = 1;
+    assert(usb_otp_slots_load(&saved) == BLUEKEY_ERR_RECORD_FORMAT_INVALID);
+    record[134] = 0;
+    reload_slots();
+    status(10, 1);
+    const unsigned before = writes;
+    memcpy(config + 38, code, 6);
+    config_crc(config);
+    memcpy(update + 38, rotated, 6);
+    config_crc(update);
+    for (unsigned wrong = 0; wrong < 2; ++wrong) {
+        if (wrong) {
+            memcpy(config + 52, rotated, 6);
+            memcpy(update + 52, rotated, 6);
+            memcpy(erase + 52, rotated, 6);
+        }
+        dispatch(BLUEKEY_USB_OTP_CMD_CONFIG1, config);
+        dispatch(BLUEKEY_USB_OTP_CMD_UPDATE1, update);
+        dispatch(BLUEKEY_USB_OTP_CMD_CONFIG1, erase);
+        dispatch(BLUEKEY_USB_OTP_CMD_SWAP, erase);
+        status(10, 1);
+        assert(writes == before);
+    }
+    uint8_t digest[20];
+    const uint8_t challenge[] = {0x37, 0x85};
+    assert(bluekey_otp_slot_compute_hmac(0, challenge, sizeof(challenge), digest));
+    memcpy(update + 52, code, 6);
+    fail_write = true;
+    dispatch(BLUEKEY_USB_OTP_CMD_UPDATE1, update);
+    fail_write = false;
+    status(10, 1);
+    dispatch(BLUEKEY_USB_OTP_CMD_UPDATE1, update);
+    dispatch(BLUEKEY_USB_OTP_CMD_UPDATE1, update); /* Old code no longer works. */
+    status(11, 1);
+    dispatch(BLUEKEY_USB_OTP_CMD_CONFIG1, config); /* Replace with protected static. */
+    status(12, 5);
+    assert(bluekey_otp_slot_queue_output(0));
+    bluekey_otp_slot_reset_output();
+    memset(config + 52, 0, 6);
+    dispatch(BLUEKEY_USB_OTP_CMD_CONFIG2, config);
+    memcpy(erase + 52, code, 6);
+    dispatch(BLUEKEY_USB_OTP_CMD_CONFIG1, erase);
+    reload_slots();
+    dispatch(BLUEKEY_USB_OTP_CMD_SWAP, erase);
+    status(14, 10);
+    memset(update + 38, 0, 6);
+    config_crc(update);
+    dispatch(BLUEKEY_USB_OTP_CMD_UPDATE2, update);
+    dispatch(BLUEKEY_USB_OTP_CMD_SWAP, erase);
+    status(16, 5);
+}
+
 int main(void)
 {
     uint8_t static_slot[70] = {[0] = 6, [47] = 0x02};
@@ -337,12 +421,14 @@ int main(void)
     usb_otp_slots_state persisted;
     assert(usb_otp_slots_load(&persisted) == BLUEKEY_OK && persisted.programming_sequence == 9);
     assert(persisted.slots[0].mode == 2 && !persisted.slots[1].mode);
+    test_access_codes();
     assert(usb_otp_slots_reset() == BLUEKEY_OK && usb_otp_slots_reset() == BLUEKEY_OK);
     erase_pending = true;
     usb_otp_poll(now);
     assert(!usb_otp_is_loaded() && !bluekey_usb_otp_feature_get(reply, sizeof(reply), link_attached, false, deferred));
     erase_pending = false;
     status(1, 0);
+    puts("PASS USB OTP Access Code migration, persistence, rejection, rotation, removal and swap");
     puts("PASS USB OTP Feature programming, locked-use keyboard, atomic swap and reset; YubiKit updates preserve HMAC short-input and touch policy");
     puts("PASS USB shortcut lock, single release under backpressure, stale-grant rejection and standalone OTP");
 }

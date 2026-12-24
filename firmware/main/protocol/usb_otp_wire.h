@@ -21,10 +21,11 @@ typedef struct {
     bool erase;
     uint8_t ext_flags, ticket_flags, config_flags;
     const uint8_t *scan_codes, *uid, *key;
+    const uint8_t *new_access_code, *current_access_code;
 } bluekey_usb_otp_config;
 
 /* Borrowed fields are valid while the complete command payload is retained. */
-bool bluekey_usb_otp_decode_config(const uint8_t payload[52], bool allow_erase,
+bool bluekey_usb_otp_decode_config(const uint8_t payload[64], bool allow_erase,
                                   bluekey_usb_otp_config *out);
 size_t bluekey_usb_otp_challenge_length(const uint8_t payload[64], bool short_padded);
 uint16_t bluekey_usb_otp_request_checksum(const uint8_t *data, size_t length);

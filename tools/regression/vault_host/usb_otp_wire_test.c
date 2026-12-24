@@ -50,14 +50,26 @@ int main(void)
     bluekey_usb_otp_config config;
     uint8_t payload[64] = {0};
     assert(bluekey_usb_otp_decode_config(payload, true, &config) && config.erase);
+    assert(config.current_access_code == payload + 52 && !config.new_access_code);
+    assert(!bluekey_usb_otp_decode_config(payload, false, &config));
+    static const uint8_t new_code[6] = {11, 12, 13, 14, 15, 16};
+    static const uint8_t cur_code[6] = {21, 22, 23, 24, 25, 26};
+    memcpy(payload + 52, cur_code, sizeof(cur_code));
+    assert(bluekey_usb_otp_decode_config(payload, true, &config) && config.erase);
+    assert(config.current_access_code == payload + 52 && !memcmp(config.current_access_code, cur_code, sizeof(cur_code)));
+    assert(!config.new_access_code);
     assert(!bluekey_usb_otp_decode_config(payload, false, &config));
     payload[0] = 5; payload[16] = 6; payload[22] = 7;
+    memcpy(payload + 38, new_code, sizeof(new_code));
     payload[45] = 8; payload[46] = 9; payload[47] = 10;
     const uint16_t crc = bluekey_usb_otp_response_checksum(payload, 50);
     payload[50] = (uint8_t)crc; payload[51] = (uint8_t)(crc >> 8);
     assert(bluekey_usb_otp_decode_config(payload, false, &config) && !config.erase);
     assert(config.scan_codes[0] == 5 && config.uid[0] == 6 && config.key[0] == 7 &&
            config.ext_flags == 8 && config.ticket_flags == 9 && config.config_flags == 10);
+    assert(config.new_access_code == payload + 38 && !memcmp(config.new_access_code, new_code, sizeof(new_code)));
+    assert(config.current_access_code == payload + 52 && !memcmp(config.current_access_code, cur_code, sizeof(cur_code)));
+    memset(payload + 52, 0, sizeof(cur_code));
     assert(bluekey_usb_otp_challenge_length(payload, true) == 52);
     payload[0] ^= 1;
     assert(!bluekey_usb_otp_decode_config(payload, true, &config));

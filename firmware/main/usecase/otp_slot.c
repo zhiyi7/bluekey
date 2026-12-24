@@ -8,6 +8,7 @@
 #include "hal/crypto.h"
 #include "hal/platform_runtime.h"
 #include "mbedtls/platform_util.h"
+#include "mbedtls/constant_time.h"
 
 #include <string.h>
 
@@ -87,9 +88,18 @@ bool bluekey_otp_slot_status(bool can_load, uint8_t *sequence, uint16_t *flags)
     return true;
 }
 
+static bool protected_slot(const usb_otp_slot_config *slot)
+{
+    static const uint8_t unset[sizeof(slot->access_code)];
+    return mbedtls_ct_memcmp(slot->access_code, unset, sizeof(unset)) != 0;
+}
+
 bool bluekey_otp_slot_program(unsigned index, const bluekey_otp_slot_programming *in, bool update)
 {
     if (index >= 2 || !in || !load_state()) return false;
+    const usb_otp_slot_config *current = &state.slots[index];
+    if (protected_slot(current) && mbedtls_ct_memcmp(current->access_code,
+        in->current_access_code, sizeof(current->access_code))) return false;
     if (update && (in->erase || state.slots[index].mode == SLOT_MODE_EMPTY)) return false;
     usb_otp_slots_state next = state;
     usb_otp_slot_config *slot = &next.slots[index];
@@ -97,6 +107,8 @@ bool bluekey_otp_slot_program(unsigned index, const bluekey_otp_slot_programming
         mbedtls_platform_zeroize(slot, sizeof(*slot));
         return commit_state(&next);
     }
+    if (!update) memset(slot, 0, sizeof(*slot));
+    memcpy(slot->access_code, in->new_access_code, sizeof(slot->access_code));
     if (update) {
         slot->ticket_flags = (slot->ticket_flags & ~TKTFLAG_UPDATE_MASK) |
                              (in->ticket_flags & TKTFLAG_UPDATE_MASK);
@@ -108,7 +120,6 @@ bool bluekey_otp_slot_program(unsigned index, const bluekey_otp_slot_programming
         slot->extended_flags = in->extended_flags;
         return commit_state(&next);
     }
-    memset(slot, 0, sizeof(*slot));
     slot->ticket_flags = in->ticket_flags;
     slot->config_flags = in->config_flags;
     slot->extended_flags = in->extended_flags;
@@ -132,7 +143,7 @@ bool bluekey_otp_slot_program(unsigned index, const bluekey_otp_slot_programming
 
 bool bluekey_otp_slot_swap(void)
 {
-    if (!load_state()) return false;
+    if (!load_state() || protected_slot(&state.slots[0]) || protected_slot(&state.slots[1])) return false;
     usb_otp_slots_state next = state;
     next.slots[0] = state.slots[1];
     next.slots[1] = state.slots[0];

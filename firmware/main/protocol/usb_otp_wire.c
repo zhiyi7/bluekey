@@ -15,14 +15,15 @@ uint16_t bluekey_usb_otp_request_checksum(const uint8_t *data, size_t length)
     return crc;
 }
 
-bool bluekey_usb_otp_decode_config(const uint8_t payload[52], bool allow_erase,
+bool bluekey_usb_otp_decode_config(const uint8_t payload[64], bool allow_erase,
                                   bluekey_usb_otp_config *out)
 {
     if (allow_erase) {
         bool zero = true;
         for (size_t i = 0; i < 52 && zero; ++i) zero = payload[i] == 0;
         if (zero) {
-            *out = (bluekey_usb_otp_config){.erase = true};
+            /* The current code follows the CRC-covered configuration even on delete. */
+            *out = (bluekey_usb_otp_config){.erase = true, .current_access_code = payload + 52};
             return true;
         }
     }
@@ -31,7 +32,8 @@ bool bluekey_usb_otp_decode_config(const uint8_t payload[52], bool allow_erase,
      * ext/ticket/config flags, reserved[2], and CRC[2]. */
     *out = (bluekey_usb_otp_config){
         .ext_flags = payload[45], .ticket_flags = payload[46], .config_flags = payload[47],
-        .scan_codes = payload, .uid = payload + 16, .key = payload + 22
+        .scan_codes = payload, .uid = payload + 16, .key = payload + 22,
+        .new_access_code = payload + 38, .current_access_code = payload + 52
     };
     return true;
 }

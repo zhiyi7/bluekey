@@ -11,6 +11,7 @@ typedef struct {
     bool erase;
     uint8_t ticket_flags, config_flags, extended_flags;
     uint8_t scan_codes[38], hmac_key[20];
+    uint8_t current_access_code[6], new_access_code[6];
 } bluekey_otp_slot_programming;
 
 bool bluekey_otp_slot_prepare(void);
