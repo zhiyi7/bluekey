@@ -23,6 +23,7 @@ typedef enum { BK_HASH_SHA1 = 1, BK_HASH_SHA256, BK_HASH_SHA512 } bluekey_hash;
 bluekey_result bluekey_nist_public(size_t width, const uint8_t *scalar, uint8_t *generated, uint8_t *point);
 bluekey_result bluekey_nist_use(size_t width, const uint8_t *scalar, bool agree,
     const uint8_t *input, size_t length, uint8_t *output);
+/* P-384 only. Hash the message with SHA-256 for PIV certificates or SHA-384 for FIDO ES384. */
 bluekey_result bluekey_p384_sign_message(bool certificate, const uint8_t *scalar,
     const uint8_t *message, size_t length, uint8_t *output);
 

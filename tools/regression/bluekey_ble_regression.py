@@ -645,7 +645,7 @@ class Board:
         if route == "fido":
             verify(info[2] == ["credProtect", "hmac-secret", "hmac-secret-mc"], f"{route} GetInfo extensions")
             algs = [entry["alg"] for entry in info[10]]
-            verify({-7, -8, -9, -19}.issubset(algs), f"{route} GetInfo algorithms: {info[10]!r}")
+            verify({-7, -8, -9, -19, -35}.issubset(algs), f"{route} GetInfo algorithms: {info[10]!r}")
         expected = {"rk": True, "up": True, "credMgmt": True}
         if route == "fido":
             if cached is None:

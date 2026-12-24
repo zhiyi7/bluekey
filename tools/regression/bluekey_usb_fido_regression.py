@@ -107,8 +107,8 @@ def check_ed25519_negative(ctap, pin):
     require("FIDO_2_3" in raw[1], f"Missing FIDO_2_3 in GetInfo versions: {raw[1]}")
     require("hmac-secret-mc" in raw[2], f"Missing hmac-secret-mc in GetInfo extensions: {raw[2]}")
     algs = [entry["alg"] for entry in raw[10]]
-    require({-7, -8, -9, -19}.issubset(algs),
-            f"Expected -7, -8, -9 and -19 in GetInfo algorithms: {raw[10]}")
+    require({-7, -8, -9, -19, -35}.issubset(algs),
+            f"Expected -7, -8, -9, -19 and -35 in GetInfo algorithms: {raw[10]}")
 
     protocol = PinProtocolV2()
     token = ClientPin(ctap, protocol).get_pin_token(pin, ClientPin.PERMISSION.MAKE_CREDENTIAL, RP)

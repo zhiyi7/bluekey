@@ -482,6 +482,8 @@ int main(int argc, char **argv)
             assert(!psa_import_key(&a, pub + header, point, &pk));
             checked(0x20, 0, auth ? 0x82 : 0x81, "123456", 6, 0x9000);
             checked(auth ? 0x88 : 0x2a, auth ? 0 : 0x9e, auth ? 0 : 0x9a, digest, 32, 0x6700);
+            if (width == 66)
+                checked(auth ? 0x88 : 0x2a, auth ? 0 : 0x9e, auth ? 0 : 0x9a, digest, 48, 0x6700);
             assert(checked(auth ? 0x88 : 0x2a, auth ? 0 : 0x9e, auth ? 0 : 0x9a,
                            digest, hash, 0x9000) == width * 2);
             assert(!psa_verify_hash(pk, alg, digest, hash, reply, width * 2));

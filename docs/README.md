@@ -10,6 +10,12 @@
 - [项目不变量](design/invariant.md)
 - [固件数据流与分层设计](design/bluekey%20layer%20design.md)，含记录、OATH 和恢复边界。
 
+## 客户端算法兼容性
+
+- FIDO2 的 USB 和 BLE GetInfo 均列出 ES384（COSE `-35`）。常驻和非驻留凭据均使用 P-384 公钥和 SHA-384 验签。
+- OpenPGP 的 P-384 和 P-521 均支持签名、认证（ECDSA）和解密（ECDH）。签名和认证命令接收原始摘要。P-384 接受 48 或 64 字节，P-521 仅接受 64 字节。长度不符时返回 `0x6700`。客户端可统一选用 SHA-512，或在 P-384 上选用 SHA-384。
+- [RFC 9580 §5.2.3.2](https://www.rfc-editor.org/rfc/rfc9580.html#section-5.2.3.2) 要求 OpenPGP ECDSA 签名的摘要长度在 P-384 上至少为 384 位，在 P-521 上至少为 512 位。给 SHA-256 摘要补零无法满足该要求。BlueKey 对认证命令沿用签名的长度检查。
+
 ## 构建和操作
 
 - [固件构建与 SDK 配置](design/platforms/firmware-build.md)，含[三条流水线的命令与参数快查](design/platforms/firmware-build.md#命令与参数快查)、签名和网页 USB 刷机。
