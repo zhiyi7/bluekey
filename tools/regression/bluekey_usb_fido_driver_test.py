@@ -76,6 +76,7 @@ class UsbFidoDriverTest(unittest.TestCase):
               patch.object(fido, "check_pin_cache", side_effect=lambda *_: order.append("cache")),
               patch.object(fido, "check_ed25519_touch", side_effect=lambda *_: order.append("ed25519")),
               patch.object(fido, "check_rfc9864_touch", side_effect=lambda *_: order.append("rfc9864")),
+              patch.object(fido, "check_es384_touch", side_effect=lambda *_: order.append("es384")),
               patch.object(fido, "check_u2f", side_effect=lambda *_: order.append("u2f")),
               patch.object(fido, "check_transport", side_effect=lambda *_: order.append("transport")),
               patch.object(fido, "check_selection", side_effect=lambda *_: order.append("selection")),
@@ -87,7 +88,7 @@ class UsbFidoDriverTest(unittest.TestCase):
             fido.main()
         self.assertEqual(
             order,
-            ["es256", "cache", "ed25519", "rfc9864", "u2f",
+            ["es256", "cache", "ed25519", "rfc9864", "es384", "u2f",
              "transport", "selection", "agreement", "protocols", "ppuat", "cancel", "ed25519-neg"],
         )
         device.close.assert_called_once()

@@ -269,6 +269,71 @@ def check_rfc9864_touch(ctap, pin):
           flush=True)
 
 
+def check_es384_touch(ctap, pin):
+    protocol = PinProtocolV2()
+    client = ClientPin(ctap, protocol)
+    salt_plain = token_bytes(32)
+    key_mc, secret_mc = protocol.encapsulate(ctap.client_pin(protocol.VERSION, 2)[1])
+    salt_enc_mc = protocol.encrypt(secret_mc, salt_plain)
+    hmac_mc_in = {1: key_mc, 2: salt_enc_mc, 3: protocol.authenticate(secret_mc, salt_enc_mc), 4: 2}
+
+    print("ES384 1/4: registering resident ES384 (-35) with hmac-secret-mc", flush=True)
+    registered = make_credential(ctap, pin, touch_prompt, algorithm=-35, rk=True,
+                                 extensions={"hmac-secret": True, "hmac-secret-mc": hmac_mc_in})
+    auth = registered.auth_data
+    credential = auth.credential_data
+    require(credential is not None, "Missing ES384 resident credential data")
+    cose = credential.public_key
+    require(cose[1] == 2 and cose[3] == -35 and cose[-1] == 2 and
+            len(cose[-2]) == 48 and len(cose[-3]) == 48, f"Unexpected ES384 COSE key: {cose}")
+    require(auth.extensions and auth.extensions.get("hmac-secret") is True and "hmac-secret-mc" in auth.extensions,
+            f"Missing ES384 hmac-secret-mc output: {auth.extensions}")
+    output_mc = protocol.decrypt(secret_mc, auth.extensions["hmac-secret-mc"])
+    require(len(output_mc) == 32 and any(output_mc), "Unexpected ES384 hmac-secret-mc response")
+    public_key = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP384R1(), b"\x04" + cose[-2] + cose[-3])
+    credential_id = credential.credential_id
+    try:
+        print("ES384 2/4: asserting resident ES384 (-35) with matching hmac-secret salt", flush=True)
+        key_ga, secret_ga = protocol.encapsulate(ctap.client_pin(protocol.VERSION, 2)[1])
+        salt_enc_ga = protocol.encrypt(secret_ga, salt_plain)
+        token_ga = client.get_pin_token(pin, ClientPin.PERMISSION.GET_ASSERTION, RP)
+        challenge = token_bytes(32)
+        assertion = ctap.get_assertion(
+            RP, challenge, [{"type": "public-key", "id": credential_id}],
+            extensions={"hmac-secret": {1: key_ga, 2: salt_enc_ga, 3: protocol.authenticate(secret_ga, salt_enc_ga), 4: 2}},
+            pin_uv_param=protocol.authenticate(token_ga, challenge), pin_uv_protocol=protocol.VERSION,
+            on_keepalive=touch_prompt,
+        )
+        public_key.verify(assertion.signature, assertion.auth_data + challenge, ec.ECDSA(hashes.SHA384()))
+        output_ga = protocol.decrypt(secret_ga, assertion.auth_data.extensions["hmac-secret"])
+        require(output_ga == output_mc, "ES384 GetAssertion hmac-secret did not match MakeCredential hmac-secret-mc")
+    finally:
+        token_cm = client.get_pin_token(pin, ClientPin.PERMISSION.CREDENTIAL_MGMT)
+        CredentialManagement(ctap, protocol, token_cm).delete_cred({"type": "public-key", "id": credential_id})
+        print("PASS removed only the temporary ES384 (-35) resident credential", flush=True)
+
+    print("ES384 3/4: registering non-resident ES384 (-35) credential", flush=True)
+    registered_nr = make_credential(ctap, pin, touch_prompt, algorithm=-35, rk=False)
+    credential_nr = registered_nr.auth_data.credential_data
+    require(credential_nr is not None and credential_nr.public_key[1] == 2 and
+            credential_nr.public_key[3] == -35 and credential_nr.public_key[-1] == 2 and
+            len(credential_nr.public_key[-2]) == 48 and len(credential_nr.public_key[-3]) == 48,
+            "Missing ES384 (-35) non-resident credential data")
+    public_nr = ec.EllipticCurvePublicKey.from_encoded_point(
+        ec.SECP384R1(), b"\x04" + credential_nr.public_key[-2] + credential_nr.public_key[-3])
+
+    print("ES384 4/4: asserting non-resident ES384 (-35) credential", flush=True)
+    token_ga = client.get_pin_token(pin, ClientPin.PERMISSION.GET_ASSERTION, RP)
+    challenge_nr = token_bytes(32)
+    assertion_nr = ctap.get_assertion(
+        RP, challenge_nr, [{"type": "public-key", "id": credential_nr.credential_id}],
+        pin_uv_param=protocol.authenticate(token_ga, challenge_nr), pin_uv_protocol=protocol.VERSION,
+        on_keepalive=touch_prompt,
+    )
+    public_nr.verify(assertion_nr.signature, assertion_nr.auth_data + challenge_nr, ec.ECDSA(hashes.SHA384()))
+    print("PASS ES384 (-35) resident/hmac-secret-mc and non-resident assertion verified", flush=True)
+
+
 def check_cancel(ctap, pin):
     event = Event()
 
@@ -467,16 +532,17 @@ def main():
     parser.add_argument("--pin-cache-touch", action="store_true", help="Check signed UV=0,1,0 on one USB session with four BOOT presses")
     parser.add_argument("--ed25519-touch", action="store_true", help="Check Ed25519 (-8) resident/hmac-secret-mc and non-resident credentials with four BOOT presses")
     parser.add_argument("--rfc9864-touch", action="store_true", help="Check ESP256 (-9) resident/hmac-secret-mc and Ed25519 (-19) non-resident credentials with four BOOT presses")
+    parser.add_argument("--es384-touch", action="store_true", help="Check ES384 (-35) resident/hmac-secret-mc and non-resident credentials with four BOOT presses")
     parser.add_argument("--full-touch", action="store_true",
-                        help="Run all touch checks first (ES256, PIN cache, Ed25519, RFC 9864, U2F), then all non-touch checks")
+                        help="Run all touch checks first (ES256, PIN cache, Ed25519, RFC 9864, ES384, U2F), then all non-touch checks")
     parser.add_argument("--u2f-touch", action="store_true",
                         help="Run only the U2F lifecycle; isolated board, three BOOT presses and counter changes")
     args = parser.parse_args()
     if args.u2f_touch and (args.selection_only or args.touch or args.pin_cache_touch or args.ed25519_touch or
-                           args.rfc9864_touch or args.full_touch or args.pin is not None):
+                           args.rfc9864_touch or args.es384_touch or args.full_touch or args.pin is not None):
         parser.error("--u2f-touch runs independently of CTAP2 tests")
     if args.selection_only and (args.touch or args.pin_cache_touch or args.ed25519_touch or
-                                args.rfc9864_touch or args.full_touch):
+                                args.rfc9864_touch or args.es384_touch or args.full_touch):
         parser.error("--selection-only cannot be combined with touch tests")
     from bluekey_shared.usb_identity import load_usb_identity
     identity = load_usb_identity()
@@ -506,6 +572,8 @@ def main():
             check_ed25519_touch(ctap, pin)
         if args.rfc9864_touch or args.full_touch:
             check_rfc9864_touch(ctap, pin)
+        if args.es384_touch or args.full_touch:
+            check_es384_touch(ctap, pin)
         if args.full_touch:
             check_u2f(device)
         check_transport(device, ctap)

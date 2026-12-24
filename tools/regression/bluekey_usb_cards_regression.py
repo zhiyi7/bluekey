@@ -49,6 +49,7 @@ WRITE_CASES = {
     "piv-retries": "piv",
     "openpgp-init-sign": "openpgp",
     "openpgp-25519": "openpgp",
+    "openpgp-nist": "openpgp",
     "openpgp-rsa": "openpgp",
     "openpgp-kdf": "openpgp",
     "openpgp-touch": "openpgp",
@@ -585,6 +586,108 @@ def exercise_openpgp_25519(connection, _serial):
     print("PASS OpenPGP: AUT Ed25519 & DEC X25519 generate/import/auth/ECDH, UIF 1/3/0, restored empty P-256")
 
 
+def _pgp_ec_public_point(template, width):
+    header = bytes.fromhex("7f49638661") if width == 48 else bytes.fromhex("7f498188868185")
+    point_len = width * 2 + 1
+    require(len(template) == len(header) + point_len and template.startswith(header),
+            f"Invalid OpenPGP NIST public key template (len={len(template)})")
+    return template[len(header):]
+
+
+def _pgp_ec_verify(pub_key, digest, hash_alg, raw_sig, width):
+    require(len(raw_sig) == width * 2, f"Unexpected ECDSA signature length {len(raw_sig)}; expected {width * 2}")
+    r = int.from_bytes(raw_sig[:width], "big")
+    s = int.from_bytes(raw_sig[width:], "big")
+    pub_key.verify(utils.encode_dss_signature(r, s), digest, ec.ECDSA(utils.Prehashed(hash_alg)))
+
+
+def exercise_openpgp_nist(connection, _serial):
+    proto = openpgp(connection)
+    for tag in (0xB6, 0xB8, 0xA4):
+        require_empty_openpgp(proto, tag)
+    admin_pin = getpass("OpenPGP admin PIN (existing): ").encode()
+    user_pin = getpass("OpenPGP user PIN (existing): ").encode()
+    proto.send_apdu(0, 0x20, 0, 0x83, admin_pin)
+    try:
+        curves = (
+            ("P-384", 0x22, 48, ec.SECP384R1(), ((48, hashes.SHA384()), (64, hashes.SHA512())), (32,)),
+            ("P-521", 0x23, 66, ec.SECP521R1(), ((64, hashes.SHA512()),), (32, 48)),
+        )
+        for name, oid_suffix, width, curve, good_hashes, bad_lengths in curves:
+            sig_aut_alg = bytes([0x13, 0x2B, 0x81, 0x04, 0x00, oid_suffix])
+            dec_alg = bytes([0x12, 0x2B, 0x81, 0x04, 0x00, oid_suffix])
+
+            # SIG (0xB6 / 0xC1) and AUT (0xA4 / 0xC3): generate, readback, digest length checks, sign, import
+            for slot_name, attr_tag, slot_tag, pw1_mode, cmd in (
+                ("SIG", 0xC1, 0xB6, 0x81, lambda d: proto.send_apdu(0, 0x2A, 0x9E, 0x9A, d)),
+                ("AUT", 0xC3, 0xA4, 0x82, lambda d: proto.send_apdu(0, 0x88, 0x00, 0x00, d)),
+            ):
+                proto.send_apdu(0, 0x20, 0, 0x83, admin_pin)
+                proto.send_apdu(0, 0xDA, 0, attr_tag, sig_aut_alg)
+                tpl = proto.send_apdu(0, 0x47, 0x80, 0, bytes([slot_tag, 0x00]))
+                require(proto.send_apdu(0, 0x47, 0x81, 0, bytes([slot_tag, 0x00])) == tpl,
+                        f"OpenPGP {name} {slot_name} readback mismatch")
+                pub = ec.EllipticCurvePublicKey.from_encoded_point(curve, _pgp_ec_public_point(tpl, width))
+                proto.send_apdu(0, 0x20, 0, pw1_mode, user_pin)
+                for bad_len in bad_lengths:
+                    expect_status(lambda bl=bad_len: cmd(bytes([0x5A]) * bl), 0x6700)
+                for digest_len, hash_alg in good_hashes:
+                    digest = bytes(((i + 0x11) & 0xFF) for i in range(digest_len))
+                    _pgp_ec_verify(pub, digest, hash_alg, cmd(digest), width)
+
+                sk = ec.generate_private_key(curve)
+                scalar = sk.private_numbers().private_value.to_bytes(width, "big")
+                proto.send_apdu(0, 0x20, 0, 0x83, admin_pin)
+                proto.send_apdu(0, 0xDB, 0x3F, 0xFF, build_pgp_import(slot_tag, scalar))
+                tpl_imp = proto.send_apdu(0, 0x47, 0x81, 0, bytes([slot_tag, 0x00]))
+                expected_point = sk.public_key().public_bytes(
+                    serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+                require(_pgp_ec_public_point(tpl_imp, width) == expected_point,
+                        f"OpenPGP imported {name} {slot_name} public key mismatch")
+                proto.send_apdu(0, 0x20, 0, pw1_mode, user_pin)
+                digest_len, hash_alg = good_hashes[0]
+                digest = bytes(((i + 0x33) & 0xFF) for i in range(digest_len))
+                _pgp_ec_verify(sk.public_key(), digest, hash_alg, cmd(digest), width)
+
+            # DEC (0xB8 / 0xC2): generate, readback, ECDH, import, ECDH
+            proto.send_apdu(0, 0x20, 0, 0x83, admin_pin)
+            proto.send_apdu(0, 0xDA, 0, 0xC2, dec_alg)
+            tpl_dec = proto.send_apdu(0, 0x47, 0x80, 0, b"\xb8\x00")
+            require(proto.send_apdu(0, 0x47, 0x81, 0, b"\xb8\x00") == tpl_dec,
+                    f"OpenPGP {name} DEC readback mismatch")
+            pub_dec = ec.EllipticCurvePublicKey.from_encoded_point(curve, _pgp_ec_public_point(tpl_dec, width))
+            peer1 = ec.generate_private_key(curve)
+            peer1_pt = peer1.public_key().public_bytes(
+                serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+            proto.send_apdu(0, 0x20, 0, 0x82, user_pin)
+            shared1 = proto.send_apdu(0, 0x2A, 0x80, 0x86, ber_tlv(0xA6, ber_tlv(0x7F49, ber_tlv(0x86, peer1_pt))))
+            require(shared1 == peer1.exchange(ec.ECDH(), pub_dec), f"OpenPGP {name} DEC ECDH mismatch")
+
+            sk_dec = ec.generate_private_key(curve)
+            scalar_dec = sk_dec.private_numbers().private_value.to_bytes(width, "big")
+            proto.send_apdu(0, 0x20, 0, 0x83, admin_pin)
+            proto.send_apdu(0, 0xDB, 0x3F, 0xFF, build_pgp_import(0xB8, scalar_dec))
+            tpl_dec_imp = proto.send_apdu(0, 0x47, 0x81, 0, b"\xb8\x00")
+            expected_dec_pt = sk_dec.public_key().public_bytes(
+                serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+            require(_pgp_ec_public_point(tpl_dec_imp, width) == expected_dec_pt,
+                    f"OpenPGP imported {name} DEC public key mismatch")
+            peer2 = ec.generate_private_key(curve)
+            peer2_pt = peer2.public_key().public_bytes(
+                serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+            proto.send_apdu(0, 0x20, 0, 0x82, user_pin)
+            shared2 = proto.send_apdu(0, 0x2A, 0x80, 0x86, ber_tlv(0xA6, ber_tlv(0x7F49, ber_tlv(0x86, peer2_pt))))
+            require(shared2 == peer2.exchange(ec.ECDH(), sk_dec.public_key()),
+                    f"OpenPGP imported {name} DEC ECDH mismatch")
+    finally:
+        proto.select(PGP_AID)
+        proto.send_apdu(0, 0x20, 0, 0x83, admin_pin)
+        proto.send_apdu(0, 0xDA, 0, 0xC1, PGP_P256_SIG_AUT_ALG)
+        proto.send_apdu(0, 0xDA, 0, 0xC2, PGP_P256_DEC_ALG)
+        proto.send_apdu(0, 0xDA, 0, 0xC3, PGP_P256_SIG_AUT_ALG)
+    print("PASS OpenPGP: P-384 & P-521 SIG/AUT/DEC generate/import/sign/ECDH & digest-length checks, restored empty P-256")
+
+
 def exercise_openpgp_rsa(connection, _serial):
     proto = openpgp(connection)
     for tag in (0xB6, 0xB8, 0xA4):
@@ -786,6 +889,7 @@ EXERCISES = {
     "piv-retries": exercise_piv_retries,
     "openpgp-init-sign": lambda conn, _serial: exercise_openpgp(conn),
     "openpgp-25519": exercise_openpgp_25519,
+    "openpgp-nist": exercise_openpgp_nist,
     "openpgp-rsa": exercise_openpgp_rsa,
     "openpgp-kdf": exercise_openpgp_kdf,
     "openpgp-touch": exercise_openpgp_touch,
