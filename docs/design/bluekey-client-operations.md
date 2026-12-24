@@ -13,7 +13,7 @@
 内置的 `web/flash` 刷机页已移除。线上管理页与刷机工具共用同一个 Cloudflare Worker 入口（`https://bluekey-flasher.zhiyi-25c.workers.dev`）：
 
 - 入口页：`/`（含「进入管理」与「Web Flasher」两个入口按钮）
-- 蓝牙管理页：`/manage/`（[BlueKey Web Manager](https://bluekey-flasher.zhiyi-25c.workers.dev/manage/)），由 `bluekey-web-flasher` 的 GitHub Actions 在 `web/**` 更新并推送到 `main` 时通过 `repository_dispatch` 自动拉取并部署，不在刷机仓库提交重复副本
+- 网页管理页（蓝牙 / USB）：`/manage/`（[BlueKey Web Manager](https://bluekey-flasher.zhiyi-25c.workers.dev/manage/)），由 `bluekey-web-flasher` 的 GitHub Actions 在 `web/**` 更新并推送到 `main` 时通过 `repository_dispatch` 自动拉取并部署，不在刷机仓库提交重复副本
 - 在线刷机页：`/flash/`（[BlueKey Web Flasher](https://bluekey-flasher.zhiyi-25c.workers.dev/flash/)）
 
 管理页支持中英双语，默认按浏览器语言显示，可通过右上角按钮切换并记忆在 `localStorage["bluekey.lang"]`（与入口页及刷机页共用）。
@@ -24,7 +24,12 @@
 python3 -B web/server.py
 ```
 
-在 Chrome 打开 [本机 BlueKey 管理页](http://127.0.0.1:8766/)。快速短按 BOOT 五次打开管理窗口，收到设备提示后点「连接设备」，选择设备并按页面提示输入 PIN。网页换 PIN 成功后，板端自动开启新的 60 秒管理窗口，页面返回 PIN 输入界面。输入新 PIN 并短按确认后重新登录。S3 的按键和灯效见[板级操作手册](platforms/esp32-s3/README.md)。已有服务时通过 `lsof -nP -iTCP:8766 -sTCP:LISTEN` 查到它，保存网页文件后刷新即可。修改 `web/server.py` 时才需要重启服务，可在原终端按 `Ctrl+C` 后重新执行启动命令。
+在桌面版 Chrome 或 Edge 打开 [本机 BlueKey 管理页](http://127.0.0.1:8766/)。快速短按 BOOT 五次打开管理窗口（60 秒），灯闪后点击「进入管理」，选择对应通道并按页面提示输入 PIN：
+
+- **蓝牙连接（Web Bluetooth，仅 ESP32-S3）**：使用 `carrier=1`。若蓝牙已关闭，五击会自动开启蓝牙并打开管理窗口；期间再长按 BOOT 5 秒可关闭蓝牙。
+- **USB 连接（WebHID，支持 ESP32-S3 与 RP2350）**：使用 `carrier=2`。五击后 USB 暂时重新枚举为独立的 `BlueKey Management`（`0x1209:0x0004`），在浏览器弹窗中选择该设备即可连接。管理期间标准 USB 功能（FIDO、CCID、OTP）暂停；退出、锁定、断开连接或空闲/窗口超时（60 秒）后自动恢复日常 USB 配置。USB 通道不提供蓝牙键盘绑定或专用客户端中继。
+
+**锁定与换 PIN**：蓝牙管理锁定后保留连接，重新五击 BOOT 并输入 PIN 解锁；USB 管理锁定后会主动断开并恢复日常 USB 功能，再次管理需重新五击 BOOT。网页换 PIN 成功后，板端自动开启新的 60 秒管理窗口，页面返回 PIN 输入界面；输入新 PIN 并短按确认后重新登录。S3 的按键和灯效见[板级操作手册](platforms/esp32-s3/README.md)，RP2350 见[RP2350 手册](platforms/rp2350/bluekey-production-protection-design.md)。已有服务时通过 `lsof -nP -iTCP:8766 -sTCP:LISTEN` 查到它，保存网页文件后刷新即可。修改 `web/server.py` 时才需要重启服务，可在原终端按 `Ctrl+C` 后重新执行启动命令。
 
 **验证码**：Web 与 USB Yubico 客户端使用同一份 TOTP，各自可以独立解锁；网页计算验证码不返回种子。
 
@@ -38,7 +43,7 @@ python3 -B web/server.py
 
 **删除通行密钥**需要两次确认，删除后不可撤销。
 
-- 页面还是旧版本时，在该管理页用 `⌘⇧R` 强制刷新。只有选错板子时才需要去 Chrome 的该站点权限撤销蓝牙设备授权，或在该页面开发者工具的 Application → Local Storage 删除 `bluekey.bluetoothDeviceId` 后刷新并重新选板。站点需保持 `http://127.0.0.1:8766/`，换成 `localhost` 会使用另一套站点授权。
+- 页面还是旧版本时，在该管理页用 `⌘⇧R` 强制刷新。蓝牙连接选错板子时，去 Chrome 的该站点权限撤销蓝牙设备授权，或在该页面开发者工具的 Application → Local Storage 删除 `bluekey.bluetoothDeviceId` 后刷新并重新选板。USB 连接需使用数据线与桌面版 Chrome／Edge，在弹窗中选择 `BlueKey Management`；若提示管理窗口已关闭或请求被拒，重新五击 BOOT 再连接。站点需保持 `http://127.0.0.1:8766/`，换成 `localhost` 会使用另一套站点授权。
 
 ### 数据备份与恢复
 

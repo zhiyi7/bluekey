@@ -30,7 +30,7 @@ export class UsbBoard extends Board {
             if (event.reportId || data.byteLength !== 64) return;
             const n = data.getUint8(0);
             if (n === CLOSED) {
-                const error = Error(t("请先快速五击 BOOT 或 BOOTSEL 打开管理窗口", "Press BOOT or BOOTSEL five times quickly to open the management window first"));
+                const error = Error(t("请先快速五击 BOOT 打开管理窗口", "Press BOOT five times quickly to open the management window first"));
                 error.name = "ManagementWindowClosed";
                 this.ack?.reject(error);
             } else if (n === this.ack?.code) {

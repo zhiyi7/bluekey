@@ -21,7 +21,7 @@
 - [固件构建与 SDK 配置](design/platforms/firmware-build.md)，含[三条流水线的命令与参数快查](design/platforms/firmware-build.md#命令与参数快查)、签名和网页 USB 刷机。
 - [ESP32 Flash 布局](design/platforms/esp32-flash-layout.md)
 - [ESP32-S3](design/platforms/esp32-s3/README.md) · [RP2350-Zero](design/platforms/rp2350/bluekey-production-protection-design.md)
-- [Web 客户端](design/bluekey-client-operations.md)
+- [Web 客户端（蓝牙 / USB）](design/bluekey-client-operations.md)
 
 ## S3 双栈回归入口
 

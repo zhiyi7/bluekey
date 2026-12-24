@@ -15,7 +15,7 @@ Turn a common development board into a pocket security key: plug it into USB for
 
 Open the **[BlueKey Web Portal](https://bluekey-flasher.zhiyi-25c.workers.dev)** (Chrome / Edge or another Chromium-based browser recommended) to jump straight into either tool:
 
-- **[Web Manager (Bluetooth)](https://bluekey-flasher.zhiyi-25c.workers.dev/manage/)**: Connect to an ESP32-S3 over Web Bluetooth to manage passkeys, TOTP codes, logins, cards, secure notes, shortcuts, LED effects, PIN settings, and encrypted backups (bilingual EN / 中文).
+- **[Web Manager (Bluetooth / USB)](https://bluekey-flasher.zhiyi-25c.workers.dev/manage/)**: Press `BOOT` five times quickly to open the management window, then connect over Web Bluetooth (ESP32-S3) or WebHID USB (`BlueKey Management`, ESP32-S3 and RP2350-Zero) to manage passkeys, TOTP codes, logins, cards, secure notes, shortcuts (BLE), LED effects, PIN settings, and encrypted backups (bilingual EN / 中文).
 - **[Web Flasher (USB)](https://bluekey-flasher.zhiyi-25c.workers.dev/flash/)**: Flash firmware directly from your browser without installing a build toolchain:
 
 1. Pick your board and flash size: **ESP32-S3 SuperMini (4 MiB / 8 MiB)** or **RP2350-Zero (2 MiB / 4 MiB)**.
@@ -64,6 +64,7 @@ Open the **[BlueKey Web Portal](https://bluekey-flasher.zhiyi-25c.workers.dev)**
 | OATH one-time codes (TOTP) | USB | USB | USB |
 | PIV & OpenPGP smart cards | USB CCID | USB CCID | USB CCID |
 | Dual USB OTP slots | Static password & challenge-response | Static password & HMAC challenge-response | Static password & HMAC challenge-response |
+| Web management | N/A (desktop / CLI tools) | Bluetooth (Web Bluetooth) & USB (WebHID) | USB (WebHID) |
 | Touch confirmation | Built-in metal contact | Touch electrode supported (or `BOOT` button) | Built-in `BOOT` button |
 | NFC | No | No | No |
 | Hardware root & boot lock | Dedicated secure element | Recommended: eFuse HMAC + Secure Boot + JTAG disable | Recommended: OTP page + Secure Boot + SWD disable |

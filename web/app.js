@@ -301,10 +301,10 @@ function render() {
     $("#disconnect").hidden = !connected;
     $(".brand-sub").textContent = connected
         ? t("本机管理台", "Local Manager")
-        : t("无线安全密钥", "Wireless Security Key");
+        : t("硬件安全密钥", "Hardware Security Key");
     document.title = connected
         ? t("BlueKey 管理", "BlueKey Manager")
-        : t("BlueKey · 无线安全密钥", "BlueKey · Wireless Security Key");
+        : t("BlueKey · 硬件安全密钥", "BlueKey · Hardware Security Key");
     setDevice(deviceStatusLabel(), connected ? (unlocked ? "online" : "locked") : deviceState);
     const firstSetup = board?.vaultPhase === 3;
     const unavailable = board?.vaultPhase === 4;
@@ -1182,8 +1182,8 @@ async function connectDevice(usb) {
         cancelBoardConfirmation();
         disconnected();
         status(expectedResetMessage || t(
-            "连接已断开。请重新五击 BOOT 或 BOOTSEL，再连接设备。",
-            "Disconnected. Press BOOT or BOOTSEL five times and reconnect."
+            "连接已断开。请重新五击 BOOT，再连接设备。",
+            "Disconnected. Press BOOT five times and reconnect."
         ));
     };
     current.onManagementSessionEnded = () => {
@@ -1216,8 +1216,8 @@ async function connectDevice(usb) {
             catch (error) {
                 if (error.code !== 0xe2) throw error;
                 status(t(
-                    "已连接。请五击 BOOT 或 BOOTSEL 打开管理窗口。",
-                    "Connected. Press BOOT or BOOTSEL 5 times to open the management window. "
+                    "已连接。请五击 BOOT 打开管理窗口。",
+                    "Connected. Press BOOT 5 times to open the management window. "
                 ) + pinPrompt(current));
                 return;
             }
@@ -1228,12 +1228,12 @@ async function connectDevice(usb) {
         if (current === board) disconnected();
         else setDevice(t("尚未连接", "Not connected"), "offline");
         if (usb && error.name === "NotFoundError") {
-            throw Error(t("未选择设备。请用数据线连接，五击 BOOT 或 BOOTSEL 后选择 BlueKey Management。", "No device selected. Connect a data cable, press BOOT or BOOTSEL five times, then select BlueKey Management."));
+            throw Error(t("未选择设备。请用数据线连接，五击 BOOT 后选择 BlueKey Management。", "No device selected. Connect a data cable, press BOOT five times, then select BlueKey Management."));
         }
         if (error.name === "NotFoundError") {
             throw Error(t(
-                "没有选到 BlueKey。请快速五击 BOOT，指示灯闪烁时再点「连接设备」。",
-                "No BlueKey selected. Press BOOT 5 times quickly and click “Connect BlueKey” while the LED blinks."
+                "没有选到 BlueKey。请快速五击 BOOT，指示灯闪烁时再选择蓝牙连接。",
+                "No BlueKey selected. Press BOOT 5 times quickly and select Bluetooth while the LED blinks."
             ));
         }
         if (current.device) {
@@ -1241,7 +1241,7 @@ async function connectDevice(usb) {
             const stagePrefix = current.connectionStage
                 ? (isEnglish() ? `${current.connectionStage} failed. ` : `${current.connectionStage}失败。 `)
                 : "";
-            throw Error(stagePrefix + error.message + t("。再次点击「连接设备」可重新选择。", " Click “Connect BlueKey” again to pick a device."), { cause: error });
+            throw Error(stagePrefix + error.message + t("。再次点击连接按钮可重新选择。", " Click the connect button again to pick a device."), { cause: error });
         }
         throw error;
     }

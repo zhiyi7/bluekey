@@ -17,8 +17,8 @@ function promptDefaults() {
     return {
         title: t("请短按 BlueKey 上确认键以确认操作", "Short-press the confirm button on BlueKey"),
         description: t(
-            "按 BlueKey 上的 BOOT 或 BOOTSEL 键；如果你设置过主按键，也可以按它。必须由你在设备上按键，网页无法代替。",
-            "Press BOOT or BOOTSEL on BlueKey, or your configured main button. Physical confirmation is required and cannot be done from the browser."
+            "按 BlueKey 上的 BOOT 键；如果你设置过主按键，也可以按它。必须由你在设备上按键，网页无法代替。",
+            "Press BOOT on BlueKey, or your configured main button. Physical confirmation is required and cannot be done from the browser."
         ),
         cancel: t("取消", "Cancel"),
     };

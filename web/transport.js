@@ -306,7 +306,7 @@ export class Board {
     async connect(select = true) {
         this.clearManagementIdentity();
         const bluetooth = navigator.bluetooth;
-        if (!bluetooth) throw Error(t("请在支持 Web Bluetooth 的 Chrome 或 Edge 中打开本机管理页", "Open this page in Chrome or Edge with Web Bluetooth support"));
+        if (!bluetooth) throw Error(t("请在支持 Web Bluetooth 的桌面版 Chrome 或 Edge 中使用蓝牙连接，或改用 USB 连接", "Use desktop Chrome or Edge with Web Bluetooth support, or connect over USB"));
         if (select && !this.device) {
             const permitted = await bluetooth.getDevices?.().catch(() => []) ?? [];
             const savedId = localStorage.getItem(savedDeviceKey);

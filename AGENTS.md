@@ -2,8 +2,8 @@
 
 BlueKey is a hardware security key and password manager targeting **YubiKey 5C / 5.8 compatibility** on **ESP32-S3** (recommended, with touch support) and **RP2350** boards.
 
-- **USB**: Standard security key workflows including FIDO2 / WebAuthn passkeys, U2F, OATH TOTP codes, PIV, OpenPGP, and dual USB OTP slots, plus compatible Yubico Authenticator / `ykman` management capabilities depending on the enabled applications and hardware tests.
-- **Bluetooth (BLE)**: Direct BLE FIDO2 passkey authentication on **Windows** (macOS uses USB only), plus the optional BlueKey web management interface for vault records and encrypted backup/restore. Private BLE management features are not exposed through Yubico clients.
+- **USB**: Standard security key workflows including FIDO2 / WebAuthn passkeys, U2F, OATH TOTP codes, PIV, OpenPGP, and dual USB OTP slots, compatible Yubico Authenticator / `ykman` management capabilities depending on enabled applications and hardware tests, plus five-press USB Web Management (WebHID, temporarily re-enumerating as `BlueKey Management`, `0x1209:0x0004`) for vault records and encrypted backup/restore.
+- **Bluetooth (BLE)**: Direct BLE FIDO2 passkey authentication on **Windows** (macOS uses USB only), plus the optional BlueKey web management interface over Web Bluetooth (sharing the same private protocol as USB Web Management). Private management features are not exposed through Yubico clients.
 - **Dual-stack boards**: Share a single business implementation across USB and BLE rather than duplicating logic per transport or client. See [firmware layer design](docs/design/bluekey%20layer%20design.md).
 
 ## Documentation Entry Points
