@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 
 const REQUIRED_ATTRS = [
-    ['autocomplete', 'new-password'],
+    ['autocomplete', 'off'],
     ['data-1p-ignore', 'true'],
     ['data-lpignore', 'true'],
     ['data-bwignore', 'true'],
@@ -27,7 +27,8 @@ test("every password input in index.html disables password manager autofill and 
 test("app.js and items.js apply consistent autofill-ignore attributes", () => {
     for (const file of ["./app.js", "./items.js"]) {
         const source = fs.readFileSync(new URL(file, import.meta.url), "utf8");
-        assert.match(source, /autocomplete = "new-password"/, `${file} must set autocomplete="new-password"`);
+        assert.match(source, /setAttribute\("autocomplete", "off"\)/, `${file} must set autocomplete="off"`);
+        assert.doesNotMatch(source, /autocomplete\s*=\s*"new-password"/, `${file} must not set autocomplete="new-password"`);
         for (const [name, value] of REQUIRED_ATTRS.slice(1)) {
             assert.match(source, new RegExp(`setAttribute\\("${name}", "${value}"\\)`), `${file} missing ${name}`);
         }

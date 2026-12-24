@@ -100,8 +100,7 @@ function canonicalMap(map) {
 
 function disableAutofill(node) {
     if (!node) return node;
-    if (node.tagName === "INPUT" && node.type === "password") node.autocomplete = "new-password";
-    else node.setAttribute("autocomplete", "off");
+    node.setAttribute("autocomplete", "off");
     node.setAttribute("data-1p-ignore", "true");
     node.setAttribute("data-lpignore", "true");
     node.setAttribute("data-bwignore", "true");

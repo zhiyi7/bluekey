@@ -3084,8 +3084,7 @@ onLocaleChange(() => {
 /* ---------- start ---------- */
 
 for (const control of $$("form, input, select, textarea")) {
-    if (control.tagName === "INPUT" && control.type === "password") control.autocomplete = "new-password";
-    else if (!control.hasAttribute("autocomplete")) control.setAttribute("autocomplete", "off");
+    control.setAttribute("autocomplete", "off");
     control.setAttribute("data-1p-ignore", "true");
     control.setAttribute("data-lpignore", "true");
     control.setAttribute("data-bwignore", "true");
