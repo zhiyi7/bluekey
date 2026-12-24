@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["bleak>=1,<3", "cbor2>=5,<7", "cryptography>=44,<49", "pyserial>=3.5,<4"]
+# dependencies = ["bleak>=1,<3", "cbor2>=5,<7", "cryptography>=44,<49", "fido2>=2,<3", "pyserial>=3.5,<4"]
 # ///
 """Host-only checks for current BlueKey test entry points; no device access."""
 
@@ -9,10 +9,12 @@ import asyncio
 import contextlib
 import io
 import hashlib
+import hmac
+from pathlib import Path
 import sys
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, call, patch
 
 import bluekey_ble_regression as ble
 import bluekey_items_ble_regression as items
@@ -120,7 +122,119 @@ class DiscoveryTests(unittest.TestCase):
             self.assertEqual(asyncio.run(ble.discover_existing_peer("BlueKey")).address, "connected-1")
 
 
+class LargeBlobFixtureTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        from bluekey_usb_fido_regression import BLUEKEY_AAGUID
+        from fido2.ctap2.pin import ClientPin
+
+        self.enterContext(patch.object(sys, "path", [str(Path(__file__).resolve().parents[1]), *sys.path]))
+        from bluekey_shared.usb_identity import load_usb_identity
+
+        identity = load_usb_identity()
+        self.target = SimpleNamespace(vid=identity.vid, pid=identity.pid_fido_ccid,
+                                      serial_number="12345678", path=b"fixture")
+        self.descriptors = self.enterContext(patch("fido2.hid.list_descriptors", return_value=[self.target]))
+        self.open_device = self.enterContext(patch("fido2.hid.open_device"))
+        self.ctap = self.enterContext(patch("fido2.ctap2.Ctap2")).return_value
+        self.ctap.info.aaguid = BLUEKEY_AAGUID
+        self.key = {1: 2, 3: -25, -1: 1, -2: b"x" * 32, -3: b"y" * 32}
+        self.ctap.client_pin.return_value = {1: self.key}
+        self.board = SimpleNamespace(command=AsyncMock(return_value={1: self.key}))
+        self.token = bytes(range(32))
+        self.get_token = self.enterContext(patch.object(ClientPin, "get_pin_token", return_value=self.token))
+
+    async def provision(self):
+        return await ble.usb_large_blob(self.board, self.target.serial_number, provision=True)
+
+    async def test_requires_unique_matching_descriptor(self):
+        for changes in ({"vid": -1}, {"pid": -1}, {"serial_number": "87654321"}, {}):
+            other = SimpleNamespace(**{**vars(self.target), **changes})
+            self.descriptors.return_value = [other] if changes else [self.target, other]
+            with self.subTest(changes=changes), self.assertRaisesRegex(AssertionError, "Expected one USB"):
+                await self.provision()
+        self.open_device.assert_not_called()
+
+    async def test_wrong_aaguid_or_peer_stops_before_pin_or_blob_access(self):
+        original = self.ctap.info.aaguid
+        self.ctap.info.aaguid = bytes(16)
+        with self.assertRaisesRegex(AssertionError, "must be BlueKey"):
+            await self.provision()
+        self.ctap.info.aaguid = original
+        self.ctap.client_pin.return_value = {1: {**self.key, -2: b"z" * 32}}
+        with self.assertRaisesRegex(AssertionError, "same BlueKey"):
+            await self.provision()
+        self.get_token.assert_not_called()
+        self.ctap.send_cbor.assert_not_called()
+        self.assertEqual(self.open_device.return_value.close.call_count, 2)
+
+    async def test_nonempty_array_is_never_overwritten(self):
+        self.ctap.send_cbor.return_value = {1: ble.make_large_blob_array()}
+        with self.assertRaisesRegex(AssertionError, "nonempty"):
+            await self.provision()
+        self.ctap.send_cbor.assert_called_once_with(12, {1: 256, 3: 0})
+        self.get_token.assert_not_called()
+        self.open_device.return_value.close.assert_called_once()
+
+    async def test_provision_checks_chunks_and_readback_on_same_handle(self):
+        from fido2.ctap2.pin import ClientPin
+
+        data = ble.make_large_blob_array()
+        writes = []
+        for offset in range(0, len(data), 64):
+            chunk = data[offset:offset + 64]
+            message = b"\xff" * 32 + b"\x0c\x00" + offset.to_bytes(4, "little") + hashlib.sha256(chunk).digest()
+            args = {2: chunk, 3: offset, 5: hmac.digest(self.token, message, "sha256"), 6: 2}
+            if not offset:
+                args[4] = len(data)
+            writes.append(call(12, args))
+        self.ctap.send_cbor.side_effect = [{1: ble.EMPTY_LARGE_BLOB}, *({} for _ in writes), {1: data}]
+        with patch.object(ble, "make_large_blob_array", return_value=data):
+            self.assertEqual(await self.provision(), data)
+        self.board.command.assert_awaited_once_with("fido", 6, {1: 2, 2: 2})
+        self.ctap.client_pin.assert_called_once_with(2, 2)
+        self.get_token.assert_called_once_with("1111", ClientPin.PERMISSION.LARGE_BLOB_WRITE)
+        read = call(12, {1: 256, 3: 0})
+        self.assertEqual(self.ctap.send_cbor.call_args_list, [read, *writes, read])
+        self.open_device.assert_called_once_with(self.target.path)
+        self.open_device.return_value.close.assert_called_once()
+
+    async def test_exact_chunk_boundary_and_reboot_log(self):
+        data = bytes(range(256)) * 2
+        self.ctap.send_cbor.side_effect = [{1: data[:256]}, {1: data[256:]}, {1: b""}]
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            await ble.verify_reboot_blob(self.board, self.target.serial_number, data)
+        self.assertIn("largeBlobs", output.getvalue())
+        self.assertEqual(self.ctap.send_cbor.call_args_list,
+                         [call(12, {1: 256, 3: offset}) for offset in (0, 256, 512)])
+        self.get_token.assert_not_called()
+
+    async def test_bad_reboot_readback_never_logs_success(self):
+        self.ctap.send_cbor.return_value = {1: ble.EMPTY_LARGE_BLOB}
+        with contextlib.redirect_stdout(io.StringIO()) as output, self.assertRaisesRegex(AssertionError, "persists"):
+            await ble.verify_reboot_blob(self.board, self.target.serial_number, ble.make_large_blob_array())
+        self.assertNotIn("PASS", output.getvalue())
+
+    async def test_no_usb_skips_provision_and_reboot_log(self):
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            blob = await ble.usb_large_blob(self.board, None, provision=True)
+            await ble.verify_reboot_blob(self.board, None, blob)
+        self.assertIsNone(blob)
+        self.assertNotIn("largeBlobs", output.getvalue())
+        self.board.command.assert_not_awaited()
+        self.descriptors.assert_not_called()
+
+
 class BleContractTests(unittest.TestCase):
+    def test_shortcut_bindings_and_rejected_gap(self):
+        for full, slots in ((False, (1, 2)), (True, (0, 1, 2, 12))):
+            with self.subTest(full=full):
+                write = AsyncMock(side_effect=[None] * len(slots) + [ble.StatusError(2)])
+                board = SimpleNamespace(management_call=write)
+                self.assertEqual(asyncio.run(ble.exercise_shortcuts(board, full)), slots)
+                self.assertEqual(write.await_args_list,
+                                 [call(9, {2: slot, 3: "regression shortcut"}) for slot in slots] +
+                                 [call(9, {2: 3, 3: "out of range"})])
+
     def test_totp_view_open_without_and_with_password(self):
         board = ble.Board(SimpleNamespace(), ble.ManualButtons(input_fn=lambda _: ""))
         board.identity_token = b"i" * 16
@@ -300,6 +414,12 @@ class BleContractTests(unittest.TestCase):
         board.management_call = fake_management_call
         header, _, key, frames, _ = asyncio.run(board.export_vault(4))
         self.assertEqual(ble.backup_entries(header, key, frames), [(3, [shortcut_id, 0, "fixture"], 2)])
+        blob = ble.make_large_blob_array(24)
+        payloads[:] = [b"\x07\x01\x00" + blob[:10], b"\x07\x02\x00" + blob[10:], b"\x03\x03\x00" + logical]
+        header, _, key, frames, _ = asyncio.run(board.export_vault(4))
+        self.assertEqual(ble.backup_entries(header, key, frames),
+                         [(7, blob, 2), (3, [shortcut_id, 0, "fixture"], 3)])
+        payloads[:] = [b"\x03\x01\x00" + logical[:5], b"\x03\x02\x00" + logical[5:]]
         payloads.pop()
         with self.assertRaisesRegex(AssertionError, "interrupted a logical entry"):
             asyncio.run(board.export_vault(4))

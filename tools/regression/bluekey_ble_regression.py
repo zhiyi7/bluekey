@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["bleak>=1,<3", "cbor2>=5,<7", "cryptography>=44,<49", "pyserial>=3.5,<4"]
+# dependencies = ["bleak>=1,<3", "cbor2>=5,<7", "cryptography>=44,<49", "fido2>=2,<3", "pyserial>=3.5,<4"]
 # ///
 """Run the standard FIDO and BlueKey relay protocols against the regression image."""
 
@@ -849,7 +849,12 @@ class Board:
         await self.buttons.touch()
         async with asyncio.timeout(24):
             while True:
-                status = await self.reset_call("status")
+                try:
+                    status = await self.reset_call("status")
+                except (StatusError, BleakError, asyncio.TimeoutError) as error:
+                    if isinstance(error, StatusError) and error.code != 0x36:
+                        raise
+                    break
                 if status[1] == 2 and status[2] == challenge[2]:
                     verify(status[3] == 1 and status[4] == 100 and status[5], "Clear data committed and reboot scheduled")
                     break
@@ -974,6 +979,78 @@ class Board:
                 return header, tag, key, frames, frame
             frames.append(frame)
         raise AssertionError("Missing backup terminator")
+
+
+EMPTY_LARGE_BLOB = b"\x80" + hashlib.sha256(b"\x80").digest()[:16]
+
+
+def make_large_blob_array(size=96):
+    body = cbor2.dumps([{1: os.urandom(size), 2: os.urandom(12), 3: size - 16}])
+    return body + hashlib.sha256(body).digest()[:16]
+
+
+def _read_large_blob(ctap):
+    data = bytearray()
+    while True:
+        chunk = ctap.send_cbor(0x0C, {1: 256, 3: len(data)})[1]
+        verify(isinstance(chunk, bytes) and len(chunk) <= 256 and len(data) + len(chunk) <= 1024,
+               "Bounded largeBlobs read")
+        data.extend(chunk)
+        if len(chunk) < 256:
+            return bytes(data)
+
+
+def _usb_large_blob(serial_number, ble_key, data=None):
+    from fido2.ctap2 import Ctap2
+    from fido2.ctap2.pin import ClientPin, PinProtocolV2
+    from fido2.hid import list_descriptors, open_device
+    from bluekey_usb_fido_regression import BLUEKEY_AAGUID
+
+    tools_dir = str(Path(__file__).resolve().parents[1])
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    from bluekey_shared.usb_identity import load_usb_identity
+
+    identity = load_usb_identity()
+    descriptors = [d for d in list_descriptors()
+                   if d.vid == identity.vid and d.pid in identity.ccid_product_ids and d.serial_number == serial_number]
+    verify(len(descriptors) == 1, f"Expected one USB BlueKey with serial {serial_number}")
+    dev = open_device(descriptors[0].path)
+    try:
+        ctap = Ctap2(dev)
+        verify(bytes(ctap.info.aaguid) == BLUEKEY_AAGUID, "USB fixture must be BlueKey")
+        # Both transports share the current CTAP PIN agreement key. Check it
+        # before attempting a PIN and keep this handle through readback.
+        verify(ctap.client_pin(2, 2)[1] == ble_key, "USB and BLE must select the same BlueKey")
+        current = _read_large_blob(ctap)
+        if data is None:
+            return current
+        verify(current == EMPTY_LARGE_BLOB, "Refusing to overwrite nonempty largeBlobs array")
+        protocol = PinProtocolV2()
+        token = ClientPin(ctap, protocol).get_pin_token(PIN.decode(), ClientPin.PERMISSION.LARGE_BLOB_WRITE)
+        chunk_size = 64
+        for offset in range(0, len(data), chunk_size):
+            chunk = data[offset:offset + chunk_size]
+            transcript = b"\xff" * 32 + b"\x0c\x00" + struct.pack("<I", offset) + hashlib.sha256(chunk).digest()
+            args = {2: chunk, 3: offset, 5: protocol.authenticate(token, transcript), 6: 2}
+            if offset == 0:
+                args[4] = len(data)
+            ctap.send_cbor(0x0C, args)
+        verify(_read_large_blob(ctap) == data, "Written largeBlobs array reads back over USB before backup")
+        return data
+    finally:
+        dev.close()
+
+
+async def usb_large_blob(board, serial_number, *, provision=False):
+    if serial_number is None:
+        return None
+    key = (await board.command("fido", 6, {1: 2, 2: 2}))[1]
+    verify(key.get(1) == 2 and key.get(3) == -25 and key.get(-1) == 1 and
+           all(isinstance(key.get(i), bytes) and len(key[i]) == 32 for i in (-2, -3)),
+           "Expected BLE P-256 PIN agreement key")
+    return await asyncio.to_thread(_usb_large_blob, serial_number, key, make_large_blob_array() if provision else None)
+
 
 
 def backup_entries(header, key, frames):
@@ -1176,7 +1253,15 @@ async def exercise_passkey_management(board, passkey_cap, *, pin=PIN):
                "Deleted full credential ID disappears from Web management")
 
 
-async def run_matrix(board, full, resume_passkeys):
+async def exercise_shortcuts(board, full):
+    slots = (0, 1, 2, 12) if full else (1, 2)
+    for slot in slots:
+        await board.management_call(9, {2: slot, 3: "regression shortcut"})
+    await expect(2, board.management_call(9, {2: 3, 3: "out of range"}))
+    return slots
+
+
+async def run_matrix(board, full, resume_passkeys, usb_serial=None):
     standard = await board.get_info("fido")
     relay = await board.get_info("relay")
     if "clientPin" in standard[4]:
@@ -1187,7 +1272,7 @@ async def run_matrix(board, full, resume_passkeys):
         await board.pin(0x43)
     status = await board.management_call(20)
     passkey_cap, totp_cap, shortcut_cap = status[23], status[24], status[25]
-    verify(passkey_cap > 0 and totp_cap is None and shortcut_cap == 12,
+    verify(passkey_cap > 0 and totp_cap is None and shortcut_cap == 4,
            f"Vault version and capacity: {(status.get(22), passkey_cap, totp_cap, shortcut_cap)!r}")
     verify(not any(status[key] for key in (19, 20)), "The TOTP and shortcut areas must be blank")
     print(f"BLE, encrypted management relay, CTAP GetInfo and PIN passed (limits {passkey_cap}/{totp_cap})", flush=True)
@@ -1305,21 +1390,24 @@ async def run_matrix(board, full, resume_passkeys):
     verify(len(await board.pages(18, totp_cap)) == totp_count, "Web TOTP pagination")
     await board.close_totp_view()
 
-    slots = list(range(12)) if full else [1, 2]
-    for slot in slots:
-        await board.management_call(9, {2: slot, 3: "regression shortcut"})
-    await expect(2, board.management_call(9, {2: 12, 3: "out of range"}))
+    slots = await exercise_shortcuts(board, full)
     before = await board.management_call(20)
     print(f"Vault at capacity under test: {before[18]} passkeys, {before[19]} TOTP, minimum heap {before[15]} KiB", flush=True)
-    header, tag, backup_key, frames, footer = await board.export_vault(passkey_count + totp_count + 12)
+    expected_blob = await usb_large_blob(board, usb_serial, provision=True)
+    header, tag, backup_key, frames, footer = await board.export_vault(passkey_count + totp_count + 13)
     archived = backup_entries(header, backup_key, frames)
-    verify(len(archived) == passkey_count + totp_count + len(slots),
-           "Complete portable backup contains every fixture record exactly once")
+    expected_entries = passkey_count + totp_count + len(slots) + (1 if expected_blob else 0)
+    verify(len(archived) == expected_entries and
+           (not expected_blob or [payload for kind, payload, _ in archived if kind == 7] == [expected_blob]),
+           "Complete portable backup contains every fixture record and largeBlobs array exactly once")
     actual_size = 52 + sum(len(x) + 2 for x in [*frames, footer])
     await expect(STATUS_CODE["restoreTargetNotEmpty"], board.start_restore(header, tag, backup_key))
     preserved = await board.management_call(20)
     verify(all(preserved[key] == before[key] for key in (18, 19, 20)), "Nonempty restore refusal preserves the active Vault")
     async with board.clear_and_reopen() as board:
+        if usb_serial:
+            verify(await usb_large_blob(board, usb_serial) == EMPTY_LARGE_BLOB,
+                   "Cleared board has empty largeBlobs array")
         await expect(0x33, board.start_restore(header, tag, os.urandom(32)))
         await board.start_restore(header, tag, backup_key)
         tampered = frames[0][:-1] + bytes([frames[0][-1] ^ 1])
@@ -1332,9 +1420,13 @@ async def run_matrix(board, full, resume_passkeys):
             if sequence % 256 == 0:
                 print(f"Accepted {sequence} authenticated backup frames", flush=True)
         await board.management_call(14, {2: len(frames) + 1, 3: footer})
+        if usb_serial:
+            verify(await usb_large_blob(board, usb_serial) == expected_blob,
+                   "Restored largeBlobs array matches backup")
         verify((await board.management_call(4, {2: first_totp_id, 3: TIME}))[2] == "94287082", "Restored original TOTP ID and seed")
-        verify((await board.management_call(8, {2: 1}))[1] == "regression shortcut", "Restored keyboard macro")
-        verify((await board.management_call(8, {2: 2}))[1] == "regression shortcut", "Restored BOOT triple-click macro")
+        for slot in slots:
+            verify((await board.management_call(8, {2: slot}))[1] == "regression shortcut",
+                   f"Restored shortcut binding {slot}")
         print(f"Password backup, independent AES-GCM verification, full restore and tamper rejection passed ({actual_size:,} bytes)", flush=True)
 
         await board.pin(6, TEST_RP, 3)
@@ -1345,13 +1437,17 @@ async def run_matrix(board, full, resume_passkeys):
         assertion, challenge = await board.assertion(token, TEST_RP, replacement)
         check_signature(TEST_RP, replacement, key, assertion, challenge)
         print("PIN 1111 rotation with the populated vault passed", flush=True)
-    return replacement, key, first_totp_id
+    return replacement, key, first_totp_id, expected_blob
 
 
 async def find_test_board(name, peer_id):
     device = await BleakScanner.find_device_by_filter(
         lambda device, advertisement: device.address.casefold() == peer_id.casefold()
-        and (device.name == name or advertisement.local_name == name), timeout=30)
+        and (device.name == name or advertisement.local_name == name), timeout=15)
+    if device is None:
+        connected = await _retrieve_connected_peers(name, peer_id, MAIN_UUIDS["service"])
+        if len(connected) == 1:
+            device = connected[0]
     if device is None:
         raise RuntimeError(f"BLE test board {name!r} was not discovered")
     return device
@@ -1513,14 +1609,16 @@ async def check_existing_link(buttons, name, check_pin_entry=False, peer_id=None
                 print(text, flush=True)
 
 
-async def key_design_matrix(board):
+async def key_design_matrix(board, usb_serial=None):
+    relay = await board.get_info("relay")
     initial = await board.command("relay", 0x42, {1: 0})
-    verify(initial[3] == 3, "The key design suite requires an uninitialized Vault")
-    await board.set_or_change_pin()
+    verify(initial[3] == 0, "The key design suite requires a ready Vault phase")
+    if not relay[4].get("clientPin"):
+        await board.set_or_change_pin()
     await board.pin(0x43)
     status = await board.management_call(20)
     passkey_cap, totp_cap, shortcut_cap = status[23], status[24], status[25]
-    verify(status[31] == 0 and passkey_cap > 0 and totp_cap is None and shortcut_cap == 12 and
+    verify(status[31] == 0 and passkey_cap > 0 and totp_cap is None and shortcut_cap == 4 and
            not any(status[k] for k in (18, 19, 20)),
            "Empty current-format Vault after PIN setup")
     token = await board.pin(6, TEST_RP, 3)
@@ -1533,33 +1631,54 @@ async def key_design_matrix(board):
     verify(len(await board.pages(18, totp_cap)) == 1, "TOTP list before rotation")
     verify((await board.management_call(4, {2: first_totp_id, 3: TIME}))[2] == "94287082", "TOTP before rotation")
     await board.close_totp_view()
-    print("BLE PIN setup, two ES256 passkeys and RFC 6238 TOTP passed", flush=True)
+    expected_blob = await usb_large_blob(board, usb_serial, provision=True)
+    if expected_blob is not None:
+        print("BLE PIN setup, two ES256 passkeys, RFC 6238 TOTP and USB largeBlobs passed", flush=True)
+    else:
+        print("BLE PIN setup, two ES256 passkeys and RFC 6238 TOTP passed", flush=True)
     await expect(0xe0, board.set_or_change_pin(PIN, old_pin=PIN, management=True))
     await expect(0xe2, board.command("relay", 0x43, {2: 10}))
     old_identity = board.identity_token
     await board.set_or_change_pin(ROTATED_PIN, old_pin=PIN, management=True)
     await expect(0x36, board.management_call(1))
+    await expect(0x31, board.pin(6))
     entry = await board.command("relay", 0x43, {2: 10})
     board.pin_entry, board.identity_token = entry[90], entry[93]
     verify(0 < entry[91] <= 60_000 and not entry[92] and len(entry[93]) == 16 and entry[93] != old_identity,
            "An approved web PIN change immediately opens a new management window with a fresh identity")
-    await expect(0x31, board.pin(6))
     await board.pin(0x43, pin=ROTATED_PIN)
-    header, tag, backup_key, frames, footer = await board.export_vault(4)
-    verify(len(backup_entries(header, backup_key, frames)) == 3, "Two Passkeys and one TOTP in the authenticated backup")
+    header, tag, backup_key, frames, footer = await board.export_vault(5)
+    archived = backup_entries(header, backup_key, frames)
+    expected_count = 4 if expected_blob else 3
+    verify(len(archived) == expected_count and
+           (not expected_blob or [payload for kind, payload, _ in archived if kind == 7] == [expected_blob]),
+           "Two Passkeys, one TOTP (and largeBlobs array when USB attached) in the authenticated backup")
     await expect(STATUS_CODE["restoreTargetNotEmpty"], board.start_restore(header, tag, backup_key))
     async with board.clear_and_reopen(ROTATED_PIN) as board:
+        if usb_serial:
+            verify(await usb_large_blob(board, usb_serial) == EMPTY_LARGE_BLOB,
+                   "Cleared board has empty largeBlobs array")
         await board.start_restore(header, tag, backup_key)
         for seq, frame in enumerate(frames, 1):
             await board.management_call(13, {2: seq, 3: frame})
         await board.management_call(14, {2: len(frames) + 1, 3: footer})
+        if usb_serial:
+            verify(await usb_large_blob(board, usb_serial) == expected_blob,
+                   "Restored largeBlobs array matches backup")
         verify((await board.management_call(4, {2: first_totp_id, 3: TIME}))[2] == "94287082", "TOTP ID and code after rotation and restore")
         await board.close_totp_view()
-        print("BLE new PIN, same-PIN rejection and password backup/restore passed", flush=True)
-    return (*entries[0], first_totp_id)
+        print("BLE new PIN, same-PIN rejection and password backup/restore (with largeBlobs) passed" if expected_blob else
+              "BLE new PIN, same-PIN rejection and password backup/restore passed", flush=True)
+    return (*entries[0], first_totp_id, expected_blob)
 
 
-async def run(buttons, full, resume_passkeys, key_design, name, peer_id):
+async def verify_reboot_blob(board, usb_serial, expected_blob):
+    if expected_blob is not None:
+        verify(await usb_large_blob(board, usb_serial) == expected_blob, "largeBlobs array persists after reboot")
+        print("PASS USB largeBlobs persisted after physical reset", flush=True)
+
+
+async def run(buttons, full, resume_passkeys, key_design, name, peer_id, usb_serial=None):
     await buttons.reboot()
     await buttons.pair()
     device = await find_test_board(name, peer_id)
@@ -1582,7 +1701,8 @@ async def run(buttons, full, resume_passkeys, key_design, name, peer_id):
             await board.pin(0x43)
             empty_backup = await board.export_vault(1)
             verify(not empty_backup[3], "Run only on an empty disposable fixture; cleanup restores this baseline")
-        credential, key, first_totp_id = await (key_design_matrix(board) if key_design else run_matrix(board, full, resume_passkeys))
+        credential, key, first_totp_id, expected_blob = await (
+            key_design_matrix(board, usb_serial) if key_design else run_matrix(board, full, resume_passkeys, usb_serial))
     await buttons.reboot()
 
     await buttons.open_management()
@@ -1596,6 +1716,7 @@ async def run(buttons, full, resume_passkeys, key_design, name, peer_id):
         assertion, challenge = await board.assertion(token, TEST_RP, credential)
         check_signature(TEST_RP, credential, key, assertion, challenge)
         verify((await board.management_call(4, {2: first_totp_id, 3: TIME}))[2] == "94287082", "TOTP persists after reboot")
+        await verify_reboot_blob(board, usb_serial, expected_blob)
         if key_design:
             print("BLE persisted new PIN, ES256 key and TOTP after physical reset", flush=True)
             return
@@ -1632,6 +1753,7 @@ def build_parser():
     parser.add_argument("--existing-link", metavar="NAME",
                         help="check reconnections and non-destructive tests using an existing bond")
     parser.add_argument("--peer", metavar="BLE_ID", help="exact BLE identifier of the fixture")
+    parser.add_argument("--usb-serial", help="optional application USB serial for CTAP2 largeBlobs backup/restore verification")
     parser.add_argument("--allow-new-pairing", action="store_true",
                         help="use a separately authorized BLE fixture; opens a pairing window")
     parser.add_argument("--check-pin-entry", action="store_true",
@@ -1699,7 +1821,8 @@ if __name__ == "__main__":
             if arguments.manual:
                 timeout += 240
             asyncio.run(asyncio.wait_for(run(buttons, arguments.full, arguments.resume_passkeys,
-                                             arguments.key_design, arguments.name, arguments.peer),
+                                             arguments.key_design, arguments.name, arguments.peer,
+                                             arguments.usb_serial),
                                          timeout=timeout))
     finally:
         buttons.close()

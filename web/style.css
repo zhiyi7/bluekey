@@ -794,7 +794,15 @@ form + .note,
   line-height: 1.6;
 }
 
-.note .icon { width: 16px; height: 16px; margin-top: 2px; color: var(--accent); }
+.note .icon { width: 16px; height: 16px; margin-top: 2px; color: var(--accent); flex-shrink: 0; }
+.note-body { min-width: 0; }
+.note-body strong { font-weight: 660; color: var(--text); }
+.backup-exclusions-list {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+}
 
 .note.plain {
   padding: 4px 0 0;
