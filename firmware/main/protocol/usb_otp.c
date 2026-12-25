@@ -204,7 +204,16 @@ uint16_t bluekey_usb_otp_feature_get(uint8_t *buffer, uint16_t capacity,
     if (access == BLUEKEY_OTP_STATUS_WAIT ||
         (!can_load && (bluekey_usb_otp_feature_peek() || !usb_otp_is_loaded()))) {
         if (!reset_pending) status_pending = true;
-        return bluekey_usb_otp_reports_wait(buffer);
+        /* YubiKit samples progSeq before checking WRITE, even when the previous
+         * reply's reset is still queued. Never consume a reply or load storage
+         * here, and reserve the touch indication for actual presence requests. */
+        uint8_t sequence;
+        uint16_t flags;
+        if (access == BLUEKEY_OTP_STATUS_ALLOWED && bluekey_otp_slot_status(false, &sequence, &flags))
+            bluekey_usb_otp_encode_status(buffer, sequence, flags);
+        else
+            memset(buffer, 0, BLUEKEY_USB_OTP_REPORT_BYTES);
+        return bluekey_usb_otp_reports_busy(buffer);
     }
     return read_feature(buffer, capacity, can_load);
 }

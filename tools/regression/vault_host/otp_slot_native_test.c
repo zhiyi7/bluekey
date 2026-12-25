@@ -178,7 +178,7 @@ static void dispatch(uint8_t command, uint8_t frame[70])
         uint8_t report[8];
         memcpy(report, frame + 7 * i, 7);
         report[7] = 0x80 | i;
-        usb_otp_set_feature(report, sizeof(report));
+        bluekey_usb_otp_feature_set(report, sizeof(report), link_attached, deferred, 1);
     }
 }
 
@@ -356,8 +356,21 @@ int main(void)
     dispatch(BLUEKEY_USB_OTP_CMD_CONFIG1, static_slot); /* wrong CRC */
     assert(writes == 0);
     config_crc(static_slot);
+    /* YubiKit ends a data reply with 0xff, then samples progSeq before waiting
+     * for WRITE to clear. Force both GETs ahead of the S3 worker. */
+    deferred = true;
+    const uint8_t end_reply[8] = {[7] = 0xff};
+    bluekey_usb_otp_feature_set(end_reply, sizeof(end_reply), link_attached, deferred, 1);
+    assert(bluekey_usb_otp_feature_get(reply, sizeof(reply), link_attached, false, deferred) == sizeof(reply));
+    assert(reply[4] == 1 && reply[7] == 0x80);
+    bluekey_usb_otp_feature_drain(link_attached, false);
+    status(1, 0);
     dispatch(BLUEKEY_USB_OTP_CMD_CONFIG1, static_slot);
+    assert(bluekey_usb_otp_feature_get(reply, sizeof(reply), link_attached, false, deferred) == sizeof(reply));
+    assert(reply[4] == 1 && reply[7] == 0x80 && writes == 0);
+    bluekey_usb_otp_feature_drain(link_attached, false);
     status(2, 0x05);
+    deferred = false;
     assert(writes == 1 && bluekey_otp_slot_queue_output(0));
     usb_otp_poll(0);
     assert(report_count == 1 && reports[0] == 6);
@@ -381,8 +394,14 @@ int main(void)
     dispatch(BLUEKEY_USB_OTP_CMD_SWAP, empty);
     status(4, 0x0f);
     config_crc(update);
+    deferred = true;
     dispatch(BLUEKEY_USB_OTP_CMD_UPDATE1, update);
+    assert(bluekey_usb_otp_feature_get(reply, sizeof(reply), link_attached, false, deferred) == sizeof(reply));
+    assert(reply[4] == 4 && reply[5] == 0x0f && reply[7] == 0x80);
+    bluekey_usb_otp_feature_allow_control(true);
     status(5, 0x0f);
+    bluekey_usb_otp_feature_allow_control(false);
+    deferred = false;
     dispatch(BLUEKEY_USB_OTP_CMD_CHAL_HMAC1, challenge);
     assert(hmac_calls == 1);
     assert(bluekey_usb_otp_feature_get(reply, sizeof(reply), link_attached, false, deferred) == sizeof(reply) && reply[7] == 0x20);

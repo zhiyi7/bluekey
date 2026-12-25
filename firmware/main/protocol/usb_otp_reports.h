@@ -12,6 +12,7 @@ void bluekey_usb_otp_reports_release_command(void);
 void bluekey_usb_otp_reports_reply(const uint8_t *data, size_t length);
 bool bluekey_usb_otp_reports_read_reply(uint8_t buffer[BLUEKEY_USB_OTP_REPORT_BYTES]);
 uint16_t bluekey_usb_otp_reports_wait(uint8_t buffer[BLUEKEY_USB_OTP_REPORT_BYTES]);
+uint16_t bluekey_usb_otp_reports_busy(uint8_t buffer[BLUEKEY_USB_OTP_REPORT_BYTES]);
 
 
 /* Deferred Feature reports live on the bus epoch, separately from OTP command framing. */

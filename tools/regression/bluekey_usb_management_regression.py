@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from hashlib import sha1
 import hmac
 import os
+import time
 
 from fido2.ctap2 import Ctap2
 from fido2.hid import list_descriptors, open_device
@@ -107,10 +108,25 @@ def check_otp_update(serial):
                 targets.append(descriptor)
     require(len(targets) == 1, "Expected one USB OTP device at the exact serial")
     with targets[0].open_connection(OtpConnection) as connection:
+        def ready_status():
+            # YubiOtpSession caches status, including after an ambiguous write failure.
+            for _ in range(20):
+                report = connection.receive()
+                require(len(report) == 8, "Invalid OTP Feature report")
+                if report[7] == 0:
+                    return report
+                require(report[7] == 0x80, "Unexpected OTP response while reading slot state")
+                time.sleep(0.05)
+            raise TimeoutError("OTP worker did not finish processing")
+
+        baseline = ready_status()
         otp = YubiOtpSession(connection)
         require(otp.get_serial() == serial, "OTP device changed during discovery")
-        before = otp.get_config_state()
-        require(not any(before.is_configured(slot) for slot in slots), "Both fixture slots must be empty")
+        # Match YubiKit's first GET after its end-of-response SET, without waiting.
+        sampled = connection.receive()
+        require(len(sampled) == 8 and sampled[7] in (0, 0x80) and sampled[4:7] == baseline[4:7],
+                "OTP programming sequence or flags lost immediately after serial response")
+        require(not (baseline[5] & 3), "Both fixture slots must be empty")
         key = os.urandom(20)
         replaced_key = os.urandom(20)
         challenge = b"BlueKey update check"
@@ -135,6 +151,7 @@ def check_otp_update(serial):
                     continue
             raise AssertionError(f"Could not delete protected slot {slot}")
 
+        require(otp.get_serial() == serial, "OTP device changed before programming")
         try:
             otp.put_configuration(SLOT.TWO, HmacSha1SlotConfiguration(key))
             require(hmac.compare_digest(otp.calculate_hmac_sha1(SLOT.TWO, challenge), digest),
@@ -184,11 +201,10 @@ def check_otp_update(serial):
                 rejected(otp.delete_slot, SLOT.TWO, cur_acc_code=current)
             otp.delete_slot(SLOT.TWO, cur_acc_code=code)
         finally:
-            for slot in slots:
-                if otp.get_config_state().is_configured(slot):
+            for index, slot in enumerate(slots):
+                if ready_status()[5] & (1 << index):
                     cleanup_slot(slot)
-            require(not any(otp.get_config_state().is_configured(slot) for slot in slots),
-                    "Temporary OTP configuration was not cleaned")
+            require(not (ready_status()[5] & 3), "Temporary OTP configuration was not cleaned")
     print("PASS YubiKit OTP configure/swap/update and Access Code; HMAC preserved and both slots empty", flush=True)
 
 

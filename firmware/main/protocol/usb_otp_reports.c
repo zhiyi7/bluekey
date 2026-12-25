@@ -97,6 +97,13 @@ uint16_t bluekey_usb_otp_reports_wait(uint8_t buffer[BLUEKEY_USB_OTP_REPORT_BYTE
     return BLUEKEY_USB_OTP_REPORT_BYTES;
 }
 
+uint16_t bluekey_usb_otp_reports_busy(uint8_t buffer[BLUEKEY_USB_OTP_REPORT_BYTES])
+{
+    /* Keep the status fields intact while the worker owns the write. */
+    buffer[PIECE_BYTES] = FLAG_WRITE;
+    return BLUEKEY_USB_OTP_REPORT_BYTES;
+}
+
 enum { FEATURE_QUEUE_COUNT = 32 };
 static uint8_t feature_reports[FEATURE_QUEUE_COUNT][BLUEKEY_USB_OTP_REPORT_BYTES];
 static unsigned feature_epochs[FEATURE_QUEUE_COUNT], feature_head, feature_tail;
