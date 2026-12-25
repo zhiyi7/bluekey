@@ -38,7 +38,7 @@ Open the **[BlueKey Web Portal](https://bluekey-flasher.zhiyi-25c.workers.dev)**
   - **PIV** (USB CCID): RSA-2048/3072/4096, P-256, P-384, Ed25519, and X25519, with key generation/import, signing/ECDH, attestation certificates, and configurable PIN/PUK retry limits.
   - **OpenPGP** (USB CCID): RSA-2048/3072/4096, P-256, P-384, P-521, Ed25519 (signing and authentication), and X25519 (decryption), with key generation/import, UIF touch policies, and KDF-DO derived PINs.
     - For ECDSA signing and authentication, P-384 accepts 48- or 64-byte digests and P-521 accepts only 64-byte digests. SHA-512 works with both curves. Both reject SHA-256.
-  - **Dual USB OTP slots**: Static passwords and HMAC challenge-response.
+  - **Dual USB OTP slots**: Static passwords and HMAC challenge-response with 6-byte access code protection.
 - **YubiKey 5C-compatible daily experience**: Built around core YubiKey 5C / 5.8 protocols and workflows for a familiar day-to-day feel.
 - **Yubico Authenticator / `ykman` management**: With the local setup from the [compatibility notes](docs/design/yubico-compatibility.md), you can manage TOTP, smart cards, and app toggles directly from familiar third-party tools (unaffiliated with Yubico; personal testing only).
 - **Touch confirmation (ESP32-S3)**: Tap a touch electrode to confirm requests smoothly, just like a YubiKey 5C. The built-in `BOOT` button also works without soldering.

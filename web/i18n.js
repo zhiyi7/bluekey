@@ -296,7 +296,7 @@ export const TRANSLATIONS = Object.freeze({
         "backup.exclusions.title": "以下项目不会包含在数据备份中，请按对应方式处理：",
         "backup.exclusions.cards": "PIV / OpenPGP 智能卡密钥与证书：按硬件安全规范私钥不可从设备导出，请在新设备上重新生成，或由 CA / 离线主密钥重新下发。",
         "backup.exclusions.u2f": "FIDO U2F 注册与计数器：U2F 绑定单台物理硬件及单调计数器，无法克隆迁移，请在对应网站将新设备重新添加为安全密钥。",
-        "backup.exclusions.usbotp": "USB OTP 槽位配置（Yubico OTP / 静态密码 / Challenge-Response）：槽位密钥为只写不可读保护，请使用 ykman 或配置工具重新写入新设备。",
+        "backup.exclusions.usbotp": "USB OTP 槽位配置（静态密码 / HMAC 挑战应答）：槽位内容经协议只写不可读且不包含在备份中，请使用 ykman 或配置工具重新写入新设备。",
         "backup.exclusions.device": "设备 PIN、验证码访问密码、蓝牙配对与外观/按键设置：各设备独立维护，需在新设备上单独设置；名称、按键与灯效可通过上方的「配置备份和恢复」迁移。",
 
         "reset.eyebrow": "维护",
@@ -587,7 +587,7 @@ export const TRANSLATIONS = Object.freeze({
         "backup.exclusions.title": "The following items are not included in data backups. Handle them as follows:",
         "backup.exclusions.cards": "PIV / OpenPGP smart card keys and certificates: By hardware security standards, private keys cannot be exported. Generate new keys on the target device or re-provision them from your CA or offline master key.",
         "backup.exclusions.u2f": "FIDO U2F registrations and counters: U2F is bound to a single physical key and monotonic counter and cannot be cloned. Re-register the new device with those websites or services.",
-        "backup.exclusions.usbotp": "USB OTP slot configurations (Yubico OTP / static password / Challenge-Response): Slot secrets are write-only and cannot be exported. Re-program the slots on the new device using ykman or your provisioning tool.",
+        "backup.exclusions.usbotp": "USB OTP slot configurations (static password / HMAC challenge-response): Slot contents are write-only over the protocol and excluded from backups. Re-program the slots on the new device using ykman or your provisioning tool.",
         "backup.exclusions.device": "Device PIN, TOTP password, Bluetooth pairings, and appearance/button settings: Managed independently per device and must be set up separately. Name, button, and LED settings can be migrated via Configuration Backup above.",
 
         "reset.eyebrow": "Maintenance",
