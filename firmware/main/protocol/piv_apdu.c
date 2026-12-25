@@ -285,6 +285,9 @@ static uint16_t data_command(const smartcard_apdu *request, uint8_t *output, siz
     if (!bluekey_piv_admin_granted()) return BLUEKEY_APDU_SW_SECURITY_STATUS_NOT_SATISFIED;
     if (!piv_wire_object_write_valid(&object, cert ? BLUEKEY_PIV_CERT_MAX : BLUEKEY_PIV_OBJECT_MAX))
         return BLUEKEY_APDU_SW_WRONG_DATA;
+    /* An empty certificate container (53 00) removes only the certificate. */
+    if (cert && object.length == 2 && !object.body[1])
+        return status_word(bluekey_piv_write_object(true, number, NULL, 0));
     return status_word(bluekey_piv_write_object(cert, number, object.body, object.length));
 }
 

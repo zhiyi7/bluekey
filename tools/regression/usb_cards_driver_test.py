@@ -9,6 +9,27 @@ import bluekey_usb_cards_regression as cards
 
 
 class CardDriverTest(unittest.TestCase):
+    def test_cli_pins_serial_and_does_not_log_secrets(self):
+        with patch.object(cards.subprocess, "run", return_value=SimpleNamespace(returncode=1)) as run:
+            with self.assertRaises(AssertionError) as failed:
+                cards.run_ykman(44, "piv", "certificates", "delete", "-m", "test-secret", "9e")
+            self.assertEqual(run.call_args.args[0][:3], ["ykman", "--device", "44"])
+            self.assertIn("--no-update-chuid", run.call_args.args[0])
+            self.assertNotIn("test-secret", str(failed.exception))
+
+    def test_cli_preserves_chuid_on_import(self):
+        with patch.object(cards.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout="")) as run:
+            cards.run_ykman(44, "piv", "certificates", "import", "9e", "test.pem")
+            self.assertEqual(run.call_args.args[0][3:],
+                             ["piv", "certificates", "import", "--no-update-chuid", "9e", "test.pem"])
+
+    def test_large_certificate_fits_piv_object(self):
+        key = cards.ec.generate_private_key(cards.ec.SECP256R1())
+        cert = cards._build_large_test_cert(key.public_key())
+        der = cert.public_bytes(cards.serialization.Encoding.DER)
+        self.assertGreater(len(der), 1600)
+        self.assertLessEqual(len(cards.ber_tlv(0x53, cards.ber_tlv(0x70, der) + bytes.fromhex("710100fe00"))), 2560)
+
     def test_unknown_aid_requires_exact_status_before_reselect(self):
         with (patch.object(cards, "SmartCardProtocol") as protocol,
               patch.object(cards, "usb_info", return_value=SimpleNamespace(serial=44)) as info):

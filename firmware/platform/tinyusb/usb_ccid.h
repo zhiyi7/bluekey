@@ -7,7 +7,10 @@
 enum {
     CCID_INTERFACE = 1, CCID_OUT = 0x02, CCID_IN = 0x82, CCID_INTERRUPT = 0x83,
     CCID_PACKET_BYTES = 64, CCID_USB_HEADER_BYTES = 10,
-#if defined(BLUEKEY_PIV_FIXTURE) || defined(BLUEKEY_USB_PIV) || defined(BLUEKEY_OPENPGP_FIXTURE) || defined(BLUEKEY_USB_OPENPGP)
+#if defined(BLUEKEY_PIV_FIXTURE) || defined(BLUEKEY_USB_PIV)
+    // USB PIV clients send a single extended APDU, including for 2560-byte objects.
+    CCID_APDU_BYTES = 3062,
+#elif defined(BLUEKEY_OPENPGP_FIXTURE) || defined(BLUEKEY_USB_OPENPGP)
     CCID_APDU_BYTES = 1600,
 #else
     CCID_APDU_BYTES = 261,

@@ -506,10 +506,10 @@ static bluekey_result move_slot(const vault_record_context *ctx, uint8_t from, u
     bool occupied;
     bluekey_result rc = piv_slot_find_occupied(to, &occupied);
     if (rc != BLUEKEY_OK || occupied) return rc == BLUEKEY_OK ? BLUEKEY_ERR_ALREADY_EXISTS : rc;
-    uint8_t *cert = malloc(PIV_CERT_MAX);
+    uint8_t *cert = malloc(BLUEKEY_PIV_CERT_MAX);
     if (!cert) return BLUEKEY_ERR_NO_MEMORY;
     size_t length = 0;
-    rc = piv_certificate_find_unique(ctx, from, cert, PIV_CERT_MAX, &length);
+    rc = piv_certificate_find_unique(ctx, from, cert, BLUEKEY_PIV_CERT_MAX, &length);
     if (rc == BLUEKEY_ERR_PIV_CERTIFICATE_NOT_FOUND) { length = 0; rc = BLUEKEY_OK; }
     /* A missing source must not publish a journal that cannot recover. */
     piv_slot_key source;
@@ -522,7 +522,7 @@ static bluekey_result move_slot(const vault_record_context *ctx, uint8_t from, u
     if (rc == BLUEKEY_OK) rc = piv_move_mark(ctx, from, to, true);
     const bluekey_result cleanup = piv_move_recover(true);
     if (cleanup != BLUEKEY_OK) rc = cleanup;
-    mbedtls_platform_zeroize(cert, PIV_CERT_MAX);
+    mbedtls_platform_zeroize(cert, BLUEKEY_PIV_CERT_MAX);
     free(cert);
     return rc;
 }
@@ -568,7 +568,12 @@ bluekey_result bluekey_piv_write_object(bool cert, uint32_t id, const uint8_t *d
     vault_item_key key = {0};
     const vault_record_context ctx = {.record_key = &key};
     bluekey_result rc = piv_record_open(&key);
-    if (rc == BLUEKEY_OK) rc = cert ? piv_certificate_upsert(&ctx, id, data, length) : piv_object_upsert(&ctx, id, data, length);
+    if (rc == BLUEKEY_OK && cert && !data && !length) {
+        rc = piv_certificate_delete(&ctx, id);
+        if (rc == BLUEKEY_ERR_PIV_CERTIFICATE_NOT_FOUND) rc = BLUEKEY_OK;
+    } else if (rc == BLUEKEY_OK) {
+        rc = cert ? piv_certificate_upsert(&ctx, id, data, length) : piv_object_upsert(&ctx, id, data, length);
+    }
     mbedtls_platform_zeroize(&key, sizeof(key));
     return rc;
 }

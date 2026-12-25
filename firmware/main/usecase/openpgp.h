@@ -43,7 +43,7 @@ typedef struct {
 
 typedef struct {
     uint8_t kdf[PGP_KDF_MAX], kdf_length;
-    uint8_t name[40], language[8], url[64], login[40];
+    uint8_t name[40], language[8], url[PGP_SPECIAL_DO_MAX], login[PGP_SPECIAL_DO_MAX];
     uint8_t name_length, language_length, url_length, login_length, sex;
     bool pw1_valid_once;
     uint8_t pw1_retries, reset_code_retries, pw3_retries;

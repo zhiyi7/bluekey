@@ -26,7 +26,6 @@ bluekey_result piv_object_upsert(const vault_record_context *storage, uint32_t t
 bluekey_result piv_slot_key_upsert(const vault_record_context *storage, uint8_t slot,
     const piv_slot_key *key, const piv_slot_policy *policy);
 /* Fixed storage limit and record primitives, without PIV command policy. */
-enum { PIV_CERT_MAX = 1536 };
 bool piv_slot_id_valid(uint8_t slot);
 bluekey_result piv_slot_key_delete(const vault_record_context *storage, uint8_t slot);
 bluekey_result piv_certificate_delete(const vault_record_context *storage, uint8_t slot);

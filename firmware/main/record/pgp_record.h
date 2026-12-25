@@ -18,7 +18,7 @@ typedef struct {
     uint32_t signatures;
     pgp_key_role_state signature, decryption, authentication;
     uint8_t name_length, language_length, url_length, login_length, sex;
-    uint8_t name[40], language[8], url[64], login[40];
+    uint8_t name[40], language[8], url[PGP_SPECIAL_DO_MAX], login[PGP_SPECIAL_DO_MAX];
 } pgp_storage_state;
 
 bluekey_result pgp_state_find_unique(pgp_storage_state *out);

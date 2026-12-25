@@ -127,7 +127,7 @@ bluekey_result piv_certificate_find_unique(const vault_record_context *storage, 
     if (!piv_slot_id_valid(slot)) return BLUEKEY_ERR_INVALID_ARGUMENT;
     char path[PIV_PATH_SIZE];
     slot_path(BLUEKEY_RECORD_NS_PIV "/cert", slot, path);
-    return bounded_read(storage, path, out, capacity, out_length, PIV_CERT_MAX, BLUEKEY_ERR_PIV_CERTIFICATE_NOT_FOUND);
+    return bounded_read(storage, path, out, capacity, out_length, BLUEKEY_PIV_CERT_MAX, BLUEKEY_ERR_PIV_CERTIFICATE_NOT_FOUND);
 }
 
 bluekey_result piv_certificate_upsert(const vault_record_context *storage, uint8_t slot,
@@ -136,7 +136,7 @@ bluekey_result piv_certificate_upsert(const vault_record_context *storage, uint8
     if (!piv_slot_id_valid(slot)) return BLUEKEY_ERR_INVALID_ARGUMENT;
     char path[PIV_PATH_SIZE];
     slot_path(BLUEKEY_RECORD_NS_PIV "/cert", slot, path);
-    return bounded_write(storage, path, der, length, PIV_CERT_MAX, BLUEKEY_ERR_PIV_CERTIFICATE_SIZE_LIMIT_EXCEEDED);
+    return bounded_write(storage, path, der, length, BLUEKEY_PIV_CERT_MAX, BLUEKEY_ERR_PIV_CERTIFICATE_SIZE_LIMIT_EXCEEDED);
 }
 
 bluekey_result piv_object_find_unique(const vault_record_context *storage, uint32_t tag,

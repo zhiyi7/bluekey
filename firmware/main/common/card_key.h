@@ -8,7 +8,7 @@ enum { BLUEKEY_PIV_RSA2048 = 0x07, BLUEKEY_PIV_RSA3072 = 0x05, BLUEKEY_PIV_RSA40
        BLUEKEY_PIV_ATTESTATION = 0xf9 };
 typedef enum { PGP_ALG_P256 = 0, PGP_ALG_ED25519 = 1, PGP_ALG_X25519 = 2,
     PGP_ALG_RSA2048, PGP_ALG_RSA3072, PGP_ALG_RSA4096, PGP_ALG_P384, PGP_ALG_P521 } pgp_key_algorithm;
-enum { PGP_KDF_MAX = 174 };
+enum { PGP_KDF_MAX = 174, PGP_SPECIAL_DO_MAX = 255, BLUEKEY_PIV_CERT_MAX = 2560 };
 typedef struct {
     const uint8_t *initial_user, *initial_admin;
     uint8_t hash_length;

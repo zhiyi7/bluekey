@@ -11,10 +11,12 @@ enum {
     HEADER = 11,
     ROLE_SIZE_V1 = 57,
     ROLE_SIZE_V2 = 59,
-    TAIL_SIZE = 7 + 192 + 40 + 8 + 64 + 40,
+    LEGACY_URL = 64, LEGACY_LOGIN = 40,
+    TAIL_SIZE = 7 + 192 + 40 + 8 + LEGACY_URL + LEGACY_LOGIN,
+    V4_EXTRA = 2 * PGP_SPECIAL_DO_MAX - LEGACY_URL - LEGACY_LOGIN,
     WIRE_SIZE_V1 = HEADER + 3 * ROLE_SIZE_V1 + TAIL_SIZE,
     WIRE_SIZE_V2 = HEADER + 3 * ROLE_SIZE_V2 + TAIL_SIZE,
-    WIRE_MAX = WIRE_SIZE_V2 + 1 + PGP_KDF_MAX + 3 * (CARD_KEY_MAX - 32),
+    WIRE_MAX = WIRE_SIZE_V2 + V4_EXTRA + 1 + PGP_KDF_MAX + 3 * (CARD_KEY_MAX - 32),
 };
 static const char path[] = BLUEKEY_RECORD_NS_STATE "/pgp_state";
 
@@ -100,18 +102,18 @@ bluekey_result pgp_state_upsert(const pgp_storage_state *row)
 {
     if (!row || !valid_roles(row) || row->pw1_length > sizeof(row->pw1) || row->pw3_length > sizeof(row->pw3) ||
         row->reset_code_length > sizeof(row->reset_code) || row->name_length > sizeof(row->name) ||
-        row->language_length > sizeof(row->language) || row->url_length > sizeof(row->url) ||
-        row->login_length > sizeof(row->login)) return BLUEKEY_ERR_INVALID_ARGUMENT;
-    if (row->kdf_length > sizeof(row->kdf)) return BLUEKEY_ERR_INVALID_ARGUMENT;
-    const bool wide = row->kdf_length || role_width(&row->signature) > 32 ||
+        row->language_length > sizeof(row->language) || row->kdf_length > sizeof(row->kdf)) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    /* Keep v2/v3 readable by older firmware until a long field is actually used. */
+    const bool v4 = row->url_length > LEGACY_URL || row->login_length > LEGACY_LOGIN;
+    const bool wide = v4 || row->kdf_length || role_width(&row->signature) > 32 ||
         role_width(&row->decryption) > 32 || role_width(&row->authentication) > 32 ||
         pgp_rsa_bytes(row->signature.algorithm) ||
         pgp_rsa_bytes(row->decryption.algorithm) || pgp_rsa_bytes(row->authentication.algorithm);
     const size_t size = HEADER + 3 * 27 + role_width(&row->signature) + role_width(&row->decryption) +
-        role_width(&row->authentication) + TAIL_SIZE + (wide ? 1 + sizeof(row->kdf) : 0);
+        role_width(&row->authentication) + TAIL_SIZE + (v4 ? V4_EXTRA : 0) + (wide ? 1 + sizeof(row->kdf) : 0);
     uint8_t *wire = calloc(1, size);
     if (!wire) return BLUEKEY_ERR_NO_MEMORY;
-    wire[0] = wide ? 3 : 2;
+    wire[0] = v4 ? 4 : wide ? 3 : 2;
     wire[1] = row->terminated | (row->pw1_valid_once << 1);
     wire[2] = row->pw1_retries;
     wire[3] = row->pw3_retries;
@@ -126,8 +128,8 @@ bluekey_result pgp_state_upsert(const pgp_storage_state *row)
     write_field(&p, row->reset_code, row->reset_code_length, sizeof(row->reset_code));
     write_field(&p, row->name, row->name_length, sizeof(row->name));
     write_field(&p, row->language, row->language_length, sizeof(row->language));
-    write_field(&p, row->url, row->url_length, sizeof(row->url));
-    write_field(&p, row->login, row->login_length, sizeof(row->login));
+    write_field(&p, row->url, row->url_length, v4 ? sizeof(row->url) : LEGACY_URL);
+    write_field(&p, row->login, row->login_length, v4 ? sizeof(row->login) : LEGACY_LOGIN);
     if (wide) write_field(&p, row->kdf, row->kdf_length, sizeof(row->kdf));
     vault_item_key key = {0};
     bluekey_result rc = record_prepare_root_key(BK_SCOPE_OPENPGP, NULL, &key);
@@ -156,6 +158,7 @@ bluekey_result pgp_state_find_unique(pgp_storage_state *out)
         const bool v1 = length == WIRE_SIZE_V1 && wire[0] == 1;
         const bool v2 = length == WIRE_SIZE_V2 && wire[0] == 2;
         const bool v3 = length >= WIRE_SIZE_V2 + 1 + sizeof(out->kdf) && wire[0] == 3;
+        const bool v4 = length >= WIRE_SIZE_V2 + V4_EXTRA + 1 + sizeof(out->kdf) && wire[0] == 4;
         const uint8_t *p = wire + HEADER;
         const uint8_t *end = wire + length;
         bool roles_ok = false;
@@ -164,20 +167,20 @@ bluekey_result pgp_state_find_unique(pgp_storage_state *out)
                 unpack_role_v1(p + ROLE_SIZE_V1, &out->decryption) &&
                 unpack_role_v1(p + 2 * ROLE_SIZE_V1, &out->authentication);
             p += 3 * ROLE_SIZE_V1;
-        } else if (v2 || v3) {
+        } else if (v2 || v3 || v4) {
             roles_ok = unpack_role(&p, end, &out->signature) &&
                 unpack_role(&p, end, &out->decryption) && unpack_role(&p, end, &out->authentication);
         }
         if (!roles_ok || (wire[1] & ~3u) || wire[10] || !valid_roles(out) ||
-            (size_t)(end - p) != TAIL_SIZE + (v3 ? 1 + sizeof(out->kdf) : 0) ||
+            (size_t)(end - p) != TAIL_SIZE + (v4 ? V4_EXTRA : 0) + (v3 || v4 ? 1 + sizeof(out->kdf) : 0) ||
             !read_field(&p, out->pw1, &out->pw1_length, sizeof(out->pw1)) ||
             !read_field(&p, out->pw3, &out->pw3_length, sizeof(out->pw3)) ||
             !read_field(&p, out->reset_code, &out->reset_code_length, sizeof(out->reset_code)) ||
             !read_field(&p, out->name, &out->name_length, sizeof(out->name)) ||
             !read_field(&p, out->language, &out->language_length, sizeof(out->language)) ||
-            !read_field(&p, out->url, &out->url_length, sizeof(out->url)) ||
-            !read_field(&p, out->login, &out->login_length, sizeof(out->login)) ||
-            (v3 && !read_field(&p, out->kdf, &out->kdf_length, sizeof(out->kdf)))) {
+            !read_field(&p, out->url, &out->url_length, v4 ? sizeof(out->url) : LEGACY_URL) ||
+            !read_field(&p, out->login, &out->login_length, v4 ? sizeof(out->login) : LEGACY_LOGIN) ||
+            ((v3 || v4) && !read_field(&p, out->kdf, &out->kdf_length, sizeof(out->kdf)))) {
             mbedtls_platform_zeroize(out, sizeof(*out));
             rc = BLUEKEY_ERR_RECORD_FORMAT_INVALID;
         } else {

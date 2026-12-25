@@ -480,13 +480,23 @@ uint8_t ctap_wire_decode_large_blob(cbor_item args, size_t maximum, ctap_wire_bl
 {
     const cbor_item get = cbor_key(args, 1), set = cbor_key(args, 2), offset = cbor_key(args, 3);
     const cbor_item total = cbor_key(args, 4), proof = cbor_key(args, 5), protocol = cbor_key(args, 6);
-    if ((get.data != NULL) == (set.data != NULL) || !offset.data || offset.type != 0 ||
-        offset.value > maximum) return BLUEKEY_CTAP_STATUS_INVALID_PARAMETER;
-    if (get.data) {
-        if (get.type != 0 || !get.value || total.data || proof.data || protocol.data)
-            return BLUEKEY_CTAP_STATUS_INVALID_PARAMETER;
-    } else if (set.type != 2 || !set.length || set.length > maximum) {
+    if ((get.data != NULL) == (set.data != NULL) || !offset.data || offset.type != 0)
         return BLUEKEY_CTAP_STATUS_INVALID_PARAMETER;
+    if (get.data) {
+        if (get.type != 0 || total.data || proof.data || protocol.data)
+            return BLUEKEY_CTAP_STATUS_INVALID_PARAMETER;
+    } else if (set.type != 2 || !set.length) {
+        return BLUEKEY_CTAP_STATUS_INVALID_PARAMETER;
+    }
+    /* CTAP 2.1 §6.10 reserves 64 bytes for CBOR and authentication overhead. */
+    if ((get.data ? get.value : set.length) > CTAP_LIMIT - 64)
+        return BLUEKEY_CTAP_STATUS_INVALID_LENGTH;
+    if (offset.value > maximum) return BLUEKEY_CTAP_STATUS_INVALID_PARAMETER;
+    if (set.data) {
+        if (!offset.value && total.data && total.type == 0 && total.value > maximum)
+            return BLUEKEY_CTAP_STATUS_LARGE_BLOB_STORAGE_FULL;
+        if (offset.value ? total.data != NULL : !ctap_wire_blob_start_length(total, maximum))
+            return BLUEKEY_CTAP_STATUS_INVALID_PARAMETER;
     }
     *out = (ctap_wire_blob_request){.offset = (uint32_t)offset.value, .get = get, .set = set,
         .total = total, .proof = proof, .protocol = protocol};

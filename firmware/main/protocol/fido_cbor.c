@@ -776,8 +776,6 @@ static uint8_t large_blobs(cbor_item args, cbor_writer *writer, const ctap_ui *u
         if (offset > total) return BLUEKEY_CTAP_STATUS_INVALID_PARAMETER;
         size_t count = total - offset;
         if (get.value < count) count = (size_t)get.value;
-        size_t max_chunk = CTAP_LIMIT - 32;
-        if (count > max_chunk) count = max_chunk;
         ctap_wire_write_blob_chunk(writer, buf + offset, count);
         return BLUEKEY_CTAP_STATUS_OK;
     }
@@ -791,10 +789,6 @@ static uint8_t large_blobs(cbor_item args, cbor_writer *writer, const ctap_ui *u
     if (bluekey_sha256(set.data, set.length, digest)) return BLUEKEY_CTAP_STATUS_OTHER;
     ctap_wire_large_blob_auth_message(msg, (uint32_t)offset, digest);
     if (!bluekey_ctap_token_verify(msg, sizeof(msg), auth.type == 2 ? auth.data : NULL, auth.length)) return BLUEKEY_CTAP_STATUS_PIN_AUTH_INVALID;
-    if (!offset && length_item.data && length_item.type == 0 && length_item.value > FIDO_LARGE_BLOB_MAX_BYTES)
-        return BLUEKEY_CTAP_STATUS_LARGE_BLOB_STORAGE_FULL;
-    if ((!offset && !ctap_wire_blob_start_length(length_item, FIDO_LARGE_BLOB_MAX_BYTES)) ||
-        (offset && length_item.data)) return BLUEKEY_CTAP_STATUS_INVALID_PARAMETER;
     const bluekey_result rc = fido_write_large_blob_chunk(bluekey_ctap_token_owner(), offset,
         length_item.data ? (size_t)length_item.value : 0, set.data, set.length);
     if (rc == BLUEKEY_ERR_INVALID_ARGUMENT) return BLUEKEY_CTAP_STATUS_INVALID_PARAMETER;

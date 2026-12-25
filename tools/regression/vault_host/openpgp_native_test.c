@@ -26,7 +26,7 @@ bool bluekey_device_backup_active(int64_t now) { (void)now; return false; }
 static int64_t fake_time_us;
 int64_t platform_time_us(void) { return fake_time_us; }
 
-static struct { uint8_t data[7600]; size_t length; } vault;
+static struct { uint8_t data[8192]; size_t length; } vault;
 static bool fail_write, fail_next_read;
 static unsigned reads, writes;
 
@@ -331,6 +331,25 @@ int main(int argc, char **argv)
     checked(0x20, 0, 0x83, "12345678", 8, 0x9000);
     checked(0x20, 0, 0x81, "123456", 6, 0x9000);
     checked(0x20, 0, 0x82, "123456", 6, 0x9000);
+    assert(checked(0xca, 0, 0xc0, NULL, 0, 0x9000) == 10 && reply[6] == 0 && reply[7] == 255);
+    uint8_t url[256], login[256];
+    memset(url, 'u', sizeof(url));
+    memset(login, 'l', sizeof(login));
+    checked(0xda, 0x5f, 0x50, url, 64, 0x9000);
+    checked(0xda, 0, 0x5e, login, 40, 0x9000);
+    assert(vault.data[0] == 2);
+    checked(0xda, 0x5f, 0x50, url, 255, 0x9000);
+    assert(vault.data[0] == 4 && checked(0xca, 0, 0x5e, NULL, 0, 0x9000) == 40 && !memcmp(reply, login, 40));
+    checked(0xda, 0, 0x5e, login, 255, 0x9000);
+    checked(0xda, 0x5f, 0x50, url, 256, 0x6700);
+    checked(0xda, 0, 0x5e, login, 256, 0x6700);
+    assert(checked(0xca, 0x5f, 0x50, NULL, 0, 0x9000) == 255 && !memcmp(reply, url, 255));
+    checked(0xda, 0x5f, 0x50, NULL, 0, 0x9000);
+    assert(checked(0xca, 0, 0x5e, NULL, 0, 0x9000) == 255 && !memcmp(reply, login, 255));
+    checked(0xda, 0, 0x5e, NULL, 0, 0x9000);
+    assert(vault.data[0] == 2);
+    const smartcard_apdu short_fa = {.command = 0xca, .p2 = 0xfa, .le = 192};
+    assert(usb_ccid_openpgp_apdu(&short_fa, reply, sizeof(reply)) == 2 && reply[0] == 0x67 && !reply[1]);
     assert(checked(0xca, 0, 0xfa, NULL, 0, 0x9000) == 193 && reply[0] == 0xfa && reply[1] == 0x81 && reply[2] == 190);
     size_t pos = 3;
     for (uint8_t tag = 0xc1; tag <= 0xc3; ++tag) {
@@ -344,8 +363,6 @@ int main(int argc, char **argv)
         assert(reply[pos] == tag && reply[pos + 1] == (tag == 0xc2 ? 11 : 10) &&
                reply[pos + 2] == (tag == 0xc2 ? 0x12 : 0x16));
         pos += 2 + reply[pos + 1];
-    }
-    for (uint8_t tag = 0xc1; tag <= 0xc3; ++tag) {
         for (unsigned bits = 8; bits <= 16; bits += 4) {
             assert(!memcmp(reply + pos, (uint8_t[]){tag, 6, 1, bits, 0, 0, 17, 0}, 8));
             pos += 8;

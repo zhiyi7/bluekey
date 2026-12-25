@@ -17,7 +17,7 @@
 bool bluekey_runtime_read_only(void) { return false; }
 bool bluekey_device_backup_active(int64_t now) { (void)now; return false; }
 
-static struct { char name[22]; uint8_t data[2400]; size_t size; } rows[16];
+static struct { char name[22]; uint8_t data[2560]; size_t size; } rows[16];
 static const char *fail_write, *fail_remove;
 static int locate(const char *path) {
     for (int i = 0; i < 16; ++i) if (!strcmp(path, rows[i].name)) return i;
@@ -117,12 +117,15 @@ bluekey_result bluekey_x25519_public_key(const uint8_t scalar[32], uint8_t pub[3
 { (void)scalar; memset(pub, 0x55, 32); return BLUEKEY_OK; }
 bluekey_result bluekey_x25519_agree(const uint8_t scalar[32], const uint8_t peer[32], uint8_t out[32])
 { (void)scalar; (void)peer; memset(out, 0x66, 32); return BLUEKEY_OK; }
-static uint8_t buffer[1024];
+static uint8_t buffer[3200];
+static size_t response_length;
 static unsigned command(uint8_t ins,uint8_t p1,uint8_t p2,const uint8_t *data,size_t length)
 {
     const smartcard_apdu req = {.command=ins,.p1=p1,.p2=p2,.data=data,.length=length};
     size_t n = usb_ccid_piv_apdu(&req, buffer, sizeof(buffer));
-    assert(n >= 2); return (unsigned)buffer[n-2] << 8 | buffer[n-1];
+    assert(n >= 2);
+    response_length = n - 2;
+    return (unsigned)buffer[n-2] << 8 | buffer[n-1];
 }
 static void check_rsa_import_encoding(void)
 {
@@ -187,8 +190,14 @@ int main(int argc, char **argv)
     assert(command(0x24,0,0x80,bad,16)==0x63c2);
     assert(command(0xcb,0x3f,0xff,printed,sizeof(printed))==0x6982);
     assert(command(0x20,0,0x80,pin,8)==0x9000);
-    const uint8_t cert[]={0x5c,3,0x5f,0xc1,0x0b,0x53,1,0xaa};
-    assert(command(0xdb,0x3f,0xff,cert,sizeof(cert))==0x9000);
+    /* The stored object includes the outer 53 TLV. */
+    uint8_t large[5 + 2561] = {0x5c,3,0x5f,0xc1,0x0b,0x53,0x82,0x09,0xfc};
+    large[sizeof(large) - 2] = 0xaa;
+    assert(command(0xdb,0x3f,0xff,large,sizeof(large)-1)==0x9000);
+    large[8]++;
+    assert(command(0xdb,0x3f,0xff,large,sizeof(large))==0x6a80);
+    large[8]--;
+    assert(command(0xcb,0x3f,0xff,large,5)==0x9000 && response_length == 2560 && !memcmp(buffer, large + 5, 2560));
     fail_write = "piv/cert82";
     assert(command(0xf6,0x82,0x9d,NULL,0)!=0x9000);
     fail_write = NULL;
@@ -199,9 +208,12 @@ int main(int argc, char **argv)
     fail_remove = NULL;
     assert(bluekey_piv_resume_move(true) == BLUEKEY_OK && locate("piv/move") < 0);
     assert(locate("piv/key9d") < 0 && locate("piv/key82") >= 0);
-    assert(command(0xcb,0x3f,0xff,cert,5)==0x6a82);
+    assert(command(0xcb,0x3f,0xff,large,5)==0x6a82);
     const uint8_t retired[]={0x5c,3,0x5f,0xc1,0x0d};
-    assert(command(0xcb,0x3f,0xff,retired,sizeof(retired))==0x9000);
+    assert(command(0xcb,0x3f,0xff,retired,sizeof(retired))==0x9000 && response_length == 2560 && !memcmp(buffer, large + 5, 2560));
+    const uint8_t clear_cert[]={0x5c,3,0x5f,0xc1,0x0d,0x53,0};
+    assert(command(0xdb,0x3f,0xff,clear_cert,sizeof(clear_cert))==0x9000);
+    assert(command(0xcb,0x3f,0xff,retired,sizeof(retired))==0x6a82 && locate("piv/key82") >= 0);
     assert(command(0xf6,0xff,0x82,NULL,0)==0x9000);
 
     assert(command(0xfb,0,0,NULL,0)==0x6982);

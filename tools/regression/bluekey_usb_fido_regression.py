@@ -71,6 +71,23 @@ def check_selection(ctap):
     print("PASS USB authenticator selection requests a touch before PIN and honors cancellation", flush=True)
 
 
+def check_large_blob_limits(ctap):
+    require(ctap.info.options.get("largeBlobs") is True and ctap.info.max_large_blob == 1024
+            and ctap.info.max_msg_size == 2048, "Unexpected BlueKey largeBlobs capabilities")
+    require(ctap.send_cbor(0x0C, {1: 0, 3: 0}) == {1: b""}, "Expected zero-length largeBlobs read")
+    # No token is requested. All probes must fail before a write can start.
+    for args, status in (({2: bytes(500), 3: 0, 4: 1025}, 0x18),
+                         ({2: bytes(1025), 3: 0, 4: 1025}, 0x18),
+                         ({2: bytes(1985), 3: 0, 4: 1985}, 0x03),
+                         ({1: 1985, 3: 0}, 0x03)):
+        try:
+            ctap.send_cbor(0x0C, args)
+        except CtapError as error:
+            require(error.code == status, f"Unexpected largeBlobs error: {error}")
+        else:
+            raise AssertionError("Oversized largeBlobs request accepted")
+
+
 def check_pin_agreement(ctap):
     retries_before = ctap.client_pin(1, 1)[3]
     for version in (1, 2):
@@ -100,6 +117,70 @@ def make_credential(ctap, pin, callback, event=None, extensions=None, algorithm=
         pin_uv_param=protocol.authenticate(token, challenge), pin_uv_protocol=protocol.VERSION,
         event=event, on_keepalive=callback,
     )
+
+
+def _large_blob_auth_mac(protocol, token, offset, chunk):
+    message = b"\xff" * 32 + b"\x0c\x00" + offset.to_bytes(4, "little") + sha256(chunk).digest()
+    return protocol.authenticate(token, message)
+
+
+def check_large_blobs(ctap, pin):
+    empty = b"\x80" + sha256(b"\x80").digest()[:16]
+    def read_array():
+        return ctap.send_cbor(0x0C, {1: 1984, 3: 0})[1]
+
+    first = read_array()
+    require(17 <= len(first) <= 1024 and sha256(first[:-16]).digest()[:16] == first[-16:],
+            "Invalid serialized large-blob array")
+    require(ctap.send_cbor(0x0C, {1: 64, 3: 0})[1] == first[:64], "largeBlobs prefix mismatch")
+    require(ctap.send_cbor(0x0C, {1: 1, 3: len(first)})[1] == b"", "Expected empty read at end")
+    if first != empty:
+        print("SKIP largeBlobs writes: existing non-empty array", flush=True)
+        return
+
+    protocol = PinProtocolV2()
+    token = ClientPin(ctap, protocol).get_pin_token(pin, ClientPin.PERMISSION.LARGE_BLOB_WRITE)
+    oversized = bytes(1025)
+    try:
+        ctap.send_cbor(0x0C, {
+            2: oversized, 3: 0, 4: 1024,
+            5: _large_blob_auth_mac(protocol, token, 0, oversized), 6: protocol.VERSION,
+        })
+    except CtapError as error:
+        require(error.code == CtapError.ERR.INVALID_PARAMETER,
+                f"Expected INVALID_PARAMETER (0x02) for set>length after auth, got {error}")
+    else:
+        raise AssertionError("Authenticated largeBlobs set>length was accepted")
+
+    require(read_array() == empty, "Rejected write changed largeBlobs")
+
+    # Synthetic CTAP 2.1 serialized large-blob array: [{1: h'2a'*48, 2: h'0d'*12, 3: 32}] + sha256[:16].
+    body = b"\x81\xa3\x01\x58\x30" + b"\x2a" * 48 + b"\x02\x4c" + b"\x0d" * 12 + b"\x03\x18\x20"
+    blob = body + sha256(body).digest()[:16]
+    total = len(blob)
+    split = 37
+    try:
+        ctap.send_cbor(0x0C, {
+            2: blob[:split], 3: 0, 4: total,
+            5: _large_blob_auth_mac(protocol, token, 0, blob[:split]), 6: protocol.VERSION,
+        })
+        require(ctap.send_cbor(0x0C, {1: 64, 3: 0})[1] == empty,
+                "Uncommitted largeBlobs chunk modified readable array")
+        ctap.send_cbor(0x0C, {
+            2: blob[split:], 3: split,
+            5: _large_blob_auth_mac(protocol, token, split, blob[split:]), 6: protocol.VERSION,
+        })
+        require(read_array() == blob, "largeBlobs readback mismatch after chunked write")
+    finally:
+        current = read_array()
+        require(current in (empty, blob), "Refusing to clear unrelated largeBlobs data")
+        if current == blob:
+            ctap.send_cbor(0x0C, {
+                2: empty, 3: 0, 4: len(empty),
+                5: _large_blob_auth_mac(protocol, token, 0, empty), 6: protocol.VERSION,
+            })
+            require(read_array() == empty, "largeBlobs cleanup failed")
+    print("PASS largeBlobs authenticated bounds check, chunked write/commit/readback, and restore", flush=True)
 
 
 def check_ed25519_negative(ctap, pin):
@@ -140,7 +221,7 @@ def check_ed25519_negative(ctap, pin):
         require(error.code == CtapError.ERR.PIN_AUTH_INVALID, f"Unexpected bad hmac-secret-mc status: {error}")
     else:
         raise RuntimeError("Invalid hmac-secret-mc proof was accepted")
-    print("PASS GetInfo(-7/-8/-9/-19, hmac-secret-mc, FIDO_2_3), RS256 rejection, bad hmac-secret-mc rejection", flush=True)
+    print("PASS GetInfo(-7/-8/-9/-19/-35, hmac-secret-mc, FIDO_2_3), RS256 rejection, bad hmac-secret-mc rejection", flush=True)
 
 
 def check_ed25519_touch(ctap, pin):
@@ -527,6 +608,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", required=True)
     parser.add_argument("--pin", help="Only for an isolated test board with a temporary PIN")
+    parser.add_argument("--large-blobs-write", action="store_true",
+                        help="Exercise authenticated writes on an isolated board with an empty large-blob array")
     parser.add_argument("--selection-only", action="store_true", help="Run USB checks that do not require a PIN")
     parser.add_argument("--touch", action="store_true", help="Also register and authenticate with two BOOT presses")
     parser.add_argument("--pin-cache-touch", action="store_true", help="Check signed UV=0,1,0 on one USB session with four BOOT presses")
@@ -538,6 +621,8 @@ def main():
     parser.add_argument("--u2f-touch", action="store_true",
                         help="Run only the U2F lifecycle; isolated board, three BOOT presses and counter changes")
     args = parser.parse_args()
+    if args.large_blobs_write and (args.selection_only or args.u2f_touch):
+        parser.error("--large-blobs-write requires CTAP2 PIN checks")
     if args.u2f_touch and (args.selection_only or args.touch or args.pin_cache_touch or args.ed25519_touch or
                            args.rfc9864_touch or args.es384_touch or args.full_touch or args.pin is not None):
         parser.error("--u2f-touch runs independently of CTAP2 tests")
@@ -560,6 +645,7 @@ def main():
         if args.selection_only:
             check_transport(device, ctap)
             check_selection(ctap)
+            check_large_blob_limits(ctap)
             check_pin_agreement(ctap)
             return
         pin = args.pin if args.pin is not None else getpass("Test PIN: ")
@@ -578,9 +664,12 @@ def main():
             check_u2f(device)
         check_transport(device, ctap)
         check_selection(ctap)
+        check_large_blob_limits(ctap)
         check_pin_agreement(ctap)
         check_pin_protocols(ctap, pin)
         check_ppuat(ctap, pin)
+        if args.large_blobs_write:
+            check_large_blobs(ctap, pin)
         check_cancel(ctap, pin)
         check_ed25519_negative(ctap, pin)
     finally:

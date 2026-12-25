@@ -67,7 +67,7 @@ class UsbFidoDriverTest(unittest.TestCase):
         ctap = Mock()
         ctap.info.aaguid = fido.BLUEKEY_AAGUID
         device = Mock()
-        with (patch("sys.argv", ["prog", "--serial", "42", "--pin", "1111", "--full-touch"]),
+        with (patch("sys.argv", ["prog", "--serial", "42", "--pin", "1111", "--full-touch", "--large-blobs-write"]),
               patch("bluekey_shared.usb_identity.load_usb_identity", return_value=identity),
               patch.object(fido, "list_descriptors", return_value=[desc]),
               patch.object(fido, "open_device", return_value=device),
@@ -80,22 +80,69 @@ class UsbFidoDriverTest(unittest.TestCase):
               patch.object(fido, "check_u2f", side_effect=lambda *_: order.append("u2f")),
               patch.object(fido, "check_transport", side_effect=lambda *_: order.append("transport")),
               patch.object(fido, "check_selection", side_effect=lambda *_: order.append("selection")),
+              patch.object(fido, "check_large_blob_limits", side_effect=lambda *_: order.append("large-blobs")),
               patch.object(fido, "check_pin_agreement", side_effect=lambda *_: order.append("agreement")),
               patch.object(fido, "check_pin_protocols", side_effect=lambda *_: order.append("protocols")),
               patch.object(fido, "check_ppuat", side_effect=lambda *_: order.append("ppuat")),
+              patch.object(fido, "check_large_blobs", side_effect=lambda *_: order.append("large-blobs-rw")),
               patch.object(fido, "check_cancel", side_effect=lambda *_: order.append("cancel")),
               patch.object(fido, "check_ed25519_negative", side_effect=lambda *_: order.append("ed25519-neg"))):
             fido.main()
         self.assertEqual(
             order,
             ["es256", "cache", "ed25519", "rfc9864", "es384", "u2f",
-             "transport", "selection", "agreement", "protocols", "ppuat", "cancel", "ed25519-neg"],
+             "transport", "selection", "large-blobs", "agreement", "protocols", "ppuat",
+             "large-blobs-rw", "cancel", "ed25519-neg"],
         )
         device.close.assert_called_once()
+
+    def test_selection_only_includes_large_blob_limits(self):
+        order = []
+        desc = SimpleNamespace(vid=0x1209, pid=0x0001, product_name="BlueKey", serial_number="42", path="dev")
+        identity = SimpleNamespace(vid=0x1209, product_pairs={(0x0001, "BlueKey")})
+        ctap = Mock()
+        ctap.info.aaguid = fido.BLUEKEY_AAGUID
+        device = Mock()
+        with (patch("sys.argv", ["prog", "--serial", "42", "--selection-only"]),
+              patch("bluekey_shared.usb_identity.load_usb_identity", return_value=identity),
+              patch.object(fido, "list_descriptors", return_value=[desc]),
+              patch.object(fido, "open_device", return_value=device),
+              patch.object(fido, "Ctap2", return_value=ctap),
+              patch.object(fido, "check_transport", side_effect=lambda *_: order.append("transport")),
+              patch.object(fido, "check_selection", side_effect=lambda *_: order.append("selection")),
+              patch.object(fido, "check_large_blob_limits", side_effect=lambda *_: order.append("large-blobs")),
+              patch.object(fido, "check_pin_agreement", side_effect=lambda *_: order.append("agreement"))):
+            fido.main()
+        self.assertEqual(order, ["transport", "selection", "large-blobs", "agreement"])
+        device.close.assert_called_once()
+
+    def test_large_blob_preserves_existing_array_longer_than_prefix(self):
+        body = b"\x81\x58\x50" + bytes(80)
+        existing = body + fido.sha256(body).digest()[:16]
+        ctap = Mock()
+        ctap.send_cbor.side_effect = lambda cmd, args: {1: existing[args[3]:args[3] + args[1]]}
+        with patch.object(fido, "ClientPin") as client:
+            fido.check_large_blobs(ctap, "1111")
+            client.assert_not_called()
+
+    def test_large_blob_cleanup_refuses_unrelated_data(self):
+        empty = b"\x80" + fido.sha256(b"\x80").digest()[:16]
+        ctap = Mock()
+        ctap.send_cbor.side_effect = [
+            {1: empty}, {1: empty}, {1: b""}, fido.CtapError(fido.CtapError.ERR.INVALID_PARAMETER),
+            {1: empty}, {}, {1: empty}, {}, {1: b"changed"}, {1: b"changed"},
+        ]
+        with patch.object(fido, "ClientPin") as client:
+            client.return_value.get_pin_token.return_value = bytes(32)
+            with self.assertRaisesRegex(RuntimeError, "Refusing to clear"):
+                fido.check_large_blobs(ctap, "1111")
+        self.assertEqual(ctap.send_cbor.call_count, 10)
 
     def test_flag_mutual_exclusion(self):
         for argv in (
             ["prog", "--serial", "42", "--u2f-touch", "--full-touch"],
+            ["prog", "--serial", "42", "--selection-only", "--large-blobs-write"],
+            ["prog", "--serial", "42", "--u2f-touch", "--large-blobs-write"],
             ["prog", "--serial", "42", "--u2f-touch", "--ed25519-touch"],
             ["prog", "--serial", "42", "--u2f-touch", "--rfc9864-touch"],
             ["prog", "--serial", "42", "--selection-only", "--full-touch"],

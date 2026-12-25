@@ -92,6 +92,5 @@ typedef enum {
     PGP_WRITE_ALGORITHM, PGP_WRITE_UIF, PGP_WRITE_KDF
 } pgp_wire_write_kind;
 typedef struct { pgp_kdf_initial kdf; pgp_wire_write_kind kind; unsigned role; uint8_t alg; const uint8_t *data; size_t length; } pgp_wire_write;
-enum { PGP_WIRE_NAME_MAX = 40, PGP_WIRE_LANGUAGE_MAX = 8, PGP_WIRE_URL_MAX = 64,
-       PGP_WIRE_LOGIN_MAX = 40, PGP_WIRE_RESET_CODE_MAX = 64 };
+enum { PGP_WIRE_NAME_MAX = 40, PGP_WIRE_LANGUAGE_MAX = 8, PGP_WIRE_RESET_CODE_MAX = 64 };
 uint16_t pgp_wire_decode_data_write(const smartcard_apdu *apdu, pgp_wire_write *out);

@@ -308,10 +308,13 @@ def check_ccid_host(args):
     with tempfile.TemporaryDirectory(prefix="bluekey-ccid-host-") as directory:
         executable = Path(directory) / "usb_ccid_test"
         include_args = [flag for path in includes for flag in ("-I", str(path))]
-        run_buffered([args.cc, "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter", "-DCFG_TUSB_MCU=OPT_MCU_RP2040",
+        command = [args.cc, "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter", "-DCFG_TUSB_MCU=OPT_MCU_RP2040",
             *include_args, str(ROOT / "tools/regression/vault_host/usb_ccid_test.c"), str(ROOT / "firmware/platform/tinyusb/usb_ccid.c"), str(ROOT / "firmware/main/protocol/usb_ccid_service.c"), str(ROOT / "firmware/main/protocol/ccid_wire.c"),
             str(ROOT / "firmware/main/protocol/ccid_apdu.c"), str(ROOT / "firmware/main/protocol/ccid_dispatch.c"), str(ROOT / "firmware/main/auth/ccid_access.c"),
-            "-o", str(executable)])
+            "-o", str(executable)]
+        run_buffered(command)
+        run_buffered([str(executable)])
+        run_buffered([*command, "-DBLUEKEY_USB_PIV=1"])
         run_buffered([str(executable)])
 
 

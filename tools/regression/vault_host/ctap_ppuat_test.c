@@ -587,7 +587,7 @@ static void read_blob(const ctap_ui *ui, const uint8_t *expected, size_t length)
 static uint8_t write_blob(const ctap_ui *ui, const uint8_t token[32],
     const uint8_t *chunk, size_t length, size_t offset, size_t total)
 {
-    uint8_t req[256] = {0x0c}, rsp[CTAP_LIMIT], transcript[70], mac[32];
+    uint8_t req[CTAP_LIMIT] = {0x0c}, rsp[CTAP_LIMIT], transcript[70], mac[32];
     /* CTAP transcript, built independently of the authenticator's wire helper. */
     memset(transcript, 0xff, 32);
     transcript[32] = 0x0c;
@@ -637,6 +637,18 @@ static void test_large_blobs(const ctap_ui *ui, const char *pin)
     memcpy(empty + 1, digest, 16);
     read_blob(ui, empty, sizeof(empty));
 
+    uint8_t response[CTAP_LIMIT];
+    const uint8_t zero_get[] = {0x0c, 0xa2, 1, 0, 3, 0};
+    assert(bluekey_fido_cbor_request(zero_get, sizeof(zero_get), response, ui) == 4 &&
+           !memcmp(response, (uint8_t[]){0, 0xa1, 1, 0x40}, 4));
+    const uint8_t at_limit[] = {0x0c, 0xa2, 1, 0x19, 0x07, 0xc0, 3, 0};
+    assert(bluekey_fido_cbor_request(at_limit, sizeof(at_limit), response, ui) == 4 + sizeof(empty) &&
+           !memcmp(response, (uint8_t[]){0, 0xa1, 1, 0x51}, 4) && !memcmp(response + 4, empty, sizeof(empty)));
+    const uint8_t too_long[] = {0x0c, 0xa2, 1, 0x19, 0x07, 0xc1, 3, 0};
+    assert(bluekey_fido_cbor_request(too_long, sizeof(too_long), response, ui) == 1 && response[0] == 0x03);
+    const uint8_t too_large[] = {0x0c, 0xa3, 2, 0x41, 0, 3, 0, 4, 0x19, 4, 1};
+    assert(bluekey_fido_cbor_request(too_large, sizeof(too_large), response, ui) == 1 && response[0] == 0x18);
+
     uint8_t token[32], blob[192], encrypted[96] = {42}, nonce[12] = {13};
     cbor_writer w = {.data = blob, .capacity = sizeof(blob) - 16};
     cbor_head(&w, 4, 1); cbor_head(&w, 5, 3);
@@ -647,6 +659,13 @@ static void test_large_blobs(const ctap_ui *ui, const char *pin)
     memcpy(blob + w.length, digest, 16);
     size_t total = w.length + 16;
     assert(pin_v2_get_token(ui, pin, 0x10, NULL, token) == 0);
+    const uint8_t oversized[1985] = {0};
+    assert(write_blob(ui, token, oversized, 500, 0, 1025) == 0x18);
+    assert(write_blob(ui, token, oversized, 1025, 0, 1025) == 0x18);
+    assert(write_blob(ui, token, oversized, 1984, 0, 1984) == 0x18);
+    assert(write_blob(ui, token, oversized, 1985, 0, 1985) == 0x03);
+    assert(write_blob(ui, token, oversized, 1025, 0, 1024) == 0x02);
+    read_blob(ui, empty, sizeof(empty));
     assert(write_blob(ui, token, blob, 53, 0, total) == 0);
     read_blob(ui, empty, sizeof(empty)); /* Uncommitted chunks do not change the readable array. */
     assert(write_blob(ui, token, blob + 53, total - 53, 53, 0) == 0);

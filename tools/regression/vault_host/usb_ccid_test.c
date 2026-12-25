@@ -15,6 +15,31 @@ static uint16_t reply_length;
 static unsigned interrupt_count;
 static bool fail_next_ccid_in, fail_next_out;
 
+#ifdef BLUEKEY_USB_PIV
+#include "protocol/piv_apdu.h"
+#include "protocol/usb_device.h"
+#include "usecase/settings.h"
+
+uint16_t bluekey_settings_usb_enabled_apps(void) { return 0x0010; }
+size_t usb_device_get_info(uint8_t output[USB_DEVICE_INFO_BYTES]) { return 0; }
+uint16_t usb_device_write_config(const uint8_t *data, size_t length) { return 0x6a80; }
+void usb_ccid_piv_reset(void) {}
+bool usb_ccid_piv_matches(const uint8_t *data, size_t length) { return length == 1 && data[0] == 1; }
+size_t usb_ccid_piv_apdu(const smartcard_apdu *req, uint8_t *out, size_t capacity)
+{
+    assert(capacity >= 2);
+    if (req->command != 0xa4) {
+        assert(req->command == 0xdb && req->p1 == 0x3f && req->p2 == 0xff);
+        assert(req->length == 2565 || req->length == 2566);
+        assert(!memcmp(req->data, "\x5c\x03\x5f\xc1\x01\x53", 6));
+        assert(req->data[req->length - 1] == 0xab);
+    }
+    out[0] = 0x90;
+    out[1] = 0;
+    return 2;
+}
+#endif
+
 bool tud_control_status(uint8_t rhport, const tusb_control_request_t *request)
 {
     assert(!rhport && request->bRequest == 1);
@@ -86,6 +111,9 @@ static void send(const uint8_t *message, size_t length)
 static void expect(uint8_t type, uint8_t sequence, uint8_t status, uint8_t error, const uint8_t *payload, size_t size)
 {
     assert(!usb_ccid_pending() && !receive);
+    if (reply_length != CCID_USB_HEADER_BYTES + size)
+        fprintf(stderr, "CCID seq %u expected %zu bytes, got %u (status %02x error %02x)\n",
+                sequence, CCID_USB_HEADER_BYTES + size, reply_length, reply[7], reply[8]);
     assert(reply_length == CCID_USB_HEADER_BYTES + size && reply[0] == type && reply[1] == size);
     assert(reply[6] == sequence && reply[7] == status && reply[8] == error);
     assert(size == 0 || !memcmp(reply + CCID_USB_HEADER_BYTES, payload, size));
@@ -107,9 +135,33 @@ int main(void)
     send(status, sizeof(status));
     expect(0x81, 1, 0x42, 5, NULL, 0);
     uint8_t power[10] = {0x62, 0, 0, 0, 0, 0, 2};
+#ifdef BLUEKEY_USB_PIV
+    const uint8_t atr[] = {0x3b, 0xf0, 0x11, 0, 0, 0x01, 0xe0};
+#else
     const uint8_t atr[] = {0x3b, 0x80, 0x01, 0x81};
+#endif
     send(power, sizeof(power));
     expect(0x80, 2, 0, 0, atr, sizeof(atr));
+#ifdef BLUEKEY_USB_PIV
+    // dwMaxCCIDMessageLength includes the ten-byte CCID header.
+    const uint8_t *limit = descriptors + 9 + 44;
+    assert((limit[0] | limit[1] << 8) == CCID_MESSAGE_BYTES && !limit[2] && !limit[3]);
+    const uint8_t select[] = {0x6f, 6, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0xa4, 4, 0, 1, 1};
+    const uint8_t ok[] = {0x90, 0};
+    send(select, sizeof(select));
+    expect(0x80, 7, 0, 0, ok, sizeof(ok));
+    // Both object sizes must reach the applet. PIV enforces the object limit.
+    uint8_t put[10 + 7 + 2566] = {0x6f, 0x0c, 0x0a, 0, 0, 0, 8, 0, 0, 0,
+        0, 0xdb, 0x3f, 0xff, 0, 0x0a, 5, 0x5c, 3, 0x5f, 0xc1, 1, 0x53};
+    put[sizeof(put) - 2] = 0xab;
+    send(put, sizeof(put) - 1);
+    expect(0x80, 8, 0, 0, ok, sizeof(ok));
+    put[1]++;
+    put[16]++;
+    put[sizeof(put) - 1] = 0xab;
+    send(put, sizeof(put));
+    expect(0x80, 8, 0, 0, ok, sizeof(ok));
+#endif
     uint8_t params[] = {0x61, 7, 0, 0, 0, 0, 9, 1, 0, 0, 0x11, 0x10, 0, 0x4d, 0, 0x20, 0};
     send(params, sizeof(params));
     expect(0x82, 9, 0, 0, params + 10, 7);

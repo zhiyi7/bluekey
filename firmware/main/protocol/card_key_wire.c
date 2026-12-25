@@ -513,11 +513,12 @@ static const uint8_t pgp_p521_oid[] = {0x2b, 0x81, 4, 0, 0x23};
 static const uint8_t pgp_ed25519_oid[] = {0x2b, 0x06, 0x01, 0x04, 0x01, 0xda, 0x47, 0x0f, 0x01};
 static const uint8_t pgp_x25519_oid[] = {0x2b, 0x06, 0x01, 0x04, 0x01, 0x97, 0x55, 0x01, 0x05, 0x01};
 
-static size_t write_pgp_alg_attr(uint8_t *out, uint8_t tag, unsigned role, uint8_t alg)
+static size_t write_pgp_alg_attr(uint8_t *out, size_t capacity, uint8_t tag, unsigned role, uint8_t alg)
 {
     const unsigned rsa = pgp_rsa_bytes(alg);
     if (rsa) {
         const uint8_t attr[] = {tag, 6, 1, rsa >> 5, 0, 0, 17, 0};
+        if (capacity < sizeof(attr)) return 0;
         memcpy(out, attr, sizeof(attr));
         return sizeof(attr);
     }
@@ -536,6 +537,7 @@ static size_t write_pgp_alg_attr(uint8_t *out, uint8_t tag, unsigned role, uint8
         oid = pgp_x25519_oid;
         oid_len = sizeof(pgp_x25519_oid);
     }
+    if (capacity < 3 + oid_len) return 0;
     out[0] = tag;
     out[1] = (uint8_t)(1 + oid_len);
     out[2] = alg_id;
@@ -548,7 +550,7 @@ uint16_t pgp_wire_encode_data(const smartcard_apdu *request, uint32_t serial,
 {
     static const uint8_t historical[] = {0, 0x73, 0, 0, 0, 5, 0x90, 0};
     /* Byte 0: GET CHALLENGE (0x40) | Key Import (0x20) | PW1 status (0x10) | Alg attr change (0x04) | KDF (0x01). */
-    static const uint8_t capabilities[] = {0xc0, 10, 0x75, 0, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0, 0};
+    static const uint8_t capabilities[] = {0xc0, 10, 0x75, 0, 0x01, 0x00, 0x00, 0x00, 0x00, PGP_SPECIAL_DO_MAX, 0, 0};
     uint8_t aid[16];
     pgp_wire_write_aid(aid, serial);
     uint8_t pin_status[] = {0xc4, 7, view->pw1_valid_once, 64, 64, 64, view->pw1_retries, view->rc_retries, view->pw3_retries};
@@ -571,7 +573,9 @@ uint16_t pgp_wire_encode_data(const smartcard_apdu *request, uint32_t serial,
         case 0x00c1: case 0x00c2: case 0x00c3: {
             uint8_t attr[16];
             unsigned role = tag - 0xc1;
-            size_t n = write_pgp_alg_attr(attr, tag, role, view->algorithm[role]) - 2;
+            size_t n = write_pgp_alg_attr(attr, sizeof(attr), tag, role, view->algorithm[role]);
+            if (!n) return BLUEKEY_APDU_SW_WRONG_LENGTH;
+            n -= 2;
             if (capacity < n) return BLUEKEY_APDU_SW_WRONG_LENGTH;
             memcpy(output, attr + 2, n);
             *written = n;
@@ -602,20 +606,20 @@ uint16_t pgp_wire_encode_data(const smartcard_apdu *request, uint32_t serial,
             memcpy(output, (const uint8_t[]){BLUEKEY_CARD_VERSION_BYTES}, 3); *written = 3; return BLUEKEY_APDU_SW_OK;
         case 0x00fa: {
             /* OpenPGP Card 3.4 §4.4.3.11 Algorithm Information. */
-            uint8_t alg_info[192];
+            uint8_t alg_info[256];
             size_t n = 0;
+            static const uint8_t algorithms[] = {PGP_ALG_P256, PGP_ALG_P384, PGP_ALG_P521,
+                PGP_ALG_ED25519, PGP_ALG_RSA2048, PGP_ALG_RSA3072, PGP_ALG_RSA4096};
             for (unsigned role = 0; role < CARD_PGP_KEY_COUNT; ++role) {
-                const uint8_t attr = (uint8_t)(0xc1 + role);
-                n += write_pgp_alg_attr(alg_info + n, attr, role, PGP_ALG_P256);
-                n += write_pgp_alg_attr(alg_info + n, attr, role, PGP_ALG_P384);
-                n += write_pgp_alg_attr(alg_info + n, attr, role, PGP_ALG_P521);
-                n += write_pgp_alg_attr(alg_info + n, attr, role,
-                    role == CARD_PGP_DECRYPTION ? PGP_ALG_X25519 : PGP_ALG_ED25519);
+                for (size_t i = 0; i < sizeof(algorithms); ++i) {
+                    uint8_t alg = algorithms[i];
+                    if (role == CARD_PGP_DECRYPTION && alg == PGP_ALG_ED25519) alg = PGP_ALG_X25519;
+                    size_t len = write_pgp_alg_attr(alg_info + n, sizeof(alg_info) - n, 0xc1 + role, role, alg);
+                    if (!len) return BLUEKEY_APDU_SW_WRONG_LENGTH;
+                    n += len;
+                }
             }
-            for (unsigned role = 0; role < CARD_PGP_KEY_COUNT; ++role)
-                for (unsigned alg = PGP_ALG_RSA2048; alg <= PGP_ALG_RSA4096; ++alg)
-                    n += write_pgp_alg_attr(alg_info + n, 0xc1 + role, role, alg);
-            if (capacity < n + 3) return BLUEKEY_APDU_SW_WRONG_LENGTH;
+            if (capacity < n + (n < 128 ? 2 : n < 256 ? 3 : 4)) return BLUEKEY_APDU_SW_WRONG_LENGTH;
             *written = pgp_wire_write_tlv(output, 0xfa, alg_info, n);
             return BLUEKEY_APDU_SW_OK;
         }
@@ -643,8 +647,10 @@ uint16_t pgp_wire_encode_data(const smartcard_apdu *request, uint32_t serial,
             size_t d = 0;
             memcpy(disc + d, capabilities, sizeof(capabilities)); d += sizeof(capabilities);
             for (unsigned role = 0; role < CARD_PGP_KEY_COUNT; role++) {
-                d += write_pgp_alg_attr(disc + d, (uint8_t)(0xc1 + role), role,
-                                        view->algorithm ? view->algorithm[role] : 0);
+                size_t len = write_pgp_alg_attr(disc + d, sizeof(disc) - d, 0xc1 + role, role,
+                                                view->algorithm ? view->algorithm[role] : 0);
+                if (!len) return BLUEKEY_APDU_SW_WRONG_LENGTH;
+                d += len;
             }
             memcpy(disc + d, pin_status, sizeof(pin_status)); d += sizeof(pin_status);
             disc[d++] = 0xc5; disc[d++] = 60;
@@ -744,10 +750,10 @@ uint16_t pgp_wire_decode_data_write(const smartcard_apdu *apdu, pgp_wire_write *
             if (length != 1) return BLUEKEY_APDU_SW_WRONG_LENGTH;
             out->kind = PGP_WRITE_SEX; break;
         case 0x5f50:
-            if (length > PGP_WIRE_URL_MAX) return BLUEKEY_APDU_SW_WRONG_LENGTH;
+            if (length > PGP_SPECIAL_DO_MAX) return BLUEKEY_APDU_SW_WRONG_LENGTH;
             out->kind = PGP_WRITE_URL; break;
         case 0x005e:
-            if (length > PGP_WIRE_LOGIN_MAX) return BLUEKEY_APDU_SW_WRONG_LENGTH;
+            if (length > PGP_SPECIAL_DO_MAX) return BLUEKEY_APDU_SW_WRONG_LENGTH;
             out->kind = PGP_WRITE_LOGIN; break;
         case 0x00c4:
             if (length != 1 || apdu->data[0] > 1) return BLUEKEY_APDU_SW_WRONG_DATA;

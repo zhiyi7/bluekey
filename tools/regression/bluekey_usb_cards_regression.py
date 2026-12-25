@@ -5,6 +5,7 @@
 """Shared real-device PC/SC regression for BlueKey USB card applications."""
 
 import argparse
+import datetime
 from contextlib import contextmanager
 from getpass import getpass
 from hashlib import sha256
@@ -18,13 +19,14 @@ import tempfile
 from time import monotonic
 
 from cryptography import x509
+from cryptography.x509.oid import NameOID
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa, utils, x25519
 from smartcard.ExclusiveConnectCardConnection import ExclusiveConnectCardConnection
 from smartcard.Exceptions import CardConnectionException, NoCardException
 from smartcard.System import readers
 from ykman.pcsc import ScardSmartCardConnection
-from yubikit.core import ApplicationNotAvailableError, TRANSPORT
+from yubikit.core import ApplicationNotAvailableError, TRANSPORT, Tlv, Version
 from yubikit.core.smartcard import ApduError, SmartCardProtocol
 from yubikit.management import CAPABILITY, ManagementSession
 from yubikit.oath import CredentialData, HASH_ALGORITHM, OATH_TYPE, OathSession
@@ -36,6 +38,8 @@ PGP_ED25519_ALG = bytes.fromhex("162b06010401da470f01")
 PGP_X25519_ALG = bytes.fromhex("122b060104019755010501")
 PGP_P256_SIG_AUT_ALG = bytes.fromhex("132a8648ce3d030107")
 PGP_P256_DEC_ALG = bytes.fromhex("122a8648ce3d030107")
+PGP_P384_OID = bytes.fromhex("2b81040022")
+PGP_P521_OID = bytes.fromhex("2b81040023")
 TEST_ISSUER = "BlueKey Regression"
 SEED = b"12345678901234567890"
 APPS = {"oath": CAPABILITY.OATH, "piv": CAPABILITY.PIV, "openpgp": CAPABILITY.OPENPGP}
@@ -137,12 +141,29 @@ def check_piv(connection, serial):
     print("PASS PIV: YubiKit SELECT, serial, PIN and management-key metadata (no PIN attempt)")
 
 
-def openpgp(connection):
+def openpgp(connection, *, extended=False):
     proto = SmartCardProtocol(connection)
     proto.select(PGP_AID)
+    if extended:
+        proto.configure(Version(5, 8, 0))
     aid = proto.send_apdu(0, 0xCA, 0, 0x4F)
     require(len(aid) == 16 and aid.startswith(PGP_AID), "Invalid OpenPGP application identifier")
     return proto
+
+
+def check_pgp_capabilities(proto):
+    caps = proto.send_apdu(0, 0xCA, 0, 0xC0)
+    require(len(caps) == 10 and int.from_bytes(caps[6:8], "big") == 255, "Unexpected special DO limit")
+    entries = Tlv.parse_list(Tlv.unpack(0xFA, proto.send_apdu(0, 0xCA, 0, 0xFA)))
+    # OpenPGP 3.4.1 §4.4.3.11 groups entries by role, without ordering algorithms within a role.
+    require([entry.tag for entry in entries] == [tag for tag in (0xC1, 0xC2, 0xC3) for _ in range(7)],
+            "Missing or ungrouped OpenPGP algorithm attributes")
+    for tag in (0xC1, 0xC2, 0xC3):
+        prefix = b"\x12" if tag == 0xC2 else b"\x13"
+        expected = {prefix + oid for oid in (bytes.fromhex("2a8648ce3d030107"), PGP_P384_OID, PGP_P521_OID)}
+        expected.add(PGP_X25519_ALG if tag == 0xC2 else PGP_ED25519_ALG)
+        expected.update(bytes.fromhex(attr) for attr in ("010800001100", "010c00001100", "011000001100"))
+        require({e.value for e in entries if e.tag == tag} == expected, f"Wrong OpenPGP algorithms for {tag:02x}")
 
 
 def signature_count(proto):
@@ -154,6 +175,7 @@ def signature_count(proto):
 def check_openpgp(connection, _serial):
     proto = openpgp(connection)
     require(bool(proto.send_apdu(0, 0xCA, 0, 0x6E)), "Missing OpenPGP application data")
+    check_pgp_capabilities(proto)
     signature_count(proto)
     print("PASS OpenPGP: SELECT, application data and signature counter (no PIN attempt)")
 
@@ -226,6 +248,17 @@ def exercise_piv(connection):
                 meta.public_key.public_numbers() == public.public_numbers(), "Temporary PIV key metadata mismatch")
         message = b"BlueKey regression: temporary PIV card authentication"
         public.verify(piv.sign(slot, KEY_TYPE.ECCP256, message, hashes.SHA256()), message, ec.ECDSA(hashes.SHA256()))
+        # Exercise both extended single-frame and short-chained 2560-byte PUT/GET paths.
+        selector = bytes.fromhex("5c035fc101")
+        obj = ber_tlv(0x53, ber_tlv(0x70, bytes(2547)) + bytes.fromhex("710100fe00"))
+        oversized_obj = ber_tlv(0x53, bytes(2557))
+        require(len(obj) == 2560, "Incorrect certificate object fixture size")
+        for label, channel, chunk_le in (("EXTENDED", piv.protocol, 256), ("SHORT", SmartCardProtocol(connection), 255)):
+            channel.send_apdu(0, 0xDB, 0x3F, 0xFF, selector + obj)
+            expect_status(lambda: channel.send_apdu(0, 0xDB, 0x3F, 0xFF, selector + oversized_obj), 0x6A80)
+            for le in (0, chunk_le):
+                require(channel.send_apdu(0, 0xCB, 0x3F, 0xFF, selector, le=le) == obj,
+                        f"PIV certificate object mismatch ({label}, Le={le})")
     finally:
         if public is not None:
             piv = PivSession(connection)
@@ -251,6 +284,21 @@ def exercise_openpgp(connection):
     pin = getpass("OpenPGP user PIN (existing): ").encode()
     proto.send_apdu(0, 0x20, 0, 0x83, admin_pin)
     proto.send_apdu(0, 0x20, 0, 0x81, pin)
+    check_pgp_capabilities(proto)
+    # Configure another formatter on the same selected card. SELECT would revoke PW3.
+    ext_proto = SmartCardProtocol(connection)
+    ext_proto.configure(Version(5, 8, 0))
+    for label, channel in (("SHORT", proto), ("EXTENDED", ext_proto)):
+        for p1, p2, value in ((0x5F, 0x50, b"https://example.invalid/".ljust(255, b"a")), (0, 0x5E, b"b" * 255)):
+            require(not channel.send_apdu(0, 0xCA, p1, p2), "Refusing to replace existing OpenPGP card data")
+            try:
+                channel.send_apdu(0, 0xDA, p1, p2, value)
+                expect_status(lambda ch=channel, a=p1, b=p2, v=value: ch.send_apdu(0, 0xDA, a, b, v + b"x"), 0x6700)
+                require(channel.send_apdu(0, 0xCA, p1, p2) == value, f"OpenPGP special DO mismatch ({label})")
+            finally:
+                if channel.send_apdu(0, 0xCA, p1, p2) in (value, value + b"x"):
+                    channel.send_apdu(0, 0xDA, p1, p2, b"")
+                require(not channel.send_apdu(0, 0xCA, p1, p2), f"OpenPGP special DO cleanup failed ({label})")
     # The preflight verifies both PINs before committing the new key.
     print("OpenPGP: generating a key in the empty signing slot; the test key will remain on this board.", flush=True)
     template = proto.send_apdu(0, 0x47, 0x80, 0, signing)
@@ -316,10 +364,13 @@ def build_pgp_rsa_import(slot_tag, exponent, p, q):
     return ber_tlv(0x4D, ber_tlv(slot_tag, b"") + template + ber_tlv(0x5F48, b"".join(fields)))
 
 
-def run_ykman(*args):
-    result = subprocess.run(["ykman", *args], capture_output=True, text=True, check=False)
+def run_ykman(serial, *args):
+    # ykman otherwise replaces the card's GUID on both import and deletion.
+    if args[:3] in (("piv", "certificates", "import"), ("piv", "certificates", "delete")):
+        args = (*args[:3], "--no-update-chuid", *args[3:])
+    result = subprocess.run(["ykman", "--device", str(serial), *args], capture_output=True, text=True, check=False)
     require(result.returncode == 0,
-            f"ykman failed ({result.returncode}): {' '.join(args)}\n{result.stdout}{result.stderr}")
+            f"ykman failed ({result.returncode}): {' '.join(args[:3])}")
     return result.stdout
 
 
@@ -689,7 +740,7 @@ def exercise_openpgp_nist(connection, _serial):
 
 
 def exercise_openpgp_rsa(connection, _serial):
-    proto = openpgp(connection)
+    proto = openpgp(connection, extended=True)
     for tag in (0xB6, 0xB8, 0xA4):
         require_empty_openpgp(proto, tag)
     admin_pin = getpass("OpenPGP admin PIN (existing): ").encode()
@@ -840,6 +891,34 @@ def exercise_openpgp_touch(connection, _serial):
     print(f"PASS OpenPGP: Ed25519 UIF=On and UIF=Cached (#2 auto-passed in {elapsed * 1000:.0f} ms); restored")
 
 
+def _build_large_test_cert(public_key):
+    subject = issuer = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "BlueKey PIV Large Cert Test")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    # Pad SAN with DNS entries so DER exceeds 1600 B while TLV object stays <= 2560 B.
+    sans = [x509.DNSName(f"node-{i:02d}-bluekey-regression.example.invalid") for i in range(28)]
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(issuer)
+        .public_key(public_key)
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(minutes=5))
+        .not_valid_after(now + datetime.timedelta(days=1))
+        .add_extension(x509.SubjectAlternativeName(sans), critical=False)
+        .sign(rsa.generate_private_key(65537, 2048), hashes.SHA256())
+    )
+    der = cert.public_bytes(serialization.Encoding.DER)
+    require(1600 < len(der) <= 2547, f"Unexpected large test cert DER length: {len(der)}")
+    return cert
+
+
+def pgp_auth_touch(proto):
+    app = Tlv.unpack(0x6E, proto.send_apdu(0, 0xCA, 0, 0x6E))
+    value = Tlv.parse_dict(Tlv.parse_dict(app)[0x73])[0xD8]
+    require(value in (b"\x00 ", b"\x01 ", b"\x03 "), "Refusing to change fixed or unknown touch policy")
+    return value[0]
+
+
 def exercise_ykman_cli(connection, serial):
     info = usb_info(connection)
     require(bool(info.config.enabled_capabilities.get(TRANSPORT.USB, CAPABILITY(0)) & CAPABILITY.OPENPGP),
@@ -847,6 +926,8 @@ def exercise_ykman_cli(connection, serial):
     piv = PivSession(connection)
     require_empty_piv(piv, SLOT.CARD_AUTH)
     require_empty_piv(piv, SLOT.KEY_MANAGEMENT)
+    original_touch = pgp_auth_touch(openpgp(connection))
+    touch_started = False
     mgmt_hex = getpass("PIV management key in hex (existing): ")
     pgp_admin = getpass("OpenPGP admin PIN (existing): ")
     connection.close()
@@ -857,26 +938,63 @@ def exercise_ykman_cli(connection, serial):
                                         ("9d", "X25519", x25519.X25519PublicKey)):
                 pub_path = tmp / f"{slot}.pub"
                 att_path = tmp / f"{slot}.att"
-                run_ykman("piv", "keys", "generate", "-m", mgmt_hex, "-a", alg,
+                run_ykman(serial, "piv", "keys", "generate", "-m", mgmt_hex, "-a", alg,
                           "--pin-policy", "NEVER", "--touch-policy", "NEVER", slot, str(pub_path))
                 try:
-                    require(alg in run_ykman("piv", "keys", "info", slot), f"ykman piv keys info missing {alg}")
-                    run_ykman("piv", "keys", "attest", slot, str(att_path))
+                    require(alg in run_ykman(serial, "piv", "keys", "info", slot), f"ykman piv keys info missing {alg}")
+                    run_ykman(serial, "piv", "keys", "attest", slot, str(att_path))
                     cert = x509.load_pem_x509_certificate(att_path.read_bytes())
                     require(isinstance(cert.public_key(), pub_type), f"ykman attested wrong key type for {alg}")
                 finally:
-                    run_ykman("piv", "keys", "delete", "-m", mgmt_hex, slot)
+                    run_ykman(serial, "piv", "keys", "delete", "-m", mgmt_hex, slot)
+
+            # Verify ykman imports and exports a >1600 B X.509 certificate over extended APDU.
+            cert_key = ec.generate_private_key(ec.SECP256R1())
+            large_cert = _build_large_test_cert(cert_key.public_key())
+            cert_in = tmp / "large-9e.pem"
+            cert_out = tmp / "large-9e-out.pem"
+            cert_in.write_bytes(large_cert.public_bytes(serialization.Encoding.PEM))
+            with connect(find_reader(serial), exclusive=True) as fresh:
+                require_empty_piv(PivSession(fresh), SLOT.CARD_AUTH)
+            try:
+                run_ykman(serial, "piv", "certificates", "import", "-m", mgmt_hex, "9e", str(cert_in))
+                run_ykman(serial, "piv", "certificates", "export", "9e", str(cert_out))
+                exported = x509.load_pem_x509_certificate(cert_out.read_bytes())
+                require(exported.public_bytes(serialization.Encoding.DER) ==
+                        large_cert.public_bytes(serialization.Encoding.DER),
+                        "ykman exported large PIV certificate mismatch")
+            finally:
+                with connect(find_reader(serial), exclusive=True) as fresh:
+                    try:
+                        current = PivSession(fresh).get_certificate(SLOT.CARD_AUTH)
+                    except ApduError as exc:
+                        if exc.sw != 0x6A82:
+                            raise
+                        current = None
+                if current is not None:
+                    require(current == large_cert, "Refusing to delete an unrelated certificate in 9E")
+                    run_ykman(serial, "piv", "certificates", "delete", "-m", mgmt_hex, "9e")
+                with connect(find_reader(serial), exclusive=True) as fresh:
+                    require_empty_piv(PivSession(fresh), SLOT.CARD_AUTH)
 
             for policy, expected in (("on", 1), ("cached", 3), ("off", 0)):
-                run_ykman("openpgp", "keys", "set-touch", "-f", "-a", pgp_admin, "aut", policy)
+                run_ykman(serial, "openpgp", "keys", "set-touch", "-f", "-a", pgp_admin, "aut", policy)
+                touch_started = True
                 reader = find_reader(serial)
                 with connect(reader, exclusive=True) as fresh:
                     proto = openpgp(fresh)
-                    require(bytes([0xD8, 0x02, expected, 0x20]) in proto.send_apdu(0, 0xCA, 0, 0x6E),
+                    require(pgp_auth_touch(proto) == expected,
                             f"ykman set-touch {policy} not reflected in OpenPGP 6E")
     finally:
-        run_ykman("openpgp", "keys", "set-touch", "-f", "-a", pgp_admin, "aut", "off")
-    print("PASS ykman CLI: PIV ED25519/X25519 generate/info/attest/delete and OpenPGP set-touch on/cached/off")
+        if touch_started:
+            with connect(find_reader(serial), exclusive=True) as fresh:
+                current_touch = pgp_auth_touch(openpgp(fresh))
+            if current_touch != original_touch:
+                policy = {0: "off", 1: "on", 3: "cached"}[original_touch]
+                run_ykman(serial, "openpgp", "keys", "set-touch", "-f", "-a", pgp_admin, "aut", policy)
+                with connect(find_reader(serial), exclusive=True) as fresh:
+                    require(pgp_auth_touch(openpgp(fresh)) == original_touch, "Touch policy restore failed")
+    print("PASS ykman CLI: PIV ED25519/X25519 generate/info/attest/delete, large cert import/export, and OpenPGP set-touch on/cached/off")
 
 
 READERS = {"ccid": check_ccid, "oath": check_oath, "piv": check_piv, "openpgp": check_openpgp}
