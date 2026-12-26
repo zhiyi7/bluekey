@@ -1,10 +1,10 @@
-# BlueKey Contribution & Agent Conventions
+# SteadKey Contribution & Agent Conventions
 
-BlueKey is a hardware security key and password manager targeting **YubiKey 5C / 5.8 compatibility** on **ESP32-S3** (recommended, with touch support) and **RP2350** boards.
+SteadKey is a hardware security key and password manager targeting **YubiKey 5C / 5.8 compatibility** on **ESP32-S3** (recommended, with touch support) and **RP2350** boards.
 
-- **USB**: Standard security key workflows including FIDO2 / WebAuthn passkeys, U2F, OATH TOTP codes, PIV, OpenPGP, and dual USB OTP slots, compatible Yubico Authenticator / `ykman` management capabilities depending on enabled applications and hardware tests, plus five-press USB Web Management (WebHID, temporarily re-enumerating as `BlueKey Management`, `0x1209:0x0004`) for vault records and encrypted backup/restore.
-- **Bluetooth (BLE)**: Direct BLE FIDO2 passkey authentication on **Windows** (macOS uses USB only), plus the optional BlueKey web management interface over Web Bluetooth (sharing the same private protocol as USB Web Management). Private management features are not exposed through Yubico clients.
-- **Dual-stack boards**: Share a single business implementation across USB and BLE rather than duplicating logic per transport or client. See [firmware layer design](docs/design/bluekey%20layer%20design.md).
+- **USB**: Standard security key workflows including FIDO2 / WebAuthn passkeys, U2F, OATH TOTP codes, PIV, OpenPGP, and dual USB OTP slots, compatible Yubico Authenticator / `ykman` management capabilities depending on enabled applications and hardware tests, plus five-press USB Web Management (WebHID, temporarily re-enumerating as `SteadKey Management`, `0x1209:0x0004`) for vault records and encrypted backup/restore.
+- **Bluetooth (BLE)**: Direct BLE FIDO2 passkey authentication on **Windows** (macOS uses USB only), plus the optional SteadKey web management interface over Web Bluetooth (sharing the same private protocol as USB Web Management). Private management features are not exposed through Yubico clients.
+- **Dual-stack boards**: Share a single business implementation across USB and BLE rather than duplicating logic per transport or client. See [firmware layer design](docs/design/steadkey%20layer%20design.md).
 
 ## Documentation Entry Points
 
@@ -13,12 +13,12 @@ Start at the [documentation index](docs/README.md) for current architecture note
 ## Build, Signing, and Installation
 
 - **Firmware**: Select the board, flash capacity, and profile according to [firmware-build.md](docs/design/platforms/firmware-build.md). Daily devices run verified, silent `production` builds; use `development` when logs are needed; keep test fixtures in isolated build directories. Never flash unsigned images or test fixtures to daily hardware.
-- **Web deployment**: After changing web pages or static runtime assets, publish to the static hosting target according to [Web deployment notes](docs/design/bluekey-client-operations.md#web-管理页部署) and verify HTTP status and MIME types. Firmware-only changes do not trigger web deployment.
+- **Web deployment**: After changing web pages or static runtime assets, publish to the static hosting target according to [Web deployment notes](docs/design/steadkey-client-operations.md#web-管理页部署) and verify HTTP status and MIME types. Firmware-only changes do not trigger web deployment.
 
 ## Implementation & Verification
 
 - Follow [project invariants](docs/design/invariant.md) and confirmed requirements. If a conflict arises, explain the impact and wait for confirmation; never alter invariants or test expectations to mask an implementation issue.
-- Define expected behavior first and reuse existing regression suites. Default host-only regression: `python3 tools/bluekey_regression.py`. Follow the [layer design](docs/design/bluekey%20layer%20design.md) when modifying code; verify conditional builds, SDK callbacks, linker entry points, and test hooks when removing code. Keep observability instrumentation out of production builds.
+- Define expected behavior first and reuse existing regression suites. Default host-only regression: `python3 tools/steadkey_regression.py`. Follow the [layer design](docs/design/steadkey%20layer%20design.md) when modifying code; verify conditional builds, SDK callbacks, linker entry points, and test hooks when removing code. Keep observability instrumentation out of production builds.
 - When implementing or changing behavior covered by regression scripts, add or update the corresponding host and real-board regression cases together in the same change. Do not omit or defer real-board test coverage merely because hardware is unavailable. If a regression case genuinely does not apply to one layer, state why. Writing real-board regression cases does not authorize running them; execution remains subject to the hardware gates below.
 - See the [regression index](docs/README.md#s3-双栈回归入口) for hardware and client entry points. Keep host, real USB/BLE, and real client results distinct — never substitute one for another. Neither default nor `--all` runs may clear pairings, wipe vaults, fill capacity, run note-count stress tests, or loop benchmarks; those run only when explicitly selected on an approved isolated board.
 - Hardware tests preserve the vault, device pairings, client registrations, and browser permissions by default. Only clean explicitly approved targets and scopes; never reset the computer's entire Bluetooth pairing list. Use test credentials PIN `1111` and password `111111a` when creating new test items — never real credentials.

@@ -251,10 +251,10 @@ static void hw_hmac_prepare_pads(const uint8_t *key, size_t key_length, uint8_t 
     mbedtls_platform_zeroize(kbuf, sizeof(kbuf));
 }
 
-psa_status_t bluekey_backend_sha256(const uint8_t *input, size_t length, uint8_t output[32])
+psa_status_t steadkey_backend_sha256(const uint8_t *input, size_t length, uint8_t output[32])
 {
     if ((!input && length) || !output) return PSA_ERROR_INVALID_ARGUMENT;
-    if (hw_ctx != NULL) return bluekey_psa_sha256(input, length, output);
+    if (hw_ctx != NULL) return steadkey_psa_sha256(input, length, output);
     hw_ctx = HW_CTX_DIRECT;
     hw_sha256_stream_segments(NULL, input, length, NULL, 0, output);
     hw_scrub();
@@ -262,12 +262,12 @@ psa_status_t bluekey_backend_sha256(const uint8_t *input, size_t length, uint8_t
     return PSA_SUCCESS;
 }
 
-psa_status_t bluekey_backend_hmac_sha256(const uint8_t *key, size_t key_length,
+psa_status_t steadkey_backend_hmac_sha256(const uint8_t *key, size_t key_length,
                                     const uint8_t *input, size_t length, uint8_t output[32])
 {
     if ((!key && key_length) || (!input && length) || !output) return PSA_ERROR_INVALID_ARGUMENT;
     if (hw_ctx != NULL)
-        return bluekey_psa_hmac(PSA_ALG_SHA_256, 32, key, key_length, input, length, output);
+        return steadkey_psa_hmac(PSA_ALG_SHA_256, 32, key, key_length, input, length, output);
     hw_ctx = HW_CTX_DIRECT;
     uint8_t ipad[64], opad[64], inner[32];
     hw_hmac_prepare_pads(key, key_length, ipad, opad);
@@ -281,7 +281,7 @@ psa_status_t bluekey_backend_hmac_sha256(const uint8_t *key, size_t key_length,
     return PSA_SUCCESS;
 }
 
-psa_status_t bluekey_backend_pbkdf2_sha256(const uint8_t *password, size_t password_length,
+psa_status_t steadkey_backend_pbkdf2_sha256(const uint8_t *password, size_t password_length,
                                       const uint8_t *salt, size_t salt_length,
                                       uint32_t iterations, uint8_t output[32])
 {
@@ -289,7 +289,7 @@ psa_status_t bluekey_backend_pbkdf2_sha256(const uint8_t *password, size_t passw
         return PSA_ERROR_INVALID_ARGUMENT;
     }
     if (hw_ctx != NULL)
-        return bluekey_psa_pbkdf2_sha256(password, password_length, salt, salt_length, iterations, output);
+        return steadkey_psa_pbkdf2_sha256(password, password_length, salt, salt_length, iterations, output);
     hw_ctx = HW_CTX_DIRECT;
     uint8_t ipad[64], opad[64], inner[32], u[32], t[32];
     const uint8_t block_index[4] = {0, 0, 0, 1};

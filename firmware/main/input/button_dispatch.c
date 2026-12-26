@@ -42,21 +42,21 @@ static binding_slot *find_binding(button_binding binding)
     return slot && slot->generation == binding.generation ? slot : NULL;
 }
 
-static bluekey_result register_at(button_spec spec, button_callback callback,
+static steadkey_result register_at(button_spec spec, button_callback callback,
     int64_t after_us, uint32_t timeout_ms, button_end_action end, button_binding *out)
 {
     if (!valid_key(spec.key) || !callback || !out ||
         (spec.key.gesture == BUTTON_HOLD_REACHED
-            ? spec.hold_ms <= BLUEKEY_BUTTON_SHORT_LIMIT_MS : spec.hold_ms != 0) ||
+            ? spec.hold_ms <= STEADKEY_BUTTON_SHORT_LIMIT_MS : spec.hold_ms != 0) ||
         (unsigned)end.kind > BUTTON_END_CALL ||
         ((end.kind == BUTTON_END_CALL) != (end.callback != NULL)))
-        return BLUEKEY_ERR_INVALID_ARGUMENT;
+        return STEADKEY_ERR_INVALID_ARGUMENT;
 
     const int64_t now = platform_time_us();
     const int64_t timeout_us = (int64_t)timeout_ms * 1000;
     if (now < 0 || (timeout_us && now >= INT64_MAX - timeout_us))
-        return BLUEKEY_ERR_STATE_CONFLICT;
-    if (last_generation == UINT64_MAX) return BLUEKEY_ERR_STATE_CONFLICT;
+        return STEADKEY_ERR_STATE_CONFLICT;
+    if (last_generation == UINT64_MAX) return STEADKEY_ERR_STATE_CONFLICT;
 
     binding_slot *slot = find_key(spec.key);
     if (!slot) {
@@ -66,7 +66,7 @@ static bluekey_result register_at(button_spec spec, button_callback callback,
                 break;
             }
         }
-        if (!slot) return BLUEKEY_ERR_BUTTON_BINDING_TABLE_FULL;
+        if (!slot) return STEADKEY_ERR_BUTTON_BINDING_TABLE_FULL;
     }
     *slot = (binding_slot){
         .spec = spec,
@@ -78,34 +78,34 @@ static bluekey_result register_at(button_spec spec, button_callback callback,
         .last_started_us = -1
     };
     *out = (button_binding){spec.key, slot->generation};
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
-bluekey_result button_dispatch_register(button_spec spec, button_callback callback,
+steadkey_result button_dispatch_register(button_spec spec, button_callback callback,
     uint32_t timeout_ms, button_end_action end, button_binding *out)
 {
     return register_at(spec, callback, platform_time_us(), timeout_ms, end, out);
 }
 
-bluekey_result button_dispatch_register_at(button_spec spec, button_callback callback,
+steadkey_result button_dispatch_register_at(button_spec spec, button_callback callback,
     int64_t after_us, button_end_action end, button_binding *out)
 {
     return register_at(spec, callback, after_us, 0, end, out);
 }
 
-bluekey_result button_dispatch_clear(button_binding binding)
+steadkey_result button_dispatch_clear(button_binding binding)
 {
     binding_slot *slot = find_binding(binding);
-    if (!slot) return BLUEKEY_ERR_BUTTON_BINDING_NOT_CURRENT;
+    if (!slot) return STEADKEY_ERR_BUTTON_BINDING_NOT_CURRENT;
     *slot = (binding_slot){0};
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
-bluekey_result button_dispatch_finish(button_binding binding)
+steadkey_result button_dispatch_finish(button_binding binding)
 {
     binding_slot *slot = find_binding(binding);
-    if (!slot) return BLUEKEY_ERR_BUTTON_BINDING_NOT_CURRENT;
-    if (slot->finished) return BLUEKEY_OK;
+    if (!slot) return STEADKEY_ERR_BUTTON_BINDING_NOT_CURRENT;
+    if (slot->finished) return STEADKEY_OK;
     const button_end_action end = slot->end;
     const int64_t now = platform_time_us();
     const int64_t boundary = slot->deadline_us >= 0 && now >= slot->deadline_us
@@ -115,7 +115,7 @@ bluekey_result button_dispatch_finish(button_binding binding)
     slot->deadline_us = -1;
     if (end.kind == BUTTON_END_CLEAR) return button_dispatch_clear(binding);
     if (end.kind == BUTTON_END_CALL) end.callback(binding);
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
 int64_t button_dispatch_next_deadline_us(void)

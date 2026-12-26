@@ -14,7 +14,7 @@ enum {
 };
 _Static_assert((int)ROOT_FRAME == (int)VAULT_BOOT_ROOT_FRAME_SIZE, "root frame length");
 _Static_assert((int)SEED_FRAME == (int)VAULT_BOOT_ENTROPY_FRAME_SIZE, "seed frame length");
-static const uint8_t root_magic[] = {'B', 'K', 'R', 'B', 4};
+static const uint8_t root_magic[] = {'S', 'K', 'R', 'B', 4};
 
 static void encode_binding(const vault_root_binding *row, uint8_t wire[ROOT_FRAME])
 {
@@ -57,65 +57,65 @@ static bool valid_shape(const uint8_t wire[ROOT_FRAME])
         memcmp(wire + SOFTWARE, zero, sizeof(zero)) != 0;
 }
 
-static bluekey_result binding_tag(const uint8_t wire[ROOT_FRAME], uint8_t tag[KEY_SIZE])
+static steadkey_result binding_tag(const uint8_t wire[ROOT_FRAME], uint8_t tag[KEY_SIZE])
 {
-    static const uint8_t domain[] = "BlueKey root binding v4";
+    static const uint8_t domain[] = "SteadKey root binding v4";
     uint8_t input[sizeof(domain) + TAG];
     uint8_t device_id[6];
-    if (platform_device_id(device_id) != BLUEKEY_OK) return BLUEKEY_ERR_ROOT_BINDING_DEVICE_ID_UNAVAILABLE;
+    if (platform_device_id(device_id) != STEADKEY_OK) return STEADKEY_ERR_ROOT_BINDING_DEVICE_ID_UNAVAILABLE;
     if (mbedtls_ct_memcmp(device_id, wire + DEVICE, sizeof(device_id)))
-        return BLUEKEY_ERR_ROOT_BINDING_DEVICE_MISMATCH;
+        return STEADKEY_ERR_ROOT_BINDING_DEVICE_MISMATCH;
     memcpy(input, domain, sizeof(domain));
     memcpy(input + sizeof(domain), wire, TAG);
-    bluekey_result rc;
+    steadkey_result rc;
     if (wire[SOURCE] == ROOT_HARDWARE) {
-        if (!platform_root_usable(wire[SLOT])) rc = BLUEKEY_ERR_ROOT_BINDING_HARDWARE_SLOT_UNAVAILABLE;
-        else rc = platform_root_hmac(wire[SLOT], input, sizeof(input), tag) == BLUEKEY_OK ?
-            BLUEKEY_OK : BLUEKEY_ERR_CRYPTO_OPERATION_FAILED;
+        if (!platform_root_usable(wire[SLOT])) rc = STEADKEY_ERR_ROOT_BINDING_HARDWARE_SLOT_UNAVAILABLE;
+        else rc = platform_root_hmac(wire[SLOT], input, sizeof(input), tag) == STEADKEY_OK ?
+            STEADKEY_OK : STEADKEY_ERR_CRYPTO_OPERATION_FAILED;
     } else {
-        rc = bluekey_hmac(BK_HASH_SHA256, wire + SOFTWARE, KEY_SIZE, input, sizeof(input), tag) == BLUEKEY_OK ?
-            BLUEKEY_OK : BLUEKEY_ERR_CRYPTO_OPERATION_FAILED;
+        rc = steadkey_hmac(BK_HASH_SHA256, wire + SOFTWARE, KEY_SIZE, input, sizeof(input), tag) == STEADKEY_OK ?
+            STEADKEY_OK : STEADKEY_ERR_CRYPTO_OPERATION_FAILED;
     }
     mbedtls_platform_zeroize(input, sizeof(input));
     return rc;
 }
 
-bluekey_result root_binding_find_unique(vault_root_binding *out)
+steadkey_result root_binding_find_unique(vault_root_binding *out)
 {
-    if (!out) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (!out) return STEADKEY_ERR_INVALID_ARGUMENT;
     uint8_t wire[ROOT_FRAME], tag[KEY_SIZE];
-    bluekey_result rc = vault_read_boot_frame(VAULT_BOOT_ROOT_BINDING, wire, sizeof(wire));
-    if (rc == BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND) rc = BLUEKEY_ERR_ROOT_BINDING_NOT_FOUND;
-    if (rc == BLUEKEY_OK && !valid_shape(wire)) rc = BLUEKEY_ERR_RECORD_FORMAT_INVALID;
-    if (rc == BLUEKEY_OK) rc = binding_tag(wire, tag);
-    if (rc == BLUEKEY_OK && mbedtls_ct_memcmp(tag, wire + TAG, sizeof(tag)))
-        rc = BLUEKEY_ERR_ROOT_BINDING_AUTHENTICATION_FAILED;
-    if (rc == BLUEKEY_OK) decode_binding(wire, out);
+    steadkey_result rc = vault_read_boot_frame(VAULT_BOOT_ROOT_BINDING, wire, sizeof(wire));
+    if (rc == STEADKEY_ERR_VAULT_ITEM_NOT_FOUND) rc = STEADKEY_ERR_ROOT_BINDING_NOT_FOUND;
+    if (rc == STEADKEY_OK && !valid_shape(wire)) rc = STEADKEY_ERR_RECORD_FORMAT_INVALID;
+    if (rc == STEADKEY_OK) rc = binding_tag(wire, tag);
+    if (rc == STEADKEY_OK && mbedtls_ct_memcmp(tag, wire + TAG, sizeof(tag)))
+        rc = STEADKEY_ERR_ROOT_BINDING_AUTHENTICATION_FAILED;
+    if (rc == STEADKEY_OK) decode_binding(wire, out);
     mbedtls_platform_zeroize(wire, sizeof(wire));
     mbedtls_platform_zeroize(tag, sizeof(tag));
     return rc;
 }
 
-bluekey_result root_binding_upsert(const vault_root_binding *row)
+steadkey_result root_binding_upsert(const vault_root_binding *row)
 {
     if (!row || (row->source != VAULT_ROOT_HARDWARE && row->source != VAULT_ROOT_SOFTWARE))
-        return BLUEKEY_ERR_INVALID_ARGUMENT;
+        return STEADKEY_ERR_INVALID_ARGUMENT;
     uint8_t wire[ROOT_FRAME] = {0};
     encode_binding(row, wire);
-    bluekey_result rc = valid_shape(wire) ? binding_tag(wire, wire + TAG) : BLUEKEY_ERR_INVALID_ARGUMENT;
-    if (rc == BLUEKEY_OK) rc = vault_write_boot_frame(VAULT_BOOT_ROOT_BINDING, wire, sizeof(wire));
+    steadkey_result rc = valid_shape(wire) ? binding_tag(wire, wire + TAG) : STEADKEY_ERR_INVALID_ARGUMENT;
+    if (rc == STEADKEY_OK) rc = vault_write_boot_frame(VAULT_BOOT_ROOT_BINDING, wire, sizeof(wire));
     mbedtls_platform_zeroize(wire, sizeof(wire));
     return rc;
 }
 
-bluekey_result entropy_seed_counter_find_unique(entropy_seed_counter *out)
+steadkey_result entropy_seed_counter_find_unique(entropy_seed_counter *out)
 {
-    if (!out) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (!out) return STEADKEY_ERR_INVALID_ARGUMENT;
     uint8_t wire[SEED_FRAME];
-    bluekey_result rc = vault_read_boot_frame(VAULT_BOOT_ENTROPY_SEED, wire, sizeof(wire));
-    if (rc == BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND) rc = BLUEKEY_ERR_ENTROPY_SEED_COUNTER_NOT_FOUND;
-    if (rc == BLUEKEY_OK && wire[0] != 1) rc = BLUEKEY_ERR_RECORD_FORMAT_INVALID;
-    if (rc == BLUEKEY_OK) {
+    steadkey_result rc = vault_read_boot_frame(VAULT_BOOT_ENTROPY_SEED, wire, sizeof(wire));
+    if (rc == STEADKEY_ERR_VAULT_ITEM_NOT_FOUND) rc = STEADKEY_ERR_ENTROPY_SEED_COUNTER_NOT_FOUND;
+    if (rc == STEADKEY_OK && wire[0] != 1) rc = STEADKEY_ERR_RECORD_FORMAT_INVALID;
+    if (rc == STEADKEY_OK) {
         memcpy(out->initial_material, wire + SEED_INITIAL, sizeof(out->initial_material));
         memcpy(out->counter_be, wire + SEED_COUNTER, sizeof(out->counter_be));
     }
@@ -123,13 +123,13 @@ bluekey_result entropy_seed_counter_find_unique(entropy_seed_counter *out)
     return rc;
 }
 
-bluekey_result entropy_seed_counter_upsert(const entropy_seed_counter *state)
+steadkey_result entropy_seed_counter_upsert(const entropy_seed_counter *state)
 {
-    if (!state) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (!state) return STEADKEY_ERR_INVALID_ARGUMENT;
     uint8_t wire[SEED_FRAME] = {1};
     memcpy(wire + SEED_INITIAL, state->initial_material, sizeof(state->initial_material));
     memcpy(wire + SEED_COUNTER, state->counter_be, sizeof(state->counter_be));
-    const bluekey_result rc = vault_write_boot_frame(VAULT_BOOT_ENTROPY_SEED, wire, sizeof(wire));
+    const steadkey_result rc = vault_write_boot_frame(VAULT_BOOT_ENTROPY_SEED, wire, sizeof(wire));
     mbedtls_platform_zeroize(wire, sizeof(wire));
     return rc;
 }

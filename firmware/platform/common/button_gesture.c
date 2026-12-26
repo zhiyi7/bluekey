@@ -4,15 +4,15 @@ static int64_t us(uint32_t ms) { return (int64_t)ms * 1000; }
 
 void board_gesture_set_click_ms(board_gesture_state *s, uint16_t ms)
 {
-    s->next_click_ms = (ms >= BLUEKEY_BUTTON_CLICK_MIN_MS && ms <= BLUEKEY_BUTTON_CLICK_MAX_MS)
-        ? ms : BLUEKEY_BUTTON_CLICK_DEFAULT_MS;
+    s->next_click_ms = (ms >= STEADKEY_BUTTON_CLICK_MIN_MS && ms <= STEADKEY_BUTTON_CLICK_MAX_MS)
+        ? ms : STEADKEY_BUTTON_CLICK_DEFAULT_MS;
 }
 
 void board_gesture_reset(board_gesture_state *s, uint8_t gpio, bool down, int64_t now)
 {
     *s = (board_gesture_state){
         .gpio = gpio, .raw = down, .down = down, .changed_us = now,
-        .ignore_until_up = down, .max_clicks = 5, .next_click_ms = BLUEKEY_BUTTON_CLICK_DEFAULT_MS
+        .ignore_until_up = down, .max_clicks = 5, .next_click_ms = STEADKEY_BUTTON_CLICK_DEFAULT_MS
     };
 }
 
@@ -56,8 +56,8 @@ static void emit_clicks(board_gesture_state *s, int64_t now, board_button_sink s
 int64_t board_gesture_deadline(const board_gesture_state *s)
 {
     if (s->ignore_until_up)
-        return s->raw ? -1 : s->changed_us + us(BLUEKEY_BUTTON_DEBOUNCE_MS);
-    int64_t due = s->raw == s->down ? -1 : s->changed_us + us(BLUEKEY_BUTTON_DEBOUNCE_MS);
+        return s->raw ? -1 : s->changed_us + us(STEADKEY_BUTTON_DEBOUNCE_MS);
+    int64_t due = s->raw == s->down ? -1 : s->changed_us + us(STEADKEY_BUTTON_DEBOUNCE_MS);
     if (s->active_press && s->down && s->raw && !s->reached && s->hold_ms)
         due = board_button_earliest(due, s->down_us + us(s->hold_ms));
     if (!s->down && !s->raw && s->clicks)
@@ -67,7 +67,7 @@ int64_t board_gesture_deadline(const board_gesture_state *s)
 
 void board_gesture_tick(board_gesture_state *s, int64_t now, board_button_sink sink)
 {
-    const int64_t stable_us = s->changed_us + us(BLUEKEY_BUTTON_DEBOUNCE_MS);
+    const int64_t stable_us = s->changed_us + us(STEADKEY_BUTTON_DEBOUNCE_MS);
     if (s->ignore_until_up) {
         if (!s->raw && now >= stable_us) {
             s->ignore_until_up = false;
@@ -90,7 +90,7 @@ void board_gesture_tick(board_gesture_state *s, int64_t now, board_button_sink s
         } else if (s->active_press) {
             s->active_press = false;
             const int64_t held = s->changed_us - s->down_us;
-            if (!s->reached && held <= us(BLUEKEY_BUTTON_SHORT_LIMIT_MS)) {
+            if (!s->reached && held <= us(STEADKEY_BUTTON_SHORT_LIMIT_MS)) {
                 ++s->clicks;
                 /* The configured release-to-next-press gap is inclusive. */
                 s->click_due_us = s->changed_us + us(s->click_ms) + 1;

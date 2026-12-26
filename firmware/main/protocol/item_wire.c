@@ -3,9 +3,9 @@
 
 #define BIT(n) (UINT64_C(1) << (n))
 
-bool bluekey_item_wire_id(cbor_item field, vault_entry_id *id)
+bool steadkey_item_wire_id(cbor_item field, vault_entry_id *id)
 {
-    if (!cbor_bytes_of(field, BLUEKEY_ITEM_WIRE_ID) || field.data[BLUEKEY_ITEM_WIRE_ID - 1]) return false;
+    if (!cbor_bytes_of(field, STEADKEY_ITEM_WIRE_ID) || field.data[STEADKEY_ITEM_WIRE_ID - 1]) return false;
     memcpy(id->bytes, field.data, sizeof(id->bytes));
     for (size_t i = 0; i < sizeof(id->bytes); ++i) {
         const unsigned c = id->bytes[i];
@@ -14,9 +14,9 @@ bool bluekey_item_wire_id(cbor_item field, vault_entry_id *id)
     return true;
 }
 
-void bluekey_item_write_id(cbor_writer *writer, const vault_entry_id *id)
+void steadkey_item_write_id(cbor_writer *writer, const vault_entry_id *id)
 {
-    uint8_t wire[BLUEKEY_ITEM_WIRE_ID] = {0};
+    uint8_t wire[STEADKEY_ITEM_WIRE_ID] = {0};
     memcpy(wire, id->bytes, sizeof(id->bytes));
     cbor_bytes(writer, wire, sizeof(wire));
 }
@@ -115,11 +115,11 @@ static bool card_fields(cbor_item fields, card_item_data *out)
     return true;
 }
 
-bool bluekey_item_decode_fields(uint8_t kind, cbor_item fields, bluekey_wire_item *out)
+bool steadkey_item_decode_fields(uint8_t kind, cbor_item fields, steadkey_wire_item *out)
 {
-    if (kind == BLUEKEY_ITEM_LOGIN) return login_fields(fields, &out->login);
-    if (kind == BLUEKEY_ITEM_CARD) return card_fields(fields, &out->card);
-    if (kind != BLUEKEY_ITEM_NOTE) return false;
+    if (kind == STEADKEY_ITEM_LOGIN) return login_fields(fields, &out->login);
+    if (kind == STEADKEY_ITEM_CARD) return card_fields(fields, &out->card);
+    if (kind != STEADKEY_ITEM_NOTE) return false;
     return shape(fields, BIT(5)|BIT(30)|BIT(31), BIT(30)|BIT(31)) &&
         integer(cbor_key(fields, 30), NOTE_FORMAT_PLAIN_TEXT) &&
         text(cbor_key(fields, 5), NOTE_TITLE_MAX, &out->note.title) &&
@@ -135,27 +135,27 @@ static void write_text(cbor_writer *writer, int key, vault_text_view value)
 
 static size_t have(vault_text_view v) { return v.bytes != NULL; }
 
-void bluekey_item_write_fields(cbor_writer *w, uint8_t kind, const bluekey_wire_item *item,
+void steadkey_item_write_fields(cbor_writer *w, uint8_t kind, const steadkey_wire_item *item,
     const vault_entry_id *id, uint32_t revision)
 {
     size_t n = id ? 4 : 0;
-    if (kind == BLUEKEY_ITEM_LOGIN) {
+    if (kind == STEADKEY_ITEM_LOGIN) {
         const login_item_data *r = &item->login;
         n += 4 + have(r->title) + have(r->username) + have(r->notes);
-    } else if (kind == BLUEKEY_ITEM_CARD) {
+    } else if (kind == STEADKEY_ITEM_CARD) {
         const card_item_data *r = &item->card;
         n += 1 + have(r->title) + have(r->cardholder) + have(r->network) + r->has_expiry +
             have(r->cvv) + have(r->issuer) + have(r->notes);
-    } else if (kind == BLUEKEY_ITEM_NOTE) n += 2 + have(item->note.title);
+    } else if (kind == STEADKEY_ITEM_NOTE) n += 2 + have(item->note.title);
     else { w->bad = true; return; }
     cbor_head(w, 5, n);
     if (id) {
-        cbor_int(w, 1); bluekey_item_write_id(w, id);
+        cbor_int(w, 1); steadkey_item_write_id(w, id);
         cbor_int(w, 2); cbor_int(w, kind);
         cbor_int(w, 3); cbor_int(w, 1);
         cbor_int(w, 4); cbor_head(w, 0, revision);
     }
-    if (kind == BLUEKEY_ITEM_LOGIN) {
+    if (kind == STEADKEY_ITEM_LOGIN) {
         const login_item_data *r = &item->login;
         write_text(w, 5, r->title); write_text(w, 10, r->username); write_text(w, 11, r->password);
         cbor_int(w, 12); cbor_head(w, 4, r->target_count);
@@ -178,7 +178,7 @@ void bluekey_item_write_fields(cbor_writer *w, uint8_t kind, const bluekey_wire_
             cbor_int(w, e->kind == LOGIN_FIELD_URL ? 3 : e->kind == LOGIN_FIELD_PHONE ? 4 : e->kind);
             write_text(w, 2, e->label); write_text(w, 3, e->value);
         }
-    } else if (kind == BLUEKEY_ITEM_CARD) {
+    } else if (kind == STEADKEY_ITEM_CARD) {
         const card_item_data *r = &item->card;
         write_text(w, 5, r->title); write_text(w, 20, r->cardholder); write_text(w, 21, r->network);
         write_text(w, 22, r->number);

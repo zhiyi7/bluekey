@@ -7,7 +7,7 @@
 /* Automatic events show entry/exit. Typed hooks add value snapshots.
  * The view remains valid until the next begin. Keep captures short; saturation
  * or dropped events invalidate the trace instead of hiding dropped calls. */
-enum { BLUEKEY_BUSINESS_TRACE_CAPACITY = 1024 };
+enum { STEADKEY_BUSINESS_TRACE_CAPACITY = 1024 };
 
 enum {
     BUSINESS_VALUE_CBOR_PARSE = 1, BUSINESS_VALUE_TEXT_CHECK,

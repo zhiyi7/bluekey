@@ -25,20 +25,20 @@ int main(void)
     wait_calls = 0;
     link_reset = false;
     card_active = true;
-    assert(bluekey_rsa_generate(256, key) == BLUEKEY_OK);
+    assert(steadkey_rsa_generate(256, key) == STEADKEY_OK);
     assert(wait_calls > 0);
 
     wait_calls = 0;
     link_reset = true;
     memset(key, 0xa5, sizeof(key));
-    assert(bluekey_rsa_generate(256, key) == BLUEKEY_ERR_CRYPTO_OPERATION_FAILED);
+    assert(steadkey_rsa_generate(256, key) == STEADKEY_ERR_CRYPTO_OPERATION_FAILED);
     assert(wait_calls > 0 && !memcmp(key, zero, card_rsa_key_size(256)));
 
     wait_calls = 0;
     link_reset = false;
     card_active = false;
     memset(key, 0xa5, sizeof(key));
-    assert(bluekey_rsa_generate(256, key) == BLUEKEY_ERR_CRYPTO_OPERATION_FAILED);
+    assert(steadkey_rsa_generate(256, key) == STEADKEY_ERR_CRYPTO_OPERATION_FAILED);
     assert(wait_calls > 0 && !memcmp(key, zero, card_rsa_key_size(256)));
 
     puts("PASS card_crypto CCID wait service and reset/inactive abort");

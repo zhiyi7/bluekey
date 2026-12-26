@@ -15,7 +15,7 @@ enum { BUTTON_IRQ_FALLBACK_SAMPLE_US = 5000,
        TOUCH_SCAN_INTERVAL_US = 8000, TOUCH_SETTLE_US = 150000,
        TOUCH_INITIAL_SCANS = 3, TOUCH_THRESHOLD_PERMILLE = 25 };
 
-enum { PIN_COUNT_MAX = BLUEKEY_CONFIRM_PIN_CAPACITY + 1, EDGE_CAPACITY = 32,
+enum { PIN_COUNT_MAX = STEADKEY_CONFIRM_PIN_CAPACITY + 1, EDGE_CAPACITY = 32,
        TOUCH_CHANNEL_LIMIT = 15 };
 
 typedef struct {
@@ -112,7 +112,7 @@ static void park_touch_pins(uint64_t mask)
         .intr_type = GPIO_INTR_DISABLE,
     };
     if (gpio_config(&disabled) != ESP_OK)
-        ESP_LOGW("bluekey", "Could not disable unused touch pads");
+        ESP_LOGW("steadkey", "Could not disable unused touch pads");
 }
 
 static uint32_t touch_capable_mask(void)
@@ -220,7 +220,7 @@ void board_buttons_set_main_key(uint8_t gpio)
         if (++next_generation == 0) ++next_generation;
         atomic_store_explicit(&touch_generation, next_generation, memory_order_release);
     } else {
-        ESP_LOGW("bluekey", "Touch input unavailable; BOOT remains active");
+        ESP_LOGW("steadkey", "Touch input unavailable; BOOT remains active");
     }
 }
 
@@ -241,14 +241,14 @@ static bool enable_interrupts(void)
     return false;
 }
 
-bluekey_result board_buttons_start(void)
+steadkey_result board_buttons_start(void)
 {
-    if (started) return BLUEKEY_OK;
+    if (started) return STEADKEY_OK;
     const size_t n = board_hardware_confirm_pins(pin_ids + 1);
-    if (n > BLUEKEY_CONFIRM_PIN_CAPACITY) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (n > STEADKEY_CONFIRM_PIN_CAPACITY) return STEADKEY_ERR_INVALID_ARGUMENT;
     pin_ids[0] = board_hardware_boot_pin();
     for (size_t i = 1; i <= n; ++i)
-        if (!pin_ids[i] || pin_ids[i] >= TOUCH_CHANNEL_LIMIT) return BLUEKEY_ERR_INVALID_ARGUMENT;
+        if (!pin_ids[i] || pin_ids[i] >= TOUCH_CHANNEL_LIMIT) return STEADKEY_ERR_INVALID_ARGUMENT;
     const uint8_t boot = pin_ids[0];
     const int64_t now = esp_timer_get_time();
     board_gesture_reset(&pins[0], boot, hardware_down(boot), now);
@@ -258,7 +258,7 @@ bluekey_result board_buttons_start(void)
         board_gesture_reset(&pins[i + 1], pin_ids[i + 1], false, now);
 
     edge_queue = xQueueCreateStatic(EDGE_CAPACITY, sizeof(button_edge), edge_storage, &queue_storage);
-    if (!edge_queue) return BLUEKEY_ERR_STATE_CONFLICT;
+    if (!edge_queue) return STEADKEY_ERR_STATE_CONFLICT;
     irq_ready = enable_interrupts();
     /* Startup levels are a baseline, never a synthetic gesture. Any edge
      * delivered after the baseline below is processed normally. */
@@ -268,7 +268,7 @@ bluekey_result board_buttons_start(void)
     discard_before_us = baseline;
     sample_due_us = baseline;
     started = true;
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
 bool board_buttons_uses_interrupts(void) { return irq_ready; }
@@ -336,7 +336,7 @@ static void service_through(int64_t through_us, board_button_sink sink, int64_t 
     /* If BOOT IRQ setup failed, only BOOT is sampled. Touch still keeps its
      * own ordered IRQ history and never falls back to level polling. */
     if (!irq_ready && (sample_live || now == current || !sink) && current >= sample_due_us) {
-        const bool gap = current - sample_due_us >= BLUEKEY_BUTTON_DEBOUNCE_MS * INT64_C(1000);
+        const bool gap = current - sample_due_us >= STEADKEY_BUTTON_DEBOUNCE_MS * INT64_C(1000);
         const bool down = hardware_down(pins[0].gpio);
         if (gap) {
             board_gesture_resync(&pins[0], down, current);

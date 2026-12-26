@@ -47,7 +47,7 @@ jobs:
     name: Build ESP32-S3 (${{ matrix.flash_mib }} MiB, ${{ matrix.mode }})
     needs: meta
     env:
-      BLUEKEY_FIRMWARE_VERSION: ${{ needs.meta.outputs.version }}
+      STEADKEY_FIRMWARE_VERSION: ${{ needs.meta.outputs.version }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -55,16 +55,16 @@ jobs:
         flash_mib: [4, 8]
         mode: [signed, unsigned]
     steps:
-      - name: Checkout bluekey
+      - name: Checkout steadkey
         uses: actions/checkout@v4
         with:
           ref: ${{ needs.meta.outputs.commit }}
-          path: bluekey
+          path: steadkey
 
       - name: Checkout community public keys
         uses: actions/checkout@v4
         with:
-          repository: zhiyi7/bluekey-web-flasher
+          repository: zhiyi7/steadkey-web-flasher
           path: flasher
           sparse-checkout: keys
 
@@ -75,29 +75,29 @@ jobs:
         run: uv tool run --from 'esptool==5.7.0' espsecure --help >/dev/null
 
       - name: Install ESP-IDF and LittleFS
-        working-directory: bluekey
-        run: python3 tools/bluekey_device.py --board esp32-s3 --only sdk-install
+        working-directory: steadkey
+        run: python3 tools/steadkey_device.py --board esp32-s3 --only sdk-install
 
       - name: Build & verify ESP32-S3 (unsigned)
         if: matrix.mode == 'unsigned'
-        working-directory: bluekey
+        working-directory: steadkey
         run: |
-          python3 tools/bluekey_device.py --board esp32-s3 \
+          python3 tools/steadkey_device.py --board esp32-s3 \
             --flash-mib ${{ matrix.flash_mib }} --profile production --unsigned \
             --only sdk-check,build,verify
 
       - name: Build ESP32-S3 with community public key
         if: matrix.mode == 'signed'
-        working-directory: bluekey
+        working-directory: steadkey
         env:
-          BLUEKEY_S3_SIGNING_PUBKEY: ${{ github.workspace }}/flasher/keys/community-s3.pub.pem
+          STEADKEY_S3_SIGNING_PUBKEY: ${{ github.workspace }}/flasher/keys/community-s3.pub.pem
         run: |
-          python3 tools/bluekey_device.py --board esp32-s3 \
+          python3 tools/steadkey_device.py --board esp32-s3 \
             --flash-mib ${{ matrix.flash_mib }} --profile production --only sdk-check,build
 
       - name: Sign & verify ESP32-S3
         if: matrix.mode == 'signed'
-        working-directory: bluekey
+        working-directory: steadkey
         env:
           BLUEKEY_COMMUNITY_S3_SIGNING_KEY: ${{ secrets.BLUEKEY_COMMUNITY_S3_SIGNING_KEY }}
         run: |
@@ -105,9 +105,9 @@ jobs:
           test -n "$BLUEKEY_COMMUNITY_S3_SIGNING_KEY"
           PUB="$GITHUB_WORKSPACE/flasher/keys/community-s3.pub.pem"
           printf '%s' "$BLUEKEY_COMMUNITY_S3_SIGNING_KEY" | \
-            BLUEKEY_S3_SIGNING_KEY=- \
-            BLUEKEY_S3_SIGNING_PUBKEY="$PUB" \
-            python3 tools/bluekey_device.py --board esp32-s3 \
+            STEADKEY_S3_SIGNING_KEY=- \
+            STEADKEY_S3_SIGNING_PUBKEY="$PUB" \
+            python3 tools/steadkey_device.py --board esp32-s3 \
               --flash-mib ${{ matrix.flash_mib }} --profile production \
               --only sign,verify
 
@@ -120,18 +120,18 @@ jobs:
           OUT="$GITHUB_WORKSPACE/out/s3-${MIB}m-${MODE}"
           mkdir -p "$OUT"
           if [ "$MIB" = "4" ]; then
-            SRC="$GITHUB_WORKSPACE/bluekey/firmware/build/s3-supermini-factory-4m-quiet"
+            SRC="$GITHUB_WORKSPACE/steadkey/firmware/build/s3-supermini-factory-4m-quiet"
           else
-            SRC="$GITHUB_WORKSPACE/bluekey/firmware/build/s3-supermini-8m-quiet"
+            SRC="$GITHUB_WORKSPACE/steadkey/firmware/build/s3-supermini-8m-quiet"
           fi
-          PREFIX="bluekey-${TAG}-esp32-s3-${MIB}m-${MODE}"
+          PREFIX="steadkey-${TAG}-esp32-s3-${MIB}m-${MODE}"
           if [ "$MODE" = "unsigned" ]; then
             SRC="${SRC}-unsigned"
             cp "$SRC/bootloader/bootloader.bin" "$OUT/${PREFIX}-bootloader.bin"
-            cp "$SRC/bluekey.bin" "$OUT/${PREFIX}-app.bin"
+            cp "$SRC/steadkey.bin" "$OUT/${PREFIX}-app.bin"
           else
             cp "$SRC/bootloader/bootloader.signed.bin" "$OUT/${PREFIX}-bootloader.bin"
-            cp "$SRC/bluekey.signed.bin" "$OUT/${PREFIX}-app.bin"
+            cp "$SRC/steadkey.signed.bin" "$OUT/${PREFIX}-app.bin"
           fi
           cp "$SRC/partition_table/partition-table.bin" "$OUT/${PREFIX}-partition-table.bin"
 
@@ -144,7 +144,7 @@ jobs:
     name: Build RP2350-Zero (${{ matrix.flash_mib }} MiB, ${{ matrix.mode }})
     needs: meta
     env:
-      BLUEKEY_FIRMWARE_VERSION: ${{ needs.meta.outputs.version }}
+      STEADKEY_FIRMWARE_VERSION: ${{ needs.meta.outputs.version }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -152,16 +152,16 @@ jobs:
         flash_mib: [2, 4]
         mode: [signed, unsigned]
     steps:
-      - name: Checkout bluekey
+      - name: Checkout steadkey
         uses: actions/checkout@v4
         with:
           ref: ${{ needs.meta.outputs.commit }}
-          path: bluekey
+          path: steadkey
 
       - name: Checkout community public keys
         uses: actions/checkout@v4
         with:
-          repository: zhiyi7/bluekey-web-flasher
+          repository: zhiyi7/steadkey-web-flasher
           path: flasher
           sparse-checkout: keys
 
@@ -185,12 +185,12 @@ jobs:
           echo "$PWD/${ARCHIVE%.tar.xz}/bin" >> "$GITHUB_PATH"
 
       - name: Install RP2350 SDK sources and submodules
-        working-directory: bluekey
-        run: python3 tools/bluekey_device.py --board rp2350 --only sdk-install
+        working-directory: steadkey
+        run: python3 tools/steadkey_device.py --board rp2350 --only sdk-install
 
       - name: Build picotool with Mbed TLS
         run: |
-          SDK="$GITHUB_WORKSPACE/bluekey/firmware/build/rp2350-deps/pico-sdk"
+          SDK="$GITHUB_WORKSPACE/steadkey/firmware/build/rp2350-deps/pico-sdk"
           test -f "$SDK/lib/mbedtls/library/aes.c"
           git clone --depth 1 --branch 2.2.0 https://github.com/raspberrypi/picotool.git /tmp/picotool
           cmake -S /tmp/picotool -B /tmp/picotool-build -G Ninja -DPICO_SDK_PATH="$SDK"
@@ -199,21 +199,21 @@ jobs:
           /usr/local/bin/picotool help seal
 
       - name: Build RP2350-Zero
-        working-directory: bluekey
+        working-directory: steadkey
         run: |
-          python3 tools/bluekey_device.py --board rp2350 --flash-mib ${{ matrix.flash_mib }} --picotool /usr/local/bin/picotool \
+          python3 tools/steadkey_device.py --board rp2350 --flash-mib ${{ matrix.flash_mib }} --picotool /usr/local/bin/picotool \
             --build-dir "$PWD/firmware/build/rp2350-zero-${{ matrix.mode }}" --only sdk-check,build
 
       - name: Convert unsigned RP2350-Zero to UF2
         if: matrix.mode == 'unsigned'
-        working-directory: bluekey
+        working-directory: steadkey
         run: |
-          /usr/local/bin/picotool uf2 convert firmware/build/rp2350-zero-unsigned/bluekey_rp2350_zero.elf \
-            firmware/build/rp2350-zero-unsigned/bluekey_rp2350_zero.uf2 --abs-block 0x100fff00
+          /usr/local/bin/picotool uf2 convert firmware/build/rp2350-zero-unsigned/steadkey_rp2350_zero.elf \
+            firmware/build/rp2350-zero-unsigned/steadkey_rp2350_zero.uf2 --abs-block 0x100fff00
 
       - name: Sign & verify RP2350-Zero
         if: matrix.mode == 'signed'
-        working-directory: bluekey
+        working-directory: steadkey
         env:
           BLUEKEY_COMMUNITY_RP2350_SIGNING_KEY: ${{ secrets.BLUEKEY_COMMUNITY_RP2350_SIGNING_KEY }}
         run: |
@@ -221,9 +221,9 @@ jobs:
           test -n "$BLUEKEY_COMMUNITY_RP2350_SIGNING_KEY"
           PUB="$GITHUB_WORKSPACE/flasher/keys/community-rp2350.pub.pem"
           printf '%s' "$BLUEKEY_COMMUNITY_RP2350_SIGNING_KEY" | \
-            BLUEKEY_RP2350_SIGNING_KEY=- \
-            BLUEKEY_RP2350_SIGNING_PUBKEY="$PUB" \
-            python3 tools/bluekey_device.py --board rp2350 --flash-mib ${{ matrix.flash_mib }} --picotool /usr/local/bin/picotool \
+            STEADKEY_RP2350_SIGNING_KEY=- \
+            STEADKEY_RP2350_SIGNING_PUBKEY="$PUB" \
+            python3 tools/steadkey_device.py --board rp2350 --flash-mib ${{ matrix.flash_mib }} --picotool /usr/local/bin/picotool \
               --build-dir "$PWD/firmware/build/rp2350-zero-signed" --only sign,verify
 
       - name: Stage flat release asset
@@ -234,9 +234,9 @@ jobs:
           OUT="$GITHUB_WORKSPACE/out/rp2350-${{ matrix.flash_mib }}m-${MODE}"
           mkdir -p "$OUT"
           if [ "$MODE" = "unsigned" ]; then
-            cp "$GITHUB_WORKSPACE/bluekey/firmware/build/rp2350-zero-unsigned/bluekey_rp2350_zero.uf2" "$OUT/bluekey-${TAG}-rp2350-zero-${{ matrix.flash_mib }}m-unsigned.uf2"
+            cp "$GITHUB_WORKSPACE/steadkey/firmware/build/rp2350-zero-unsigned/steadkey_rp2350_zero.uf2" "$OUT/steadkey-${TAG}-rp2350-zero-${{ matrix.flash_mib }}m-unsigned.uf2"
           else
-            cp "$GITHUB_WORKSPACE/bluekey/firmware/build/rp2350-zero-signed/bluekey_rp2350_zero.signed.uf2" "$OUT/bluekey-${TAG}-rp2350-zero-${{ matrix.flash_mib }}m-signed.uf2"
+            cp "$GITHUB_WORKSPACE/steadkey/firmware/build/rp2350-zero-signed/steadkey_rp2350_zero.signed.uf2" "$OUT/steadkey-${TAG}-rp2350-zero-${{ matrix.flash_mib }}m-signed.uf2"
           fi
 
       - uses: actions/upload-artifact@v4
@@ -327,18 +327,18 @@ jobs:
           builds = []
           for mib in (4, 8):
               for mode, signed in (("signed", True), ("unsigned", False)):
-                  p = f"bluekey-{tag}-esp32-s3-{mib}m-{mode}"
+                  p = f"steadkey-{tag}-esp32-s3-{mib}m-{mode}"
                   files = [
                       {"role": "bootloader", "name": f"{p}-bootloader.bin", "address": 0x0, "sha256": sha(f"{p}-bootloader.bin")},
                       {"role": "partition_table", "name": f"{p}-partition-table.bin", "address": 0xF000, "sha256": sha(f"{p}-partition-table.bin")},
                   ]
                   files.append({"role": "app", "name": f"{p}-app.bin", "address": 0x10000, "sha256": sha(f"{p}-app.bin")})
-                  builds.append({"board": "esp32-s3", "flash_mib": mib, "identity": "bluekey", "profile": "production", "signed": signed, "built_at_utc": now, "files": files})
+                  builds.append({"board": "esp32-s3", "flash_mib": mib, "identity": "steadkey", "profile": "production", "signed": signed, "built_at_utc": now, "files": files})
 
           for mib in (2, 4):
               for mode, signed in (("signed", True), ("unsigned", False)):
-                  fn = f"bluekey-{tag}-rp2350-zero-{mib}m-{mode}.uf2"
-                  builds.append({"board": "rp2350-zero", "flash_mib": mib, "identity": "bluekey", "profile": "release", "signed": signed, "built_at_utc": now, "files": [{"role": "uf2", "name": fn, "sha256": sha(fn)}]})
+                  fn = f"steadkey-{tag}-rp2350-zero-{mib}m-{mode}.uf2"
+                  builds.append({"board": "rp2350-zero", "flash_mib": mib, "identity": "steadkey", "profile": "release", "signed": signed, "built_at_utc": now, "files": [{"role": "uf2", "name": fn, "sha256": sha(fn)}]})
 
           manifest = {"schema_version": 1, "version": tag, "channel": "stable", "commit": commit, "built_at_utc": now, "builds": builds}
           (root / "release-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
@@ -355,21 +355,21 @@ jobs:
             gh release upload "$TAG" release-assets/* --clobber
           else
             gh release create "$TAG" release-assets/* --verify-tag \
-              --title "BlueKey $TAG" \
+              --title "SteadKey $TAG" \
               --notes-file "$RUNNER_TEMP/release-notes.md"
           fi
 
-      - name: Trigger bluekey-web-flasher sync & deploy
+      - name: Trigger steadkey-web-flasher sync & deploy
         env:
           DISPATCH_TOKEN: ${{ secrets.FLASHER_DISPATCH_TOKEN }}
         run: |
           if [ -z "${DISPATCH_TOKEN:-}" ]; then
-            echo "FLASHER_DISPATCH_TOKEN not set; skipping automatic dispatch to zhiyi7/bluekey-web-flasher."
+            echo "FLASHER_DISPATCH_TOKEN not set; skipping automatic dispatch to zhiyi7/steadkey-web-flasher."
             exit 0
           fi
           curl -sfL -X POST \
             -H "Accept: application/vnd.github+json" \
             -H "Authorization: Bearer $DISPATCH_TOKEN" \
             -H "X-GitHub-Api-Version: 2022-11-28" \
-            https://api.github.com/repos/zhiyi7/bluekey-web-flasher/dispatches \
-            -d '{"event_type":"bluekey-release","client_payload":{"tag":"${{ needs.meta.outputs.tag }}"}}'
+            https://api.github.com/repos/zhiyi7/steadkey-web-flasher/dispatches \
+            -d '{"event_type":"steadkey-release","client_payload":{"tag":"${{ needs.meta.outputs.tag }}"}}'

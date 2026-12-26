@@ -4,7 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-static inline bool bluekey_valid_utf8(const uint8_t *data, size_t length)
+static inline bool steadkey_valid_utf8(const uint8_t *data, size_t length)
 {
     for (size_t i = 0; i < length;) {
         uint8_t lead = data[i++];
@@ -20,9 +20,9 @@ static inline bool bluekey_valid_utf8(const uint8_t *data, size_t length)
     return true;
 }
 
-static inline bool bluekey_valid_printable_utf8(const uint8_t *data, size_t length)
+static inline bool steadkey_valid_printable_utf8(const uint8_t *data, size_t length)
 {
-    if ((!data && length) || !bluekey_valid_utf8(data, length)) return false;
+    if ((!data && length) || !steadkey_valid_utf8(data, length)) return false;
     for (size_t i = 0; i < length; ++i)
         if (data[i] < 0x20 || data[i] == 0x7f) return false;
     return true;

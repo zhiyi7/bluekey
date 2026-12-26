@@ -20,17 +20,17 @@ jobs:
   dispatch:
     runs-on: ubuntu-latest
     steps:
-      - name: Trigger bluekey-web-flasher web UI deploy
+      - name: Trigger steadkey-web-flasher web UI deploy
         env:
           DISPATCH_TOKEN: ${{ secrets.FLASHER_DISPATCH_TOKEN }}
         run: |
           if [ -z "${DISPATCH_TOKEN:-}" ]; then
-            echo "FLASHER_DISPATCH_TOKEN not set; skipping automatic dispatch to zhiyi7/bluekey-web-flasher."
+            echo "FLASHER_DISPATCH_TOKEN not set; skipping automatic dispatch to zhiyi7/steadkey-web-flasher."
             exit 0
           fi
           curl -sfL -X POST \
             -H "Accept: application/vnd.github+json" \
             -H "Authorization: Bearer $DISPATCH_TOKEN" \
             -H "X-GitHub-Api-Version: 2022-11-28" \
-            https://api.github.com/repos/zhiyi7/bluekey-web-flasher/dispatches \
-            -d '{"event_type":"bluekey-web-updated","client_payload":{"ref":"${{ github.sha }}"}}'
+            https://api.github.com/repos/zhiyi7/steadkey-web-flasher/dispatches \
+            -d '{"event_type":"steadkey-web-updated","client_payload":{"ref":"${{ github.sha }}"}}'

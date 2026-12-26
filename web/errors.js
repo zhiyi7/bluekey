@@ -1,10 +1,10 @@
 import {
-    BLUEKEY_STATUS_CODE, BlueKeyPrivateErrorContextByStatus, BlueKeyResponseEnvelope,
-} from "./bluekey_protocol.generated.js";
+    STEADKEY_STATUS_CODE, SteadKeyPrivateErrorContextByStatus, SteadKeyResponseEnvelope,
+} from "./steadkey_protocol.generated.js";
 import { isEnglish, t } from "./i18n.js";
 
 const privateMessages = Object.freeze({
-    1: "BlueKey固件还未支持这项操作",
+    1: "SteadKey固件还未支持这项操作",
     2: "请检查输入参数",
     39: "PIN 尝试过多，请等 30 秒至 3 分钟后再试。重启不会缩短等待。",
     40: "记录已满",
@@ -14,11 +14,11 @@ const privateMessages = Object.freeze({
     48: "当前状态下无法执行这项操作",
     49: "PIN 不正确",
     50: "PIN 已锁定",
-    52: "请按 RST 重启BlueKey后再试",
-    53: "BlueKey尚未设置 PIN",
+    52: "请按 RST 重启SteadKey后再试",
+    53: "SteadKey尚未设置 PIN",
     54: "管理会话已结束，请重新解锁",
     55: "PIN 不符合长度要求",
-    127: "BlueKey无法完成操作",
+    127: "SteadKey无法完成操作",
     224: "新 PIN 与当前 PIN 相同",
     225: "换 PIN 尚未完成，请用新 PIN 解锁以继续",
     226: "板端确认窗口已结束。请重新发起操作，登录时需重新五击 BOOT。",
@@ -35,7 +35,7 @@ const privateMessages = Object.freeze({
 });
 
 const privateMessagesEn = Object.freeze({
-    1: "This BlueKey firmware does not support this operation yet",
+    1: "This SteadKey firmware does not support this operation yet",
     2: "Please check the input parameters",
     39: "Too many PIN attempts. Wait 30 seconds to 3 minutes before trying again. Rebooting does not shorten the wait.",
     40: "Storage is full",
@@ -45,11 +45,11 @@ const privateMessagesEn = Object.freeze({
     48: "This operation is not available in the current state",
     49: "Incorrect PIN",
     50: "PIN is locked",
-    52: "Press RST to restart BlueKey and try again",
-    53: "BlueKey PIN is not set yet",
+    52: "Press RST to restart SteadKey and try again",
+    53: "SteadKey PIN is not set yet",
     54: "Management session expired. Please unlock again.",
     55: "PIN length is invalid",
-    127: "BlueKey could not complete the operation",
+    127: "SteadKey could not complete the operation",
     224: "New PIN must be different from the current PIN",
     225: "PIN change is incomplete. Unlock with the new PIN to continue.",
     226: "Device confirmation window expired. Retry the operation (press BOOT 5 times to sign in).",
@@ -65,8 +65,8 @@ const privateMessagesEn = Object.freeze({
     237: "This operation was not committed.",
 });
 
-const privateStatusCodes = new Map(Object.entries(BLUEKEY_STATUS_CODE).map(([name, code]) => [name, code]));
-const contextSchema = BlueKeyResponseEnvelope.errorContext;
+const privateStatusCodes = new Map(Object.entries(STEADKEY_STATUS_CODE).map(([name, code]) => [name, code]));
+const contextSchema = SteadKeyResponseEnvelope.errorContext;
 
 function cborHeadLength(size) {
     if (size < 24) return 1;
@@ -115,10 +115,10 @@ export function sanitizeErrorContext(status, rawContext, allowedByStatus) {
     return encodedBytes <= contextSchema.maxBytes ? filtered : new Map();
 }
 
-export class BlueKeyError extends Error {
+export class SteadKeyError extends Error {
     constructor(message, { kind = "protocol", domain = "management", status, code, source, cause } = {}) {
         super(message, cause === undefined ? undefined : { cause });
-        this.name = "BlueKeyError";
+        this.name = "SteadKeyError";
         this.kind = kind;
         this.domain = domain;
         if (status !== undefined) this.status = status;
@@ -129,17 +129,17 @@ export class BlueKeyError extends Error {
 
 function privateStatusCode(status) {
     if (Number.isInteger(status) && status >= 0 && status <= 255) return status;
-    return privateStatusCodes.get(status) ?? BLUEKEY_STATUS_CODE.other;
+    return privateStatusCodes.get(status) ?? STEADKEY_STATUS_CODE.other;
 }
 
 /** The single decoder for private-management status failures. Undefined means success. */
 export function decodePrivateStatus(status, { stage = "operation", errorContext } = {}) {
-    if (status === "ok" || status === BLUEKEY_STATUS_CODE.ok) return undefined;
+    if (status === "ok" || status === STEADKEY_STATUS_CODE.ok) return undefined;
     const code = privateStatusCode(status);
     const messages = isEnglish() ? privateMessagesEn : privateMessages;
-    const message = messages[code] ?? messages[BLUEKEY_STATUS_CODE.other];
-    const prefix = stage === "handshake" ? t("BlueKey 握手失败：", "BlueKey handshake failed: ") : "";
-    const context = sanitizeErrorContext(status, errorContext, BlueKeyPrivateErrorContextByStatus);
+    const message = messages[code] ?? messages[STEADKEY_STATUS_CODE.other];
+    const prefix = stage === "handshake" ? t("SteadKey 握手失败：", "SteadKey handshake failed: ") : "";
+    const context = sanitizeErrorContext(status, errorContext, SteadKeyPrivateErrorContextByStatus);
     let contextualMessage = message;
     if (status === "spaceInsufficient" && context.has("requiredBytes") && context.has("availableBytes")) {
         contextualMessage += isEnglish()
@@ -148,8 +148,8 @@ export function decodePrivateStatus(status, { stage = "operation", errorContext 
     } else if ((status === "invalidArgument" || status === "invalidLength") && context.has("field")) {
         contextualMessage += t("。请检查输入字段。", " Please check the input field.");
     }
-    const error = new BlueKeyError(prefix + contextualMessage, {
-        kind: code === BLUEKEY_STATUS_CODE.resultUnknown ? "resultUnknown" : "board",
+    const error = new SteadKeyError(prefix + contextualMessage, {
+        kind: code === STEADKEY_STATUS_CODE.resultUnknown ? "resultUnknown" : "board",
         domain: "management",
         status: privateStatusCodes.has(status) || (Number.isInteger(status) && status >= 0 && status <= 255)
             ? status : undefined,
@@ -168,7 +168,7 @@ export function throwPrivateStatus(status, options) {
 
 /** Keep transport failures separate from authenticated board status replies. */
 export function classifyTransportFailure(error, { outcomeUnknown = false } = {}) {
-    const failure = error instanceof Error ? error : Error(String(error ?? t("BlueKey 通信失败", "BlueKey communication failed")));
+    const failure = error instanceof Error ? error : Error(String(error ?? t("SteadKey 通信失败", "SteadKey communication failed")));
     if (failure.definitiveStatus) return failure;
     failure.source = "transport";
     if (outcomeUnknown) {

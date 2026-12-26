@@ -1,5 +1,5 @@
 #include "esp_err.h"
-#include "protocol/bluekey_status.h"
+#include "protocol/steadkey_status.h"
 #include "common/fido_limits.h"
 #include "common/settings_state.h"
 #include "hal/ble_platform.h"
@@ -7,9 +7,9 @@
 #include "protocol/ble_frames.h"
 #include "auth/ble_access.h"
 #include "auth/private_session.h"
-#include "protocol/bluekey_private_protocol.generated.h"
+#include "protocol/steadkey_private_protocol.generated.h"
 #include "protocol/ctap_wire.h"
-#if BLUEKEY_BLE_CREDIT_TRACE
+#if STEADKEY_BLE_CREDIT_TRACE
 #include "ble_credit_trace.h"
 #endif
 #include "state_machine/light_state.h"
@@ -18,7 +18,7 @@
 #include "root_key/root_service.h"
 #include "usecase/settings.h"
 #include "board_radio_switch.h"
-#if BLUEKEY_BOARD_RADIO_SWITCH
+#if STEADKEY_BOARD_RADIO_SWITCH
 #include "s3_radio_entropy.h"
 #include "nvs_flash.h"
 #include <stdatomic.h>
@@ -38,7 +38,7 @@
 #include "host/ble_sm.h"
 #include "host/ble_store.h"
 #include "mbedtls/platform_util.h"
-#if CONFIG_BLUEKEY_BLE_REGRESSION
+#if CONFIG_STEADKEY_BLE_REGRESSION
 #include "esp_mac.h"
 #endif
 #include "nimble/nimble_port.h"
@@ -48,16 +48,16 @@
 
 enum { RESPONSE = 3, KEEPALIVE = 4,
        FIDO_PING = 0x81, FIDO_MSG = 0x83, FIDO_ERROR = 0xbf,
-       FIDO_REVISION = 0x20, FIDO_PAIRING_MODE = 0x80, BLE_VALUE_LIMIT = BLUEKEY_BLE_FIDO_VALUE_LIMIT,
-       PRIVATE_BLE_VALUE_LIMIT = BLUEKEY_BLE_PRIVATE_VALUE_LIMIT,
-       HEADER = BLUEKEY_PRIVATE_FRAME_HEADER_BYTES, NO_CONNECTION = UINT16_MAX,
+       FIDO_REVISION = 0x20, FIDO_PAIRING_MODE = 0x80, BLE_VALUE_LIMIT = STEADKEY_BLE_FIDO_VALUE_LIMIT,
+       PRIVATE_BLE_VALUE_LIMIT = STEADKEY_BLE_PRIVATE_VALUE_LIMIT,
+       HEADER = STEADKEY_PRIVATE_FRAME_HEADER_BYTES, NO_CONNECTION = UINT16_MAX,
        RELAY_TASK_STACK = 16384 };
 static const int64_t fast_advertising_us = 30000000;
-static const char *tag = "bluekey";
-static ble_uuid128_t service_uuid = BLUEKEY_PRIVATE_SERVICE_UUID_INIT;
-static const ble_uuid128_t request_uuid = BLUEKEY_PRIVATE_REQUEST_UUID_INIT;
-static const ble_uuid128_t response_uuid = BLUEKEY_PRIVATE_RESPONSE_UUID_INIT;
-static const ble_uuid128_t status_uuid = BLUEKEY_PRIVATE_STATUS_UUID_INIT;
+static const char *tag = "steadkey";
+static ble_uuid128_t service_uuid = STEADKEY_PRIVATE_SERVICE_UUID_INIT;
+static const ble_uuid128_t request_uuid = STEADKEY_PRIVATE_REQUEST_UUID_INIT;
+static const ble_uuid128_t response_uuid = STEADKEY_PRIVATE_RESPONSE_UUID_INIT;
+static const ble_uuid128_t status_uuid = STEADKEY_PRIVATE_STATUS_UUID_INIT;
 static ble_uuid16_t fido_uuid = BLE_UUID16_INIT(0xfffd);
 static ble_uuid16_t advertised_services[] = {BLE_UUID16_INIT(0xfffd), BLE_UUID16_INIT(0x1812)};
 static const ble_uuid128_t fido_control_uuid = BLE_UUID128_INIT(
@@ -97,7 +97,7 @@ typedef struct {
     bool keyboard_subscribed;
     uint8_t peer_id[7];
     int64_t connect_until;
-    bluekey_ble_rx rx;
+    steadkey_ble_rx rx;
 } link;
 
 static link links[MAX_LINKS];
@@ -122,7 +122,7 @@ static uint8_t address_type;
 static uint16_t response_handle, fido_handle;
 static bool synced;
 static bool bond_storage_ready;
-static bluekey_ble_access access_window = {.compare_connection = BLUEKEY_BLE_NO_COMPARE};
+static steadkey_ble_access access_window = {.compare_connection = STEADKEY_BLE_NO_COMPARE};
 static bool pairing_succeeded;
 static bool keyboard_disconnected;
 static uint32_t generation;
@@ -130,9 +130,9 @@ static struct ble_npl_event advertising_event;
 static struct ble_npl_callout advertising_timer;
 static struct ble_npl_callout security_timer;
 static int64_t fast_advertising_until;
-static char device_name[BLUEKEY_NAME_MAX + 1];
+static char device_name[STEADKEY_NAME_MAX + 1];
 
-#if BLUEKEY_BOARD_RADIO_SWITCH
+#if STEADKEY_BOARD_RADIO_SWITCH
 static uint8_t input[CTAP_LIMIT];
 static atomic_bool radio_host_live;
 static atomic_bool radio_off;
@@ -165,7 +165,7 @@ static int gap_event(struct ble_gap_event *event, void *arg);
 
 static void refresh_advertising(void)
 {
-#if BLUEKEY_BOARD_RADIO_SWITCH
+#if STEADKEY_BOARD_RADIO_SWITCH
     if (!atomic_load(&radio_host_live)) return;
 #endif
     ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &advertising_event);
@@ -209,7 +209,7 @@ static bool live_bond_ready(bool connected, const struct ble_gap_conn_desc *desc
     const bool encrypted = connected && desc->sec_state.encrypted;
     const bool bonded = connected && desc->sec_state.bonded;
     const bool known = encrypted && bonded && stored_bond(&desc->peer_id_addr);
-    return bluekey_ble_access_bond_ready(connected, encrypted, bonded, known);
+    return steadkey_ble_access_bond_ready(connected, encrypted, bonded, known);
 }
 
 static link *link_add(uint16_t handle)
@@ -219,7 +219,7 @@ static link *link_add(uint16_t handle)
     memset(l, 0, sizeof(*l));
     l->active = true;
     l->handle = handle;
-#if BLUEKEY_BOARD_RADIO_SWITCH
+#if STEADKEY_BOARD_RADIO_SWITCH
     generation = (generation + 1) & UINT32_C(0x7fffffff);
     if (!generation) generation = 1;
     l->generation = generation;
@@ -228,20 +228,20 @@ static link *link_add(uint16_t handle)
 #endif
     struct ble_gap_conn_desc desc;
     l->known_bond = !ble_gap_conn_find(handle, &desc) && stored_bond(&desc.peer_id_addr);
-    l->connect_until = bluekey_ble_access_initial_link_deadline(&access_window, esp_timer_get_time());
+    l->connect_until = steadkey_ble_access_initial_link_deadline(&access_window, esp_timer_get_time());
     return l;
 }
 
 static void link_remove(link *l)
 {
     bool keyboard_active = l->keyboard_subscribed;
-    bluekey_private_disconnect(BLUEKEY_PRIVATE_CARRIER_BLE, l->handle, l->generation);
+    steadkey_private_disconnect(STEADKEY_PRIVATE_CARRIER_BLE, l->handle, l->generation);
     l->active = false;
     l->handle = NO_CONNECTION;
     l->authenticated = l->mac_relay_ready = l->fido_subscribed = l->fido_version_selected =
         l->keyboard_subscribed = false;
     memset(l->peer_id, 0, sizeof(l->peer_id));
-    bluekey_ble_clear_request(&l->rx);
+    steadkey_ble_clear_request(&l->rx);
     if (executing_link == (int)(l - links)) executing_link = -1;
     if (keyboard_active) keyboard_disconnected = true;
 }
@@ -249,7 +249,7 @@ static void link_remove(link *l)
 static void mark_encrypted_bond(link *l, const struct ble_gap_conn_desc *desc)
 {
     // A different, already bonded host may reconnect during the pairing window.
-    if (!l->known_bond && bluekey_ble_access_close_pairing(&access_window)) {
+    if (!l->known_bond && steadkey_ble_access_close_pairing(&access_window)) {
         pairing_succeeded = true;
         refresh_advertising();
     }
@@ -273,16 +273,16 @@ static link *link_track(uint16_t handle)
 {
     link *l = link_at(handle);
     if (l) return l;
-    int limit = bluekey_ble_access_management_open(&access_window) ? MAX_LINKS : MAX_HOST_LINKS;
+    int limit = steadkey_ble_access_management_open(&access_window) ? MAX_LINKS : MAX_HOST_LINKS;
     if (link_count() >= limit) return NULL;
-    if (bluekey_ble_access_management_open(&access_window) || bluekey_ble_access_pairing_open(&access_window, esp_timer_get_time()) || bond_count() > 0)
+    if (steadkey_ble_access_management_open(&access_window) || steadkey_ble_access_pairing_open(&access_window, esp_timer_get_time()) || bond_count() > 0)
         return link_add(handle);
     return NULL;
 }
 
 int protection_bonds_count(void)
 {
-#if BLUEKEY_BOARD_RADIO_SWITCH
+#if STEADKEY_BOARD_RADIO_SWITCH
     if (!atomic_load(&radio_host_live)) return 0;
 #endif
     return bond_count();
@@ -320,32 +320,32 @@ bool protection_bonds_delete(const uint8_t *id)
     return deleted;
 }
 
-bluekey_result protection_bonds_reset(bool erase_root, bool preserve_bonds)
+steadkey_result protection_bonds_reset(bool erase_root, bool preserve_bonds)
 {
-#if BLUEKEY_BOARD_RADIO_SWITCH
+#if STEADKEY_BOARD_RADIO_SWITCH
     if (!atomic_load(&radio_host_live)) {
         if (!preserve_bonds && !(erase_root && root_service_is_software()) &&
-            nvs_flash_erase() != ESP_OK) return BLUEKEY_ERR_IO_FAILURE;
+            nvs_flash_erase() != ESP_OK) return STEADKEY_ERR_IO_FAILURE;
         return protection_bonds_prepare_reset(preserve_bonds, erase_root);
     }
 #endif
-    if (!preserve_bonds && ble_store_clear() != 0) return BLUEKEY_ERR_IO_FAILURE;
-    bluekey_result result = protection_bonds_prepare_reset(preserve_bonds, erase_root);
-    if (result != BLUEKEY_OK) ESP_LOGE(tag, "Reset bond preparation failed: %ld", (long)result);
+    if (!preserve_bonds && ble_store_clear() != 0) return STEADKEY_ERR_IO_FAILURE;
+    steadkey_result result = protection_bonds_prepare_reset(preserve_bonds, erase_root);
+    if (result != STEADKEY_OK) ESP_LOGE(tag, "Reset bond preparation failed: %ld", (long)result);
     return result;
 }
 
 static void advertise(struct ble_npl_event *event)
 {
     (void)event;
-#if BLUEKEY_BOARD_RADIO_SWITCH
+#if STEADKEY_BOARD_RADIO_SWITCH
     if (!atomic_load(&radio_host_live)) return;
 #endif
     int64_t now = esp_timer_get_time();
     xSemaphoreTake(lock, portMAX_DELAY);
     int64_t pair_until = access_window.pairing_until;
     bool pairing = pair_until > now;
-    bool management = bluekey_ble_access_management_open(&access_window);
+    bool management = steadkey_ble_access_management_open(&access_window);
     int connected = link_count();
     bool host_ready = synced;
     int64_t fast_until = fast_advertising_until;
@@ -436,7 +436,7 @@ static void request_link_parameters(const struct ble_gap_conn_desc *desc)
     /* Keep a responsive interval selected by the central. Starting another
      * LL procedure here delays the first GATT exchange on some hosts. */
     if (desc->conn_itvl >= 12 && desc->conn_itvl <= params.itvl_max) return;
-#if BLUEKEY_BLE_CREDIT_TRACE
+#if STEADKEY_BLE_CREDIT_TRACE
     ESP_LOGI(tag, "BLE parameter request: current interval %u latency %u; requested %u-%u latency %u",
              desc->conn_itvl, desc->conn_latency, params.itvl_min, params.itvl_max, params.latency);
 #endif
@@ -460,7 +460,7 @@ static void request_link_data_length(uint16_t handle)
 static void check_link_security(struct ble_npl_event *event)
 {
     (void)event;
-#if BLUEKEY_BOARD_RADIO_SWITCH
+#if STEADKEY_BOARD_RADIO_SWITCH
     if (!atomic_load(&radio_host_live)) return;
 #endif
     int64_t now = esp_timer_get_time();
@@ -471,7 +471,7 @@ static void check_link_security(struct ble_npl_event *event)
     for (size_t i = 0; i < MAX_LINKS; i++) {
         link *l = &links[i];
         if (!l->active) continue;
-        if (bluekey_ble_access_expire_link(&l->connect_until, now)) {
+        if (steadkey_ble_access_expire_link(&l->connect_until, now)) {
             stalled[count++] = l->handle;
         } else if (l->connect_until && l->connect_until < next) {
             next = l->connect_until;
@@ -499,7 +499,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
             // A peer may reject that procedure while its BLE link stays up.
             if (!status || (status == BLE_ERR_UNSUPP_REM_FEATURE && connected)) {
                 xSemaphoreTake(lock, portMAX_DELAY);
-                bool discoverable = bluekey_ble_access_management_open(&access_window);
+                bool discoverable = steadkey_ble_access_management_open(&access_window);
                 link *l = link_track(handle);
                 if (l && live_bond_ready(connected, &desc))
                     mark_encrypted_bond(l, &desc);
@@ -536,7 +536,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
             if (l) link_remove(l);
             if (access_window.compare_connection == handle) {
                 note_compare_ended(access_window.compare_accepted ? 0 : access_window.compare_started, esp_timer_get_time());
-                bluekey_ble_access_clear_compare(&access_window);
+                steadkey_ble_access_clear_compare(&access_window);
             }
             xSemaphoreGive(lock);
             if (worker) xTaskNotifyGive(worker);
@@ -553,8 +553,8 @@ static int gap_event(struct ble_gap_event *event, void *arg)
                 l->mac_relay_subscribed = event->subscribe.cur_notify;
                 if (!l->mac_relay_subscribed) {
                     l->mac_relay_ready = false;
-                    bluekey_private_disconnect(BLUEKEY_PRIVATE_CARRIER_BLE, l->handle, l->generation);
-                    if (!l->rx.fido_command) bluekey_ble_invalidate_rx(&l->rx, executing_link == l - links);
+                    steadkey_private_disconnect(STEADKEY_PRIVATE_CARRIER_BLE, l->handle, l->generation);
+                    if (!l->rx.fido_command) steadkey_ble_invalidate_rx(&l->rx, executing_link == l - links);
                 }
             }
             if (l && event->subscribe.attr_handle == fido_handle) {
@@ -562,7 +562,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
                 ESP_LOGI(tag, "FIDO status notifications %s on handle %u",
                          l->fido_subscribed ? "enabled" : "disabled", l->handle);
                 if (!l->fido_subscribed && l->rx.fido_command) {
-                    bluekey_ble_invalidate_rx(&l->rx, executing_link == l - links);
+                    steadkey_ble_invalidate_rx(&l->rx, executing_link == l - links);
                 }
             }
             if (l && event->subscribe.attr_handle == keyboard_report_handle) {
@@ -577,7 +577,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
             bool capacity = bond_count() < CONFIG_BT_NIMBLE_MAX_BONDS;
             xSemaphoreTake(lock, portMAX_DELAY);
             link *l = link_at(handle);
-            const bool allow = bluekey_ble_access_request_compare(&access_window, handle, esp_timer_get_time(),
+            const bool allow = steadkey_ble_access_request_compare(&access_window, handle, esp_timer_get_time(),
                 bond_storage_ready, capacity, l != NULL, event->passkey.params.action == BLE_SM_IOACT_NUMCMP);
             xSemaphoreGive(lock);
             if (allow) {
@@ -601,7 +601,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
                      desc.sec_state.authenticated, desc.sec_state.bonded);
             xSemaphoreTake(lock, portMAX_DELAY);
             link *l = secure ? link_track(handle) : link_at(handle);
-            bool pairing_window = bluekey_ble_access_pairing_open(&access_window, esp_timer_get_time());
+            bool pairing_window = steadkey_ble_access_pairing_open(&access_window, esp_timer_get_time());
             bool newly_secure = secure && l && !l->authenticated;
             bool check_parameters = secure && l && !l->parameters_checked && !event->enc_change.status;
             if (l) {
@@ -612,14 +612,14 @@ static int gap_event(struct ble_gap_event *event, void *arg)
                 else {
                     l->authenticated = false;
                     l->mac_relay_ready = false;
-                    bluekey_private_disconnect(BLUEKEY_PRIVATE_CARRIER_BLE, l->handle, l->generation);
-                    bluekey_ble_access_restart_link_deadline(&l->connect_until, esp_timer_get_time());
-                    bluekey_ble_invalidate_rx(&l->rx, executing_link == l - links);
+                    steadkey_private_disconnect(STEADKEY_PRIVATE_CARRIER_BLE, l->handle, l->generation);
+                    steadkey_ble_access_restart_link_deadline(&l->connect_until, esp_timer_get_time());
+                    steadkey_ble_invalidate_rx(&l->rx, executing_link == l - links);
                 }
             }
             if (access_window.compare_connection == handle)
                 note_compare_ended(access_window.compare_accepted ? 0 : access_window.compare_started, esp_timer_get_time());
-            if (bluekey_ble_access_complete_compare(&access_window, handle, secure)) pairing_succeeded = true;
+            if (steadkey_ble_access_complete_compare(&access_window, handle, secure)) pairing_succeeded = true;
             xSemaphoreGive(lock);
             if (worker) xTaskNotifyGive(worker);
             check_link_security(NULL);
@@ -629,7 +629,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
             }
             // During a physical pairing window the peer can start a new SMP
             // exchange after a missing key. Keep the handshake deadline in force.
-            if (!secure && bluekey_ble_access_close_insecure_link(pairing_window, desc.sec_state.encrypted,
+            if (!secure && steadkey_ble_access_close_insecure_link(pairing_window, desc.sec_state.encrypted,
                     event->enc_change.status != 0,
                     event->enc_change.status == BLE_HS_HCI_ERR(BLE_ERR_PINKEY_MISSING))) {
                 ble_gap_terminate(handle, BLE_ERR_REM_USER_CONN_TERM);
@@ -643,10 +643,10 @@ static int gap_event(struct ble_gap_event *event, void *arg)
             struct ble_gap_conn_desc desc;
             if (ble_gap_conn_find(handle, &desc)) return BLE_GAP_REPEAT_PAIRING_IGNORE;
             xSemaphoreTake(lock, portMAX_DELAY);
-            const bool window_open = bluekey_ble_access_may_retry_pairing(&access_window, esp_timer_get_time(),
+            const bool window_open = steadkey_ble_access_may_retry_pairing(&access_window, esp_timer_get_time(),
                                                                           bond_storage_ready);
             link *l = window_open ? link_track(handle) : NULL;
-            const bool allow = bluekey_ble_access_allow_bond_replacement(l != NULL, l && l->authenticated,
+            const bool allow = steadkey_ble_access_allow_bond_replacement(l != NULL, l && l->authenticated,
                 desc.sec_state.encrypted, event->repeat_pairing.new_bonding, event->repeat_pairing.new_sc);
             xSemaphoreGive(lock);
             // The BOOT-opened window permits replacing only this peer's stale
@@ -666,7 +666,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
             break;
         case BLE_GAP_EVENT_DATA_LEN_CHG: {
             uint16_t handle = event->data_len_chg.conn_handle;
-#if CONFIG_BLUEKEY_OBSERVABILITY
+#if CONFIG_STEADKEY_OBSERVABILITY
             ESP_LOGI(tag, "BLE data length: handle %u tx %u rx %u octets", handle,
                      event->data_len_chg.max_tx_octets, event->data_len_chg.max_rx_octets);
 #endif
@@ -685,7 +685,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
             }
             break;
         }
-#if CONFIG_BLUEKEY_OBSERVABILITY
+#if CONFIG_STEADKEY_OBSERVABILITY
         case BLE_GAP_EVENT_PHY_UPDATE_COMPLETE:
             ESP_LOGI(tag, "BLE PHY update: handle %u status %d tx %u rx %u",
                      event->phy_updated.conn_handle, event->phy_updated.status,
@@ -716,11 +716,11 @@ static int write_request(uint16_t handle, struct os_mbuf *mbuf)
     xSemaphoreTake(lock, portMAX_DELAY);
     link *l = link_at(handle);
     int result = BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
-    if (l && bluekey_ble_access_private_ready(l->authenticated, l->mac_relay_ready)) {
-        const bluekey_ble_frame_result rx = bluekey_ble_receive_private(&l->rx, frame, length,
+    if (l && steadkey_ble_access_private_ready(l->authenticated, l->mac_relay_ready)) {
+        const steadkey_ble_frame_result rx = steadkey_ble_receive_private(&l->rx, frame, length,
             executing_link == l - links, esp_timer_get_time());
-        result = rx == BLUEKEY_OK ? 0 :
-            rx == BLUEKEY_ERR_BLE_PRIVATE_FRAME_BUSY ? BLE_ATT_ERR_INSUFFICIENT_RES : BLE_ATT_ERR_UNLIKELY;
+        result = rx == STEADKEY_OK ? 0 :
+            rx == STEADKEY_ERR_BLE_PRIVATE_FRAME_BUSY ? BLE_ATT_ERR_INSUFFICIENT_RES : BLE_ATT_ERR_UNLIKELY;
     }
     xSemaphoreGive(lock);
     mbedtls_platform_zeroize(frame, length);
@@ -786,16 +786,16 @@ static int fido_access(uint16_t handle, uint16_t attribute, struct ble_gatt_acce
     } else if (!ble_uuid_cmp(uuid, &fido_revision_uuid.u)) {
         if (length == 1 && frame[0] == FIDO_REVISION) l->fido_version_selected = true;
         else result = BLE_ATT_ERR_UNLIKELY;
-    } else if (!bluekey_ble_access_fido_write_ready(l->fido_subscribed, l->fido_version_selected)) {
+    } else if (!steadkey_ble_access_fido_write_ready(l->fido_subscribed, l->fido_version_selected)) {
         result = BLE_ATT_ERR_UNLIKELY;
     } else {
-        error = bluekey_ble_receive_fido(&l->rx, frame, length, executing_link == l - links, esp_timer_get_time());
+        error = steadkey_ble_receive_fido(&l->rx, frame, length, executing_link == l - links, esp_timer_get_time());
     }
     xSemaphoreGive(lock);
     mbedtls_platform_zeroize(frame, length);
     if (error) {
         uint8_t reply[] = {FIDO_ERROR, 0, 1, error};
-        bluekey_ble_notify(handle, fido_handle, reply, sizeof(reply));
+        steadkey_ble_notify(handle, fido_handle, reply, sizeof(reply));
     }
     if (!result) xTaskNotifyGive(worker);
     return result;
@@ -840,7 +840,7 @@ static const struct ble_gatt_svc_def services[] = {
         .type = BLE_GATT_SVC_TYPE_PRIMARY, .uuid = BLE_UUID16_DECLARE(0x180a),
         .characteristics = (const struct ble_gatt_chr_def[]) {
             {.uuid = BLE_UUID16_DECLARE(0x2a29), .access_cb = device_information,
-             .arg = "BlueKey", .flags = BLE_GATT_CHR_F_READ},
+             .arg = "SteadKey", .flags = BLE_GATT_CHR_F_READ},
             {.uuid = BLE_UUID16_DECLARE(0x2a24), .access_cb = device_information,
              .arg = "ESP32-S3",
              .flags = BLE_GATT_CHR_F_READ},
@@ -870,18 +870,18 @@ uint16_t ble_platform_attribute_handle(bool fido)
 static bool send_message_observed(request_context *request, uint8_t type, const uint8_t *data,
                                   size_t size, ble_tx_observation *observation)
 {
-    const uint16_t mtu = bluekey_ble_mtu(request->connection);
+    const uint16_t mtu = steadkey_ble_mtu(request->connection);
     const bool fido = request->fido_command != 0;
-    bluekey_ble_tx tx = {0};
+    steadkey_ble_tx tx = {0};
     const int64_t started = observation ? esp_timer_get_time() : 0;
     do {
         const size_t offset = tx.offset;
         uint8_t frame[PRIVATE_BLE_VALUE_LIMIT];
-        const size_t frame_size = bluekey_ble_next_frame(&tx, mtu, request->fido_command,
+        const size_t frame_size = steadkey_ble_next_frame(&tx, mtu, request->fido_command,
                                                          type, request->id, data, size, frame);
         if (!frame_size) return false;
         uint32_t backpressure = 0;
-        const bool ok = bluekey_ble_send_frame(request->connection, request->generation, fido,
+        const bool ok = steadkey_ble_send_frame(request->connection, request->generation, fido,
                                                frame, frame_size, type != KEEPALIVE,
                                                observation ? &backpressure : NULL);
         mbedtls_platform_zeroize(frame, frame_size);
@@ -899,7 +899,7 @@ static bool send_message_observed(request_context *request, uint8_t type, const 
     return true;
 }
 
-#if BLUEKEY_BOARD_RADIO_SWITCH
+#if STEADKEY_BOARD_RADIO_SWITCH
 static bool send_message(request_context *request, uint8_t type, const uint8_t *data, size_t size)
 {
     return send_message_observed(request, type, data, size, NULL);
@@ -909,7 +909,7 @@ static bool send_message(request_context *request, uint8_t type, const uint8_t *
 bool ble_platform_pairing_open(int64_t now)
 {
     xSemaphoreTake(lock, portMAX_DELAY);
-    bool open = bluekey_ble_access_pairing_open(&access_window, now);
+    bool open = steadkey_ble_access_pairing_open(&access_window, now);
     xSemaphoreGive(lock);
     return open;
 }
@@ -917,7 +917,7 @@ bool ble_platform_pairing_open(int64_t now)
 bool ble_platform_management_open(void)
 {
     xSemaphoreTake(lock, portMAX_DELAY);
-    bool open = bluekey_ble_access_management_open(&access_window);
+    bool open = steadkey_ble_access_management_open(&access_window);
     xSemaphoreGive(lock);
     return open;
 }
@@ -933,7 +933,7 @@ int64_t ble_platform_management_until(void)
 bool ble_platform_accept_compare(uint16_t connection, int64_t started, int64_t now)
 {
     xSemaphoreTake(lock, portMAX_DELAY);
-    const bool accepted = bluekey_ble_access_accept_compare(&access_window, connection, started, now);
+    const bool accepted = steadkey_ble_access_accept_compare(&access_window, connection, started, now);
     xSemaphoreGive(lock);
     return accepted;
 }
@@ -943,7 +943,7 @@ bool ble_platform_expire_pairing(int64_t now)
     xSemaphoreTake(lock, portMAX_DELAY);
     const int64_t started = access_window.compare_accepted ? 0 : access_window.compare_started;
     const int64_t until = access_window.pairing_until;
-    const bool expired = bluekey_ble_access_expire_pairing(&access_window, now);
+    const bool expired = steadkey_ble_access_expire_pairing(&access_window, now);
     if (expired) note_compare_ended(started, until);
     xSemaphoreGive(lock);
     return expired;
@@ -952,7 +952,7 @@ bool ble_platform_expire_pairing(int64_t now)
 void ble_platform_open_pairing(int64_t now)
 {
     xSemaphoreTake(lock, portMAX_DELAY);
-    bluekey_ble_access_open_pairing(&access_window, now);
+    steadkey_ble_access_open_pairing(&access_window, now);
     fast_advertising_until = now + fast_advertising_us;
     xSemaphoreGive(lock);
 }
@@ -960,21 +960,21 @@ void ble_platform_open_pairing(int64_t now)
 bool ble_platform_close_management(void)
 {
     xSemaphoreTake(lock, portMAX_DELAY);
-    const bool closed = bluekey_ble_access_close_management(&access_window);
+    const bool closed = steadkey_ble_access_close_management(&access_window);
     xSemaphoreGive(lock);
     return closed;
 }
 
 size_t ble_platform_link_capacity(void) { return MAX_LINKS; }
 
-size_t ble_platform_active_links(bluekey_ble_link_info *out, size_t capacity)
+size_t ble_platform_active_links(steadkey_ble_link_info *out, size_t capacity)
 {
     size_t count = 0;
     if (!out || !capacity) return 0;
     xSemaphoreTake(lock, portMAX_DELAY);
     for (size_t i = 0; i < MAX_LINKS && count < capacity; i++) {
         if (!links[i].active) continue;
-        out[count++] = (bluekey_ble_link_info){
+        out[count++] = (steadkey_ble_link_info){
             .connection = links[i].handle,
             .generation = links[i].generation,
             .authenticated = links[i].authenticated,
@@ -993,24 +993,24 @@ static void open_management_window(void)
 {
     int64_t now = esp_timer_get_time();
     xSemaphoreTake(lock, portMAX_DELAY);
-    bluekey_ble_access_open_management(&access_window, now);
+    steadkey_ble_access_open_management(&access_window, now);
     fast_advertising_until = now + fast_advertising_us;
     xSemaphoreGive(lock);
     refresh_advertising();
 }
 
-bluekey_ble_input_snapshot ble_platform_take_input_events(void)
+steadkey_ble_input_snapshot ble_platform_take_input_events(void)
 {
-    bluekey_ble_input_snapshot events = {.radio_live = true, .bond_ready = bond_storage_ready};
+    steadkey_ble_input_snapshot events = {.radio_live = true, .bond_ready = bond_storage_ready};
     xSemaphoreTake(lock, portMAX_DELAY);
-#if BLUEKEY_BOARD_RADIO_SWITCH
+#if STEADKEY_BOARD_RADIO_SWITCH
     events.radio_switch = true;
     events.radio_live = atomic_load(&radio_host_live);
 #endif
     link *keyboard = NULL;
     for (int i = 0; i < MAX_LINKS; i++) {
         link *l = &links[i];
-        if (bluekey_ble_auth_keyboard_peer(l->active, l->authenticated, l->keyboard_subscribed, l->peer_id)) {
+        if (steadkey_ble_auth_keyboard_peer(l->active, l->authenticated, l->keyboard_subscribed, l->peer_id)) {
             keyboard = l;
         }
     }
@@ -1034,14 +1034,14 @@ void ble_platform_open_management(void) { open_management_window(); }
 
 void ble_platform_request_radio(void)
 {
-#if BLUEKEY_BOARD_RADIO_SWITCH
+#if STEADKEY_BOARD_RADIO_SWITCH
     radio_toggle_requested = true;
 #endif
 }
 
 void ble_platform_wake_radio_worker(void)
 {
-#if BLUEKEY_BOARD_RADIO_SWITCH
+#if STEADKEY_BOARD_RADIO_SWITCH
     if (radio_toggle_requested) xTaskNotifyGive(worker);
 #endif
 }
@@ -1053,7 +1053,7 @@ void ble_platform_reject_compare(uint16_t connection, int64_t started)
     xSemaphoreTake(lock, portMAX_DELAY);
     const bool current = access_window.compare_connection == connection &&
                          access_window.compare_started == started && !access_window.compare_accepted;
-    if (current) bluekey_ble_access_clear_compare(&access_window);
+    if (current) steadkey_ble_access_clear_compare(&access_window);
     xSemaphoreGive(lock);
     if (current) ble_gap_terminate(connection, BLE_ERR_REM_USER_CONN_TERM);
 }
@@ -1107,12 +1107,12 @@ bool ble_platform_send_message(uint16_t connection, uint32_t generation, uint8_t
 void ble_platform_send_fido_error(uint16_t connection, uint8_t error_code)
 {
     const uint8_t error[] = {FIDO_ERROR, 0, 1, error_code};
-    (void)bluekey_ble_notify(connection, fido_handle, error, sizeof(error));
+    (void)steadkey_ble_notify(connection, fido_handle, error, sizeof(error));
 }
 
 void ble_platform_trace_bulk_tx(uint16_t connection, const char *operation, size_t result, size_t capacity)
 {
-#if BLUEKEY_BLE_CREDIT_TRACE
+#if STEADKEY_BLE_CREDIT_TRACE
     (void)operation;
     (void)result;
     (void)capacity;
@@ -1134,7 +1134,7 @@ void ble_platform_trace_bulk_tx(uint16_t connection, const char *operation, size
     ESP_LOGI(tag, "BLE links at bulk reply: active %u encrypted %u HID subscribers %u "
              "HID on same link %u FIDO on same link %u", active, encrypted_links,
              hid_subscribers, same_hid, same_fido);
-    bluekey_ble_credit_trace_begin(connection);
+    steadkey_ble_credit_trace_begin(connection);
 #else
     (void)connection; (void)operation; (void)result; (void)capacity;
 #endif
@@ -1142,15 +1142,15 @@ void ble_platform_trace_bulk_tx(uint16_t connection, const char *operation, size
 
 void ble_platform_trace_bulk_finish(void)
 {
-#if BLUEKEY_BLE_CREDIT_TRACE
-    bluekey_ble_credit_trace_finish();
+#if STEADKEY_BLE_CREDIT_TRACE
+    steadkey_ble_credit_trace_finish();
 #endif
 }
 
 void ble_platform_log_bulk_tx(uint16_t connection, uint16_t mtu, uint32_t bytes,
                               uint32_t frames, uint32_t backpressure, int64_t send_us)
 {
-#if CONFIG_BLUEKEY_OBSERVABILITY
+#if CONFIG_STEADKEY_OBSERVABILITY
     struct ble_gap_conn_desc desc;
     uint16_t interval = ble_gap_conn_find(connection, &desc) == 0 ? desc.conn_itvl : 0;
     ESP_LOGI(tag, "BLE relay TX: %" PRIu32 " bytes, %" PRIu32 " frames, "
@@ -1163,7 +1163,7 @@ void ble_platform_log_bulk_tx(uint16_t connection, uint16_t mtu, uint32_t bytes,
 
 void ble_platform_sync_device_name(const char *name)
 {
-#if !CONFIG_BLUEKEY_BLE_REGRESSION
+#if !CONFIG_STEADKEY_BLE_REGRESSION
     if (!name) return;
     bool changed = false;
     xSemaphoreTake(lock, portMAX_DELAY);
@@ -1181,7 +1181,7 @@ void ble_platform_sync_device_name(const char *name)
 #endif
 }
 
-#if BLUEKEY_BOARD_RADIO_SWITCH
+#if STEADKEY_BOARD_RADIO_SWITCH
 static void ble_service_without_gate(int64_t now, int64_t *next_keepalive)
 {
     if (radio_toggle_requested) board_radio_cancel_touch();
@@ -1192,24 +1192,24 @@ static void ble_service_without_gate(int64_t now, int64_t *next_keepalive)
     request_context busy_keepalive = {0};
     bool send_keepalive = now >= *next_keepalive;
     xSemaphoreTake(lock, portMAX_DELAY);
-    bool management_expired = bluekey_ble_access_expire_management(&access_window, now);
+    bool management_expired = steadkey_ble_access_expire_management(&access_window, now);
     for (int i = 0; i < MAX_LINKS; i++) {
         link *l = &links[i];
         if (!l->active) continue;
-        const bluekey_ble_fragment_state expired = bluekey_ble_expire_fragment(&l->rx, now);
-        if (expired != BLUEKEY_BLE_FRAGMENT_LIVE) {
-            if (expired == BLUEKEY_BLE_FRAGMENT_EXPIRED_FIDO) timeout_handles[timeout_count++] = l->handle;
+        const steadkey_ble_fragment_state expired = steadkey_ble_expire_fragment(&l->rx, now);
+        if (expired != STEADKEY_BLE_FRAGMENT_LIVE) {
+            if (expired == STEADKEY_BLE_FRAGMENT_EXPIRED_FIDO) timeout_handles[timeout_count++] = l->handle;
             continue;
         }
-        const bool fido_ready = l->rx.fido_command && bluekey_ble_message_ready(&l->rx) &&
-            bluekey_ble_access_fido_ready(l->authenticated, l->fido_subscribed);
-        if (fido_ready && bluekey_ble_message_is_ping(&l->rx) && !ping.fido_command) {
-            const bluekey_ble_message message = bluekey_ble_copy_message(&l->rx, input);
+        const bool fido_ready = l->rx.fido_command && steadkey_ble_message_ready(&l->rx) &&
+            steadkey_ble_access_fido_ready(l->authenticated, l->fido_subscribed);
+        if (fido_ready && steadkey_ble_message_is_ping(&l->rx) && !ping.fido_command) {
+            const steadkey_ble_message message = steadkey_ble_copy_message(&l->rx, input);
             ping_length = message.length;
             ping.connection = l->handle;
             ping.generation = l->generation;
             ping.fido_command = l->rx.fido_command;
-            bluekey_ble_clear_request(&l->rx);
+            steadkey_ble_clear_request(&l->rx);
         } else if (send_keepalive && fido_ready && !busy_keepalive.fido_command) {
             busy_keepalive.connection = l->handle;
             busy_keepalive.generation = l->generation;
@@ -1218,7 +1218,7 @@ static void ble_service_without_gate(int64_t now, int64_t *next_keepalive)
     }
     xSemaphoreGive(lock);
     for (size_t i = 0; i < timeout_count; i++) {
-        ble_platform_send_fido_error(timeout_handles[i], BLUEKEY_FIDO_TRANSPORT_ERR_MESSAGE_TIMEOUT);
+        ble_platform_send_fido_error(timeout_handles[i], STEADKEY_FIDO_TRANSPORT_ERR_MESSAGE_TIMEOUT);
     }
     if (management_expired) refresh_advertising();
     if (ping.fido_command) {
@@ -1245,7 +1245,7 @@ void ble_platform_leave_application(void)
 
 void ble_platform_service_busy(void)
 {
-#if BLUEKEY_BOARD_RADIO_SWITCH
+#if STEADKEY_BOARD_RADIO_SWITCH
     static int64_t next_busy_keepalive;
     ble_service_without_gate(esp_timer_get_time(), &next_busy_keepalive);
 #endif
@@ -1270,7 +1270,7 @@ void ble_platform_notify_input(void)
 
 bool ble_platform_take_radio_toggle(void)
 {
-#if BLUEKEY_BOARD_RADIO_SWITCH
+#if STEADKEY_BOARD_RADIO_SWITCH
     if (!radio_toggle_requested) return false;
     radio_toggle_requested = false;
     return true;
@@ -1281,7 +1281,7 @@ bool ble_platform_take_radio_toggle(void)
 
 void ble_platform_toggle_radio(void)
 {
-#if BLUEKEY_BOARD_RADIO_SWITCH
+#if STEADKEY_BOARD_RADIO_SWITCH
     toggle_radio();
 #endif
 }
@@ -1289,7 +1289,7 @@ void ble_platform_toggle_radio(void)
 bool ble_platform_expire_management(int64_t now)
 {
     xSemaphoreTake(lock, portMAX_DELAY);
-    const bool expired = bluekey_ble_access_expire_management(&access_window, now);
+    const bool expired = steadkey_ble_access_expire_management(&access_window, now);
     xSemaphoreGive(lock);
     if (expired) {
         ESP_LOGI(tag, "Management window timed out");
@@ -1298,13 +1298,13 @@ bool ble_platform_expire_management(int64_t now)
     return expired;
 }
 
-bool ble_platform_take_rx(bluekey_ble_rx_request *out, uint8_t *buffer, size_t capacity,
+bool ble_platform_take_rx(steadkey_ble_rx_request *out, uint8_t *buffer, size_t capacity,
                           uint16_t *timeout_handles, size_t *timeout_count, size_t max_timeouts)
 {
     static int next_link;
     const int64_t now = esp_timer_get_time();
-#if BLUEKEY_BLE_CREDIT_TRACE
-    bluekey_ble_credit_trace_poll();
+#if STEADKEY_BLE_CREDIT_TRACE
+    steadkey_ble_credit_trace_poll();
 #endif
     *timeout_count = 0;
     xSemaphoreTake(lock, portMAX_DELAY);
@@ -1313,16 +1313,16 @@ bool ble_platform_take_rx(bluekey_ble_rx_request *out, uint8_t *buffer, size_t c
         int i = (next_link + offset) % MAX_LINKS;
         link *l = &links[i];
         if (!l->active) continue;
-        const bluekey_ble_fragment_state expired = bluekey_ble_expire_fragment(&l->rx, now);
-        if (expired != BLUEKEY_BLE_FRAGMENT_LIVE) {
-            if (expired == BLUEKEY_BLE_FRAGMENT_EXPIRED_FIDO && *timeout_count < max_timeouts)
+        const steadkey_ble_fragment_state expired = steadkey_ble_expire_fragment(&l->rx, now);
+        if (expired != STEADKEY_BLE_FRAGMENT_LIVE) {
+            if (expired == STEADKEY_BLE_FRAGMENT_EXPIRED_FIDO && *timeout_count < max_timeouts)
                 timeout_handles[(*timeout_count)++] = l->handle;
             continue;
         }
         const bool admitted = l->rx.fido_command
-            ? bluekey_ble_access_fido_ready(l->authenticated, l->fido_subscribed)
-            : bluekey_ble_access_private_ready(l->authenticated, l->mac_relay_ready);
-        if (chosen < 0 && admitted && bluekey_ble_message_ready(&l->rx)) {
+            ? steadkey_ble_access_fido_ready(l->authenticated, l->fido_subscribed)
+            : steadkey_ble_access_private_ready(l->authenticated, l->mac_relay_ready);
+        if (chosen < 0 && admitted && steadkey_ble_message_ready(&l->rx)) {
             chosen = i;
         }
     }
@@ -1331,13 +1331,13 @@ bool ble_platform_take_rx(bluekey_ble_rx_request *out, uint8_t *buffer, size_t c
         link *l = &links[chosen];
         executing_link = chosen;
         next_link = (chosen + 1) % MAX_LINKS;
-        const bluekey_ble_message message = bluekey_ble_copy_message(&l->rx, buffer);
-        *out = (bluekey_ble_rx_request){
+        const steadkey_ble_message message = steadkey_ble_copy_message(&l->rx, buffer);
+        *out = (steadkey_ble_rx_request){
             .connection = l->handle,
             .generation = l->generation,
             .id = message.request_id,
             .fido_command = message.fido_command,
-            .mtu = bluekey_ble_mtu(l->handle),
+            .mtu = steadkey_ble_mtu(l->handle),
             .length = message.length,
         };
         memcpy(out->peer_id, l->peer_id, sizeof(out->peer_id));
@@ -1352,7 +1352,7 @@ void ble_platform_complete_rx(uint16_t connection, uint32_t generation)
     if (executing_link >= 0 && executing_link < MAX_LINKS) {
         link *l = &links[executing_link];
         if (l->active && l->handle == connection && l->generation == generation) {
-            bluekey_ble_clear_request(&l->rx);
+            steadkey_ble_clear_request(&l->rx);
         }
         executing_link = -1;
     }
@@ -1361,10 +1361,10 @@ void ble_platform_complete_rx(uint16_t connection, uint32_t generation)
 
 static void host_sync(void)
 {
-#if BLUEKEY_BOARD_RADIO_SWITCH
+#if STEADKEY_BOARD_RADIO_SWITCH
     if (!atomic_load(&radio_host_live)) return;
 #endif
-#if CONFIG_BLUEKEY_BLE_REGRESSION
+#if CONFIG_STEADKEY_BLE_REGRESSION
     uint8_t test_address[6];
     if (esp_read_mac(test_address, ESP_MAC_BT) != ESP_OK) return;
     test_address[0] ^= 0x5a;
@@ -1372,7 +1372,7 @@ static void host_sync(void)
     if (ble_hs_id_set_rnd(test_address)) return;
 #endif
     if (ble_hs_id_infer_auto(0, &address_type)) return;
-#if CONFIG_BLUEKEY_BLE_REGRESSION
+#if CONFIG_STEADKEY_BLE_REGRESSION
     address_type = BLE_OWN_ADDR_RANDOM;
 #endif
     xSemaphoreTake(lock, portMAX_DELAY);
@@ -1395,7 +1395,7 @@ static void host_reset(int reason)
     }
     executing_link = -1;
     note_compare_ended(access_window.compare_accepted ? 0 : access_window.compare_started, esp_timer_get_time());
-    bluekey_ble_access_clear_compare(&access_window);
+    steadkey_ble_access_clear_compare(&access_window);
     xSemaphoreGive(lock);
     if (worker) xTaskNotifyGive(worker);
 }
@@ -1404,7 +1404,7 @@ static void host_task(void *arg)
 {
     (void)arg;
     nimble_port_run();
-#if BLUEKEY_BOARD_RADIO_SWITCH
+#if STEADKEY_BOARD_RADIO_SWITCH
     xSemaphoreGive(radio_host_exit);
     vTaskSuspend(NULL); // The relay worker deletes this task before deinit.
 #else
@@ -1435,7 +1435,7 @@ static esp_err_t relay_host_start(void)
     write_bond = ble_hs_cfg.store_write_cb;
     delete_bond = ble_hs_cfg.store_delete_cb;
     if (!write_bond || !delete_bond) {
-#if BLUEKEY_BOARD_RADIO_SWITCH
+#if STEADKEY_BOARD_RADIO_SWITCH
         (void)nimble_port_deinit();
 #endif
         return ESP_ERR_INVALID_STATE;
@@ -1444,25 +1444,25 @@ static esp_err_t relay_host_start(void)
     ble_hs_cfg.store_delete_cb = locked_delete_bond;
     ble_svc_gap_init();
     ble_svc_gatt_init();
-#if CONFIG_BLUEKEY_BLE_REGRESSION
-    memcpy(device_name, "BlueKey Regression", sizeof("BlueKey Regression"));
+#if CONFIG_STEADKEY_BLE_REGRESSION
+    memcpy(device_name, "SteadKey Regression", sizeof("SteadKey Regression"));
     ESP_LOGI(tag, "BLE regression identity");
 #else
-    memcpy(device_name, bluekey_config.name, sizeof(device_name));
+    memcpy(device_name, steadkey_config.name, sizeof(device_name));
 #endif
     if (ble_svc_gap_device_name_set(device_name) || ble_gatts_count_cfg(services) ||
-        ble_gatts_count_cfg(bluekey_keyboard_services) || ble_gatts_add_svcs(services) ||
-        ble_gatts_add_svcs(bluekey_keyboard_services)) {
-#if BLUEKEY_BOARD_RADIO_SWITCH
+        ble_gatts_count_cfg(steadkey_keyboard_services) || ble_gatts_add_svcs(services) ||
+        ble_gatts_add_svcs(steadkey_keyboard_services)) {
+#if STEADKEY_BOARD_RADIO_SWITCH
         (void)nimble_port_deinit();
 #endif
         return ESP_FAIL;
     }
-#if BLUEKEY_BOARD_RADIO_SWITCH
+#if STEADKEY_BOARD_RADIO_SWITCH
     atomic_store(&radio_host_live, true);
 #endif
-    rc = board_radio_host_enable(host_task, bluekey_app_ble_loop, &worker, RELAY_TASK_STACK);
-#if BLUEKEY_BOARD_RADIO_SWITCH
+    rc = board_radio_host_enable(host_task, steadkey_app_ble_loop, &worker, RELAY_TASK_STACK);
+#if STEADKEY_BOARD_RADIO_SWITCH
     if (rc != ESP_OK) {
         atomic_store(&radio_host_live, false);
         (void)nimble_port_deinit();
@@ -1471,7 +1471,7 @@ static esp_err_t relay_host_start(void)
     return rc;
 }
 
-#if BLUEKEY_BOARD_RADIO_SWITCH
+#if STEADKEY_BOARD_RADIO_SWITCH
 static bool relay_host_stop(void)
 {
     atomic_store(&radio_host_live, false);
@@ -1498,10 +1498,10 @@ static bool relay_host_stop(void)
     }
     synced = pairing_succeeded = false;
     fast_advertising_until = 0;
-    bluekey_ble_access_close_management(&access_window);
-    bluekey_ble_access_close_pairing(&access_window);
+    steadkey_ble_access_close_management(&access_window);
+    steadkey_ble_access_close_pairing(&access_window);
     note_compare_ended(access_window.compare_accepted ? 0 : access_window.compare_started, esp_timer_get_time());
-    bluekey_ble_access_clear_compare(&access_window);
+    steadkey_ble_access_clear_compare(&access_window);
     executing_link = -1;
     xSemaphoreGive(lock);
     if (nimble_port_deinit() != ESP_OK || !board_radio_controller_idle()) {
@@ -1528,7 +1528,7 @@ static void toggle_radio(void)
         s3_radio_entropy_release();
         if (success) {
             atomic_store(&radio_off, !enabled);
-            success = bluekey_ble_auth_commit_radio_state(enabled);
+            success = steadkey_ble_auth_commit_radio_state(enabled);
         }
     }
     if (success && enabled) {
@@ -1546,7 +1546,7 @@ static void toggle_radio(void)
         if (host_synced) vTaskDelay(pdMS_TO_TICKS(100));
     }
     while (!board_radio_enter_application()) vTaskDelay(1);
-    bluekey_ble_auth_radio_finished(enabled, success, bond_storage_ready, esp_timer_get_time());
+    steadkey_ble_auth_radio_finished(enabled, success, bond_storage_ready, esp_timer_get_time());
     board_radio_leave_application();
     ESP_LOGI(tag, "BLE radio switch %s: %s", enabled ? "on" : "off", success ? "applied" : "failed");
 }
@@ -1559,11 +1559,11 @@ esp_err_t relay_start(bool bonds_ready)
     bond_lock = xSemaphoreCreateMutex();
     if (!lock || !bond_lock) return ESP_ERR_NO_MEM;
     board_radio_init_session();
-#if BLUEKEY_BOARD_RADIO_SWITCH
+#if STEADKEY_BOARD_RADIO_SWITCH
     radio_host_exit = xSemaphoreCreateBinaryStatic(&radio_host_exit_storage);
     if (!radio_host_exit) return ESP_ERR_NO_MEM;
-    atomic_store(&radio_off, !bluekey_settings_wireless_enabled());
-    if (xTaskCreate(bluekey_app_ble_loop, "ctap", RELAY_TASK_STACK, NULL, 4, &worker) != pdPASS) return ESP_ERR_NO_MEM;
+    atomic_store(&radio_off, !steadkey_settings_wireless_enabled());
+    if (xTaskCreate(steadkey_app_ble_loop, "ctap", RELAY_TASK_STACK, NULL, 4, &worker) != pdPASS) return ESP_ERR_NO_MEM;
     if (atomic_load(&radio_off)) {
         ESP_LOGI(tag, "BLE radio is disabled; continuing with USB only");
         board_startup_indicator(false, esp_timer_get_time());
@@ -1589,7 +1589,7 @@ bool relay_is_ready(void)
     if (!lock) return false;
     xSemaphoreTake(lock, portMAX_DELAY);
     bool ready = synced;
-#if BLUEKEY_BOARD_RADIO_SWITCH
+#if STEADKEY_BOARD_RADIO_SWITCH
     ready |= atomic_load(&radio_off);
 #endif
     xSemaphoreGive(lock);
@@ -1597,8 +1597,8 @@ bool relay_is_ready(void)
 }
 
 
-void bluekey_app_board_start_ble(bool bonds_ready)
+void steadkey_app_board_start_ble(bool bonds_ready)
 {
     const esp_err_t result = relay_start(bonds_ready);
-    if (result != ESP_OK) ESP_LOGE("bluekey", "BLE startup failed: %s", esp_err_to_name(result));
+    if (result != ESP_OK) ESP_LOGE("steadkey", "BLE startup failed: %s", esp_err_to_name(result));
 }

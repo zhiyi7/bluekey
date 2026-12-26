@@ -6,7 +6,7 @@
 /* Board-specific USB controller, task and event plumbing. */
 uint32_t usb_device_serial(void);
 void usb_platform_start(void);
-#ifdef BLUEKEY_USB_WEB
+#ifdef STEADKEY_USB_WEB
 bool usb_platform_web_mode(void);
 void usb_platform_detach(void);
 void usb_platform_reconnect(bool web);

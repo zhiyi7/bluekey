@@ -5,11 +5,11 @@
 #include "nimble/nimble_port_freertos.h"
 #include "s3_application_gate.h"
 
-#if CONFIG_BLUEKEY_TRANSPORT_USB
-bool board_radio_enter_application(void) { return bluekey_s3_application_try_enter(); }
-void board_radio_leave_application(void) { bluekey_s3_application_leave(); }
-void board_radio_set_touch_waiting(bool waiting) { bluekey_s3_application_set_touch_waiting(waiting); }
-void board_radio_cancel_touch(void) { bluekey_s3_application_cancel_touch(); }
+#if CONFIG_STEADKEY_TRANSPORT_USB
+bool board_radio_enter_application(void) { return steadkey_s3_application_try_enter(); }
+void board_radio_leave_application(void) { steadkey_s3_application_leave(); }
+void board_radio_set_touch_waiting(bool waiting) { steadkey_s3_application_set_touch_waiting(waiting); }
+void board_radio_cancel_touch(void) { steadkey_s3_application_cancel_touch(); }
 bool board_radio_controller_idle(void) { return esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_IDLE; }
 void board_radio_init_session(void) {}
 void board_radio_host_disable(void) { (void)esp_nimble_disable(); }

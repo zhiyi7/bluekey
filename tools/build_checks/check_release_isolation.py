@@ -1,4 +1,4 @@
-"""Reject BlueKey fixture code in normal device firmware."""
+"""Reject SteadKey fixture code in normal device firmware."""
 import argparse
 import json
 from pathlib import Path
@@ -7,18 +7,18 @@ import shlex
 import subprocess
 
 FLAGS = {
-    "BLUEKEY_BLE_REGRESSION",
-    "BLUEKEY_RESET_KEEP_BONDS_FIXTURE", "BLUEKEY_BLE_CREDIT_TRACE",
-    "BLUEKEY_CCID_FIXTURE", "BLUEKEY_OATH_FIXTURE", "BLUEKEY_PIV_FIXTURE", "BLUEKEY_OPENPGP_FIXTURE",
-    "BLUEKEY_USB_OATH_HOST", "BLUEKEY_CTAP_PPUAT_HOST", "BLUEKEY_USB_SHORTCUT_HOST",
+    "STEADKEY_BLE_REGRESSION",
+    "STEADKEY_RESET_KEEP_BONDS_FIXTURE", "STEADKEY_BLE_CREDIT_TRACE",
+    "STEADKEY_CCID_FIXTURE", "STEADKEY_OATH_FIXTURE", "STEADKEY_PIV_FIXTURE", "STEADKEY_OPENPGP_FIXTURE",
+    "STEADKEY_USB_OATH_HOST", "STEADKEY_CTAP_PPUAT_HOST", "STEADKEY_USB_SHORTCUT_HOST",
 }
 SOURCES = {"usb_oath_fixture.c",
            "usb_piv_fixture.c", "usb_openpgp_fixture.c", "ble_credit_trace.c"}
-SYMBOL = re.compile(r"(?:bluekey_ble_credit_trace_.*|bluekey_crypto_test_.*|vault_host_.*|vault_item_read|.*_fixture_.*|"
+SYMBOL = re.compile(r"(?:steadkey_ble_credit_trace_.*|steadkey_crypto_test_.*|vault_host_.*|vault_item_read|.*_fixture_.*|"
                     r"__cyg_profile_func_(?:enter|exit)|business_trace_.*|board_trace_.*|"
-                    r"__wrap_(?:cbor_parse|cbor_text_is|bluekey_fido_cbor_request|bluekey_private_session_binding|bluekey_private_receive|usb_ccid_poll)|"
+                    r"__wrap_(?:cbor_parse|cbor_text_is|steadkey_fido_cbor_request|steadkey_private_session_binding|steadkey_private_receive|usb_ccid_poll)|"
                     r"__wrap_ble_hs_hci_evt_process|__wrap_ble_transport_to_ll_acl_impl)(?:\..*)?$")
-MARKERS = (b"BKTRACE BEGIN", b"BlueKey OATH fixture:")
+MARKERS = (b"BKTRACE BEGIN", b"SteadKey OATH fixture:")
 
 
 def deny(condition, message):
@@ -28,10 +28,10 @@ def deny(condition, message):
 
 def audit(build, nm, rp2350=False, quiet=False, observability=False):
     deny(observability and (quiet or rp2350), "observability is not allowed for this image")
-    flags = (FLAGS | {"BLUEKEY_OBSERVABILITY"}) - (
-        {"BLUEKEY_BLE_CREDIT_TRACE", "BLUEKEY_OBSERVABILITY"} if observability else set())
+    flags = (FLAGS | {"STEADKEY_OBSERVABILITY"}) - (
+        {"STEADKEY_BLE_CREDIT_TRACE", "STEADKEY_OBSERVABILITY"} if observability else set())
     sources = SOURCES - ({"ble_credit_trace.c"} if observability else set())
-    stem = "bluekey_rp2350_zero" if rp2350 else "bluekey"
+    stem = "steadkey_rp2350_zero" if rp2350 else "steadkey"
     database = json.loads((build / "compile_commands.json").read_text())
     deny(not database, "empty compiler database")
     for command in database:
@@ -61,7 +61,7 @@ def audit(build, nm, rp2350=False, quiet=False, observability=False):
             if quiet:
                 key = "BOOTLOADER_LOG_LEVEL" if elf.stem == "bootloader" else "LOG_MAXIMUM_LEVEL"
                 deny(config.get(key) != "0", f"quiet image has {key}={config.get(key)}")
-    allowed_symbols = re.compile(r"(?:bluekey_ble_credit_trace_.*|__wrap_ble_hs_hci_evt_process|"
+    allowed_symbols = re.compile(r"(?:steadkey_ble_credit_trace_.*|__wrap_ble_hs_hci_evt_process|"
                                  r"__wrap_ble_transport_to_ll_acl_impl)(?:[.].*)?$")
     for elf, binary in images:
         symbols = subprocess.check_output([str(nm), "--defined-only", str(elf)], text=True, timeout=45)
@@ -71,7 +71,7 @@ def audit(build, nm, rp2350=False, quiet=False, observability=False):
         deny(bool(unexpected), f"test symbols in {elf.name}: {', '.join(unexpected[:8])}")
         data = binary.read_bytes()
         deny(any(marker in data for marker in MARKERS), f"test marker in {binary.name}")
-    print(f"PASS {build.name}: no BlueKey test code in compile inputs, ELF symbols or image markers")
+    print(f"PASS {build.name}: no SteadKey test code in compile inputs, ELF symbols or image markers")
 
 
 if __name__ == "__main__":

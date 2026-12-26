@@ -21,7 +21,7 @@ export const DEVICE_RESET_OPTIONS = Object.freeze([
             "现有蓝牙配对绑定（电脑和手机无需重新配对）",
         ]),
         consequence: "所有未备份的凭据、通行密钥与验证码将永久丢失且无法找回；完成后设备会自动重启，重启后需重新设置设备 PIN。",
-        touchPromptTitle: "请短按 BlueKey 确认：清空用户数据",
+        touchPromptTitle: "请短按 SteadKey 确认：清空用户数据",
         touchPromptDescription: "短按设备上的 BOOT 键（或主按键）后将立即清空用户数据：永久清除所有登录信息、支付卡、安全笔记、通行密钥、验证码、快捷输入、PIV/OpenPGP/OTP 与当前 PIN（保留设备设置与蓝牙配对），不可撤销，完成后设备将重启。",
         disconnectMessage: "设备正在重启以完成「清空用户数据」。重启后请重新连接并设置新的设备 PIN。",
         buttonLabel: "清空用户数据…",
@@ -43,7 +43,7 @@ export const DEVICE_RESET_OPTIONS = Object.freeze([
                 "Existing Bluetooth pairings (no need to re-pair)",
             ]),
             consequence: "All unbacked-up credentials, passkeys, and TOTP codes will be permanently lost. The device will reboot and ask for a new PIN.",
-            touchPromptTitle: "Short-press BlueKey to confirm: Clear User Data",
+            touchPromptTitle: "Short-press SteadKey to confirm: Clear User Data",
             touchPromptDescription: "Short-press BOOT (or your main button) to permanently clear all logins, cards, secure notes, passkeys, TOTP codes, shortcuts, PIV/OpenPGP/OTP, and the current PIN (settings and Bluetooth pairings are kept). The device will reboot afterward.",
             disconnectMessage: "Device is rebooting to finish “Clear User Data”. Reconnect afterward and set a new PIN.",
             buttonLabel: "Clear User Data…",
@@ -66,7 +66,7 @@ export const DEVICE_RESET_OPTIONS = Object.freeze([
             "所有用户数据（登录信息、支付卡、安全笔记、通行密钥、验证码与快捷输入）",
         ]),
         consequence: "当前蓝牙连接会立即断开并重启设备；重启后需先在系统蓝牙中移除旧配对并重新配对，再使用原 PIN 解锁。",
-        touchPromptTitle: "请短按 BlueKey 确认：重置设置与配对",
+        touchPromptTitle: "请短按 SteadKey 确认：重置设置与配对",
         touchPromptDescription: "短按设备上的 BOOT 键（或主按键）后将立即把设备设置恢复出厂并清除所有蓝牙配对（保留原 PIN 与所有用户数据）。当前连接会断开，设备重启后需重新配对蓝牙。",
         disconnectMessage: "设备已断开连接并正在重启以完成「重置设置与配对」。请先在系统蓝牙中移除旧配对，重新配对后再用原 PIN 解锁。",
         buttonLabel: "重置设置与配对…",
@@ -85,7 +85,7 @@ export const DEVICE_RESET_OPTIONS = Object.freeze([
                 "All user data (logins, cards, secure notes, passkeys, TOTP codes, and shortcuts)",
             ]),
             consequence: "The Bluetooth connection will disconnect immediately and the device will reboot. Remove the old pairing from system Bluetooth settings, re-pair, and unlock with your existing PIN.",
-            touchPromptTitle: "Short-press BlueKey to confirm: Reset Settings & Pairings",
+            touchPromptTitle: "Short-press SteadKey to confirm: Reset Settings & Pairings",
             touchPromptDescription: "Short-press BOOT (or your main button) to restore factory settings and clear all Bluetooth pairings (your PIN and user data are kept). The connection will drop and the device will reboot.",
             disconnectMessage: "Device disconnected and is rebooting to finish “Reset Settings & Pairings”. Remove the old Bluetooth pairing, re-pair, and unlock with your existing PIN.",
             buttonLabel: "Reset Settings & Pairings…",
@@ -110,7 +110,7 @@ export const DEVICE_RESET_OPTIONS = Object.freeze([
             "仅保留设备固件本身，不包含任何个人数据、设置或配对",
         ]),
         consequence: "所有数据、PIN、设置、蓝牙配对与自动填充授权将永久丢失且不可恢复；连接会断开并重启，需重新配对蓝牙、设置新 PIN 并重新登记自动填充。",
-        touchPromptTitle: "请短按 BlueKey 确认：全部擦除（恢复出厂）",
+        touchPromptTitle: "请短按 SteadKey 确认：全部擦除（恢复出厂）",
         touchPromptDescription: "短按设备上的 BOOT 键（或主按键）后将立即执行全部擦除：永久删除所有用户数据、PIN、设备设置、蓝牙配对与自动填充授权（不可撤销）。连接会断开并重启，设备将回到全新出厂状态。",
         disconnectMessage: "设备已断开连接并正在重启以完成「全部擦除（恢复出厂）」。请先在系统蓝牙中移除旧配对，重新配对后再设置新的设备 PIN。",
         buttonLabel: "全部擦除（恢复出厂）…",
@@ -119,7 +119,7 @@ export const DEVICE_RESET_OPTIONS = Object.freeze([
             title: "Factory Erase (Erase All)",
             confirmationLabel: "Erase All",
             badge: "Factory reset · Irreversible",
-            summary: "Completely erases all user data, PIN, settings, Bluetooth pairings, and autofill authorizations, returning BlueKey to a fresh factory state.",
+            summary: "Completely erases all user data, PIN, settings, Bluetooth pairings, and autofill authorizations, returning SteadKey to a fresh factory state.",
             clears: Object.freeze([
                 "All logins, cards, secure notes, passkeys, TOTP codes, and shortcuts",
                 "USB PIV, OpenPGP, and OTP slot data",
@@ -131,7 +131,7 @@ export const DEVICE_RESET_OPTIONS = Object.freeze([
                 "Only the firmware itself; no personal data, settings, or pairings remain",
             ]),
             consequence: "All data, PIN, settings, Bluetooth pairings, and autofill grants will be permanently lost. The device will disconnect and reboot to factory state.",
-            touchPromptTitle: "Short-press BlueKey to confirm: Factory Erase (Erase All)",
+            touchPromptTitle: "Short-press SteadKey to confirm: Factory Erase (Erase All)",
             touchPromptDescription: "Short-press BOOT (or your main button) to permanently erase all user data, PIN, device settings, Bluetooth pairings, and autofill grants. The connection will drop and the device will reboot.",
             disconnectMessage: "Device disconnected and is rebooting to finish “Factory Erase (Erase All)”. Remove the old Bluetooth pairing, re-pair, and set a new PIN.",
             buttonLabel: "Factory Erase…",
@@ -153,7 +153,7 @@ export function getLocalizedDeviceResetOption(option, locale = getLocale()) {
 
 export function formatDeviceResetConfirmation(option, digits) {
     if (!option?.confirmationLabel || typeof digits !== "string" || !/^[0-9]{4}$/.test(digits)) {
-        throw Error(t("BlueKey 清除确认信息无效", "Invalid BlueKey reset confirmation data"));
+        throw Error(t("SteadKey 清除确认信息无效", "Invalid SteadKey reset confirmation data"));
     }
     return `${option.confirmationLabel} ${digits}`;
 }

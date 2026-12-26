@@ -12,7 +12,7 @@
 #include <stdio.h>
 
 static int64_t now = 1000000;
-bluekey_settings bluekey_config = {
+steadkey_settings steadkey_config = {
     .confirm_pin = 10,
     .click_ms = 300,
     .lights = {
@@ -23,7 +23,7 @@ bluekey_settings bluekey_config = {
 };
 uint32_t virtual_button_touch_mask(void);
 int64_t platform_time_us(void) { return now; }
-bool bluekey_board_supports_confirm(uint8_t pin) { (void)pin; return false; }
+bool steadkey_board_supports_confirm(uint8_t pin) { (void)pin; return false; }
 
 typedef struct {
     int64_t start;
@@ -79,8 +79,8 @@ static unsigned management_gesture(unsigned count, unsigned interval, bool usb_t
         local_buttons_select(blocked ? LOCAL_BUTTONS_SUPPRESSED : LOCAL_BUTTONS_IDLE, 0, false);
         local_button_event event;
         if (local_buttons_take(&event) && !blocked &&
-            bluekey_input_route_idle(&event, &(bluekey_input_radio){.live = true}, false, false, false).kind ==
-                BLUEKEY_INPUT_OPEN_MANAGEMENT)
+            steadkey_input_route_idle(&event, &(steadkey_input_radio){.live = true}, false, false, false).kind ==
+                STEADKEY_INPUT_OPEN_MANAGEMENT)
             ++opened;
     }
     now += 400000;
@@ -167,8 +167,8 @@ static void test_confirmation_key_equivalence(void)
     const local_button_owner owners[] = {LOCAL_BUTTONS_PAIRING, LOCAL_BUTTONS_MANAGEMENT,
         LOCAL_BUTTONS_USB_PRESENCE, LOCAL_BUTTONS_SYNC_PRESENCE};
     const uint8_t keys[] = {boot, main};
-    const uint8_t previous = bluekey_config.confirm_pin;
-    bluekey_config.confirm_pin = main;
+    const uint8_t previous = steadkey_config.confirm_pin;
+    steadkey_config.confirm_pin = main;
     assert(local_buttons_select(LOCAL_BUTTONS_IDLE, 0, false));
 
     for (size_t i = 0; i < sizeof(owners) / sizeof(*owners); ++i) {
@@ -202,15 +202,15 @@ static void test_confirmation_key_equivalence(void)
     assert(!local_buttons_waiting_confirmation());
     assert(!(host_gpio_light_mask() & (1u << LIGHT_GREEN)));
 
-    bluekey_config.confirm_pin = previous;
+    steadkey_config.confirm_pin = previous;
     assert(local_buttons_select(LOCAL_BUTTONS_IDLE, 0, false));
     puts("PASS BOOT and MAIN share all four confirmation routes, lights and the same handoff");
 }
 
 static void test_confirmation_quiet_period(void)
 {
-    const bluekey_input_radio radio = {.live = true};
-    bluekey_config.confirm_pin = 10;
+    const steadkey_input_radio radio = {.live = true};
+    steadkey_config.confirm_pin = 10;
     for (unsigned usb = 0; usb <= 1; ++usb) {
         local_buttons_set_usb_output(usb);
         assert(local_buttons_select(LOCAL_BUTTONS_IDLE, 0, false));
@@ -236,10 +236,10 @@ static void test_confirmation_quiet_period(void)
                 now = down + 400000;
             }
             assert(local_buttons_take(&event));
-            const bluekey_input_action action = bluekey_input_route_idle(&event, &radio, false, usb, false);
-            if (offsets[i] < 1000000) assert(action.kind == BLUEKEY_INPUT_NONE);
-            else assert(action.kind == (usb ? BLUEKEY_INPUT_USB_OTP : BLUEKEY_INPUT_BLE_SHORTCUT) &&
-                        action.slot == (hold ? (usb ? 1 : BLUEKEY_SHORTCUT_LONG) : 0));
+            const steadkey_input_action action = steadkey_input_route_idle(&event, &radio, false, usb, false);
+            if (offsets[i] < 1000000) assert(action.kind == STEADKEY_INPUT_NONE);
+            else assert(action.kind == (usb ? STEADKEY_INPUT_USB_OTP : STEADKEY_INPUT_BLE_SHORTCUT) &&
+                        action.slot == (hold ? (usb ? 1 : STEADKEY_SHORTCUT_LONG) : 0));
             if (hold) {
                 virtual_button_queue_pin_edge(10, now + 50000, false);
                 now += 100000;
@@ -253,13 +253,13 @@ static void test_main_key(void)
 {
     const uint8_t main_pin = 10;
     local_button_event event;
-    bluekey_config.confirm_pin = 7;
+    steadkey_config.confirm_pin = 7;
     assert(local_buttons_select(LOCAL_BUTTONS_IDLE, 0, false));
     assert(virtual_button_touch_mask() == (1u << 7));
-    bluekey_config.confirm_pin = UINT8_MAX;
+    steadkey_config.confirm_pin = UINT8_MAX;
     assert(local_buttons_select(LOCAL_BUTTONS_IDLE, 0, false));
     assert(!virtual_button_touch_mask());
-    bluekey_config.confirm_pin = main_pin;
+    steadkey_config.confirm_pin = main_pin;
     assert(local_buttons_select(LOCAL_BUTTONS_IDLE, 0, false));
     assert(virtual_button_touch_mask() == (1u << main_pin));
     /* The retired GPIO 7 must not be delivered as the MAIN alias. */
@@ -277,9 +277,9 @@ static void test_main_key(void)
         if (taps <= 3) {
             assert(local_buttons_take(&event) && local_button_is(&event, LOCAL_BUTTON_MAIN) &&
                    event.gesture == BUTTON_CLICK_1 + taps - 1);
-            const bluekey_input_action action = bluekey_input_route_idle(
-                &event, &(bluekey_input_radio){.live = true}, false, false, false);
-            assert(action.kind == BLUEKEY_INPUT_BLE_SHORTCUT && action.slot == taps - 1);
+            const steadkey_input_action action = steadkey_input_route_idle(
+                &event, &(steadkey_input_radio){.live = true}, false, false, false);
+            assert(action.kind == STEADKEY_INPUT_BLE_SHORTCUT && action.slot == taps - 1);
         }
         assert(!local_buttons_take(&event));
     }
@@ -290,9 +290,9 @@ static void test_main_key(void)
     now = down + 3000000;
     assert(local_buttons_take(&event) && local_button_is(&event, LOCAL_BUTTON_MAIN) &&
            event.gesture == BUTTON_HOLD_REACHED);
-    const bluekey_input_action hold = bluekey_input_route_idle(
-        &event, &(bluekey_input_radio){.live = true}, false, false, false);
-    assert(hold.kind == BLUEKEY_INPUT_BLE_SHORTCUT && hold.slot == BLUEKEY_SHORTCUT_LONG);
+    const steadkey_input_action hold = steadkey_input_route_idle(
+        &event, &(steadkey_input_radio){.live = true}, false, false, false);
+    assert(hold.kind == STEADKEY_INPUT_BLE_SHORTCUT && hold.slot == STEADKEY_SHORTCUT_LONG);
     virtual_button_queue_pin_edge(main_pin, now + 50000, false);
     now += 100000;
     assert(!local_buttons_take(&event));
@@ -300,7 +300,7 @@ static void test_main_key(void)
     const int64_t since = now;
     assert(request_confirmation(LOCAL_BUTTONS_MANAGEMENT, since, since + 500000));
     /* Saving a new mapping during the wait must not retarget its callback. */
-    bluekey_config.confirm_pin = 7;
+    steadkey_config.confirm_pin = 7;
     assert(virtual_button_touch_mask() == (1u << main_pin));
     virtual_button_queue_pin_edge(main_pin, now + 50000, true);
     virtual_button_queue_pin_edge(main_pin, now + 110000, false);
@@ -317,7 +317,7 @@ static void test_usb_destination_and_boot_fallback(bool usb_only)
 {
     const uint8_t boot = board_hardware_boot_pin(), main_pin = 10;
     local_button_event e;
-    bluekey_config.confirm_pin = main_pin;
+    steadkey_config.confirm_pin = main_pin;
     local_buttons_set_usb_output(true);
     assert(local_buttons_select(LOCAL_BUTTONS_IDLE, 0, usb_only));
     virtual_button_queue_pin_edge(main_pin, now + 50000, true);
@@ -325,7 +325,7 @@ static void test_usb_destination_and_boot_fallback(bool usb_only)
     now += 500000;
     assert(local_buttons_take(&e) && local_button_is(&e, LOCAL_BUTTON_USB_OTP) &&
            local_button_is(&e, LOCAL_BUTTON_MAIN) && !local_button_is(&e, LOCAL_BUTTON_BOOT));
-    bluekey_config.confirm_pin = UINT8_MAX;
+    steadkey_config.confirm_pin = UINT8_MAX;
     assert(local_buttons_select(LOCAL_BUTTONS_IDLE, 0, usb_only));
     assert(!virtual_button_touch_mask());
     virtual_button_queue_pin_edge(boot, now + 50000, true);
@@ -356,7 +356,7 @@ static void test_usb_destination_and_boot_fallback(bool usb_only)
     puts("PASS USB owns text output and BOOT fallback; unplug restores BOOT radio hold");
 }
 
-static bool has_idle_binding(const bluekey_input_idle_binding *bindings, size_t count,
+static bool has_idle_binding(const steadkey_input_idle_binding *bindings, size_t count,
     local_button_alias key, button_gesture gesture, uint32_t hold)
 {
     for (size_t i = 0; i < count; ++i)
@@ -366,9 +366,9 @@ static bool has_idle_binding(const bluekey_input_idle_binding *bindings, size_t 
 
 static void test_idle_bindings(void)
 {
-    bluekey_input_idle_binding bindings[BLUEKEY_INPUT_IDLE_BINDING_MAX];
-    bluekey_input_idle_profile profile = {.boot_hold_ms = 5000, .output_hold_ms = 3000};
-    size_t count = bluekey_input_idle_bindings(profile, bindings);
+    steadkey_input_idle_binding bindings[STEADKEY_INPUT_IDLE_BINDING_MAX];
+    steadkey_input_idle_profile profile = {.boot_hold_ms = 5000, .output_hold_ms = 3000};
+    size_t count = steadkey_input_idle_bindings(profile, bindings);
     assert(count == 6 &&
            has_idle_binding(bindings, count, LOCAL_BUTTON_MAIN, BUTTON_CLICK_1, 0) &&
            has_idle_binding(bindings, count, LOCAL_BUTTON_MAIN, BUTTON_CLICK_2, 0) &&
@@ -378,7 +378,7 @@ static void test_idle_bindings(void)
            has_idle_binding(bindings, count, LOCAL_BUTTON_BOOT, BUTTON_HOLD_REACHED, 5000));
 
     profile.usb_output = true;
-    count = bluekey_input_idle_bindings(profile, bindings);
+    count = steadkey_input_idle_bindings(profile, bindings);
     assert(count == 4 &&
            has_idle_binding(bindings, count, LOCAL_BUTTON_USB_OTP, BUTTON_CLICK_1, 0) &&
            has_idle_binding(bindings, count, LOCAL_BUTTON_USB_OTP, BUTTON_HOLD_REACHED, 3000) &&
@@ -386,7 +386,7 @@ static void test_idle_bindings(void)
            has_idle_binding(bindings, count, LOCAL_BUTTON_BOOT, BUTTON_HOLD_REACHED, 5000));
 
     profile.usb_otp_is_boot = true;
-    count = bluekey_input_idle_bindings(profile, bindings);
+    count = steadkey_input_idle_bindings(profile, bindings);
     assert(count == 3 &&
            has_idle_binding(bindings, count, LOCAL_BUTTON_USB_OTP, BUTTON_HOLD_REACHED, 3000) &&
            !has_idle_binding(bindings, count, LOCAL_BUTTON_BOOT, BUTTON_HOLD_REACHED, 5000));
@@ -394,12 +394,12 @@ static void test_idle_bindings(void)
     profile.single_only = true;
     profile.main_is_boot = true;
     profile.boot_hold_ms = 0;
-    count = bluekey_input_idle_bindings(profile, bindings);
+    count = steadkey_input_idle_bindings(profile, bindings);
     assert(count == 2 &&
            has_idle_binding(bindings, count, LOCAL_BUTTON_USB_OTP, BUTTON_CLICK_1, 0) &&
            has_idle_binding(bindings, count, LOCAL_BUTTON_USB_OTP, BUTTON_HOLD_REACHED, 3000));
     profile.single_only = false;
-    count = bluekey_input_idle_bindings(profile, bindings);
+    count = steadkey_input_idle_bindings(profile, bindings);
     assert(count == 3 &&
            has_idle_binding(bindings, count, LOCAL_BUTTON_BOOT, BUTTON_CLICK_5, 0) &&
            has_idle_binding(bindings, count, LOCAL_BUTTON_USB_OTP, BUTTON_CLICK_1, 0) &&
@@ -409,47 +409,47 @@ static void test_idle_bindings(void)
 
 static void test_input_policy(void)
 {
-    const bluekey_input_radio on = {.switchable = true, .live = true, .bond_ready = true};
-    const bluekey_input_radio off = {.switchable = true, .bond_ready = true};
-    const bluekey_input_radio management = {
+    const steadkey_input_radio on = {.switchable = true, .live = true, .bond_ready = true};
+    const steadkey_input_radio off = {.switchable = true, .bond_ready = true};
+    const steadkey_input_radio management = {
         .switchable = true, .live = true, .bond_ready = true, .management_open = true,
     };
-    const bluekey_input_radio pairing = {
+    const steadkey_input_radio pairing = {
         .switchable = true, .live = true, .bond_ready = true, .pairing_open = true,
     };
     const struct {
         unsigned aliases;
         button_gesture gesture;
-        const bluekey_input_radio *radio;
+        const steadkey_input_radio *radio;
         bool waiting, usb, reset;
-        bluekey_input_action_kind kind;
+        steadkey_input_action_kind kind;
         unsigned slot;
     } cases[] = {
-        {LOCAL_BUTTON_BOOT | LOCAL_BUTTON_MAIN | LOCAL_BUTTON_USB_OTP, BUTTON_CLICK_5, NULL, false, true, false, BLUEKEY_INPUT_OPEN_MANAGEMENT, 0},
-        {LOCAL_BUTTON_BOOT, BUTTON_CLICK_5, NULL, true, true, false, BLUEKEY_INPUT_NONE, 0},
-        {LOCAL_BUTTON_BOOT, BUTTON_CLICK_5, NULL, false, true, true, BLUEKEY_INPUT_NONE, 0},
-        {LOCAL_BUTTON_BOOT, BUTTON_CLICK_5, &on, false, true, false, BLUEKEY_INPUT_OPEN_MANAGEMENT, 0},
-        {LOCAL_BUTTON_BOOT, BUTTON_CLICK_5, &off, false, false, false, BLUEKEY_INPUT_WAKE_MANAGEMENT, 0},
-        {LOCAL_BUTTON_BOOT, BUTTON_CLICK_5, &off, false, false, true, BLUEKEY_INPUT_NONE, 0},
-        {LOCAL_BUTTON_MAIN, BUTTON_CLICK_5, &on, false, false, false, BLUEKEY_INPUT_NONE, 0},
-        {LOCAL_BUTTON_BOOT, BUTTON_HOLD_REACHED, &on, false, true, false, BLUEKEY_INPUT_PAIR, 0},
-        {LOCAL_BUTTON_BOOT | LOCAL_BUTTON_MAIN, BUTTON_HOLD_REACHED, &on, false, false, false, BLUEKEY_INPUT_PAIR, 0},
-        {LOCAL_BUTTON_BOOT, BUTTON_HOLD_REACHED, &off, false, false, false, BLUEKEY_INPUT_RADIO_ON, 0},
-        {LOCAL_BUTTON_BOOT, BUTTON_HOLD_REACHED, &management, false, false, false, BLUEKEY_INPUT_RADIO_OFF, 0},
-        {LOCAL_BUTTON_BOOT, BUTTON_HOLD_REACHED, &management, false, false, true, BLUEKEY_INPUT_NONE, 0},
-        {LOCAL_BUTTON_MAIN, BUTTON_CLICK_1, &pairing, false, false, false, BLUEKEY_INPUT_NONE, 0},
-        {LOCAL_BUTTON_MAIN, BUTTON_CLICK_1, &on, true, false, false, BLUEKEY_INPUT_NONE, 0},
-        {LOCAL_BUTTON_MAIN, BUTTON_CLICK_1, &on, false, true, false, BLUEKEY_INPUT_NONE, 0},
-        {LOCAL_BUTTON_MAIN | LOCAL_BUTTON_USB_OTP, BUTTON_CLICK_2, &on, false, true, false, BLUEKEY_INPUT_NONE, 0},
-        {LOCAL_BUTTON_MAIN | LOCAL_BUTTON_USB_OTP, BUTTON_CLICK_1, &on, false, true, false, BLUEKEY_INPUT_USB_OTP, 0},
-        {LOCAL_BUTTON_MAIN | LOCAL_BUTTON_USB_OTP, BUTTON_CLICK_1, NULL, false, true, false, BLUEKEY_INPUT_USB_OTP, 0},
-        {LOCAL_BUTTON_BOOT | LOCAL_BUTTON_USB_OTP, BUTTON_HOLD_REACHED, &on, false, true, false, BLUEKEY_INPUT_USB_OTP, 1},
-        {LOCAL_BUTTON_BOOT | LOCAL_BUTTON_MAIN | LOCAL_BUTTON_USB_OTP, BUTTON_CLICK_1, NULL, false, true, false, BLUEKEY_INPUT_USB_OTP_OR_SHORTCUT, 0},
-        {LOCAL_BUTTON_BOOT | LOCAL_BUTTON_MAIN | LOCAL_BUTTON_USB_OTP, BUTTON_HOLD_REACHED, NULL, false, true, false, BLUEKEY_INPUT_USB_OTP, 1},
+        {LOCAL_BUTTON_BOOT | LOCAL_BUTTON_MAIN | LOCAL_BUTTON_USB_OTP, BUTTON_CLICK_5, NULL, false, true, false, STEADKEY_INPUT_OPEN_MANAGEMENT, 0},
+        {LOCAL_BUTTON_BOOT, BUTTON_CLICK_5, NULL, true, true, false, STEADKEY_INPUT_NONE, 0},
+        {LOCAL_BUTTON_BOOT, BUTTON_CLICK_5, NULL, false, true, true, STEADKEY_INPUT_NONE, 0},
+        {LOCAL_BUTTON_BOOT, BUTTON_CLICK_5, &on, false, true, false, STEADKEY_INPUT_OPEN_MANAGEMENT, 0},
+        {LOCAL_BUTTON_BOOT, BUTTON_CLICK_5, &off, false, false, false, STEADKEY_INPUT_WAKE_MANAGEMENT, 0},
+        {LOCAL_BUTTON_BOOT, BUTTON_CLICK_5, &off, false, false, true, STEADKEY_INPUT_NONE, 0},
+        {LOCAL_BUTTON_MAIN, BUTTON_CLICK_5, &on, false, false, false, STEADKEY_INPUT_NONE, 0},
+        {LOCAL_BUTTON_BOOT, BUTTON_HOLD_REACHED, &on, false, true, false, STEADKEY_INPUT_PAIR, 0},
+        {LOCAL_BUTTON_BOOT | LOCAL_BUTTON_MAIN, BUTTON_HOLD_REACHED, &on, false, false, false, STEADKEY_INPUT_PAIR, 0},
+        {LOCAL_BUTTON_BOOT, BUTTON_HOLD_REACHED, &off, false, false, false, STEADKEY_INPUT_RADIO_ON, 0},
+        {LOCAL_BUTTON_BOOT, BUTTON_HOLD_REACHED, &management, false, false, false, STEADKEY_INPUT_RADIO_OFF, 0},
+        {LOCAL_BUTTON_BOOT, BUTTON_HOLD_REACHED, &management, false, false, true, STEADKEY_INPUT_NONE, 0},
+        {LOCAL_BUTTON_MAIN, BUTTON_CLICK_1, &pairing, false, false, false, STEADKEY_INPUT_NONE, 0},
+        {LOCAL_BUTTON_MAIN, BUTTON_CLICK_1, &on, true, false, false, STEADKEY_INPUT_NONE, 0},
+        {LOCAL_BUTTON_MAIN, BUTTON_CLICK_1, &on, false, true, false, STEADKEY_INPUT_NONE, 0},
+        {LOCAL_BUTTON_MAIN | LOCAL_BUTTON_USB_OTP, BUTTON_CLICK_2, &on, false, true, false, STEADKEY_INPUT_NONE, 0},
+        {LOCAL_BUTTON_MAIN | LOCAL_BUTTON_USB_OTP, BUTTON_CLICK_1, &on, false, true, false, STEADKEY_INPUT_USB_OTP, 0},
+        {LOCAL_BUTTON_MAIN | LOCAL_BUTTON_USB_OTP, BUTTON_CLICK_1, NULL, false, true, false, STEADKEY_INPUT_USB_OTP, 0},
+        {LOCAL_BUTTON_BOOT | LOCAL_BUTTON_USB_OTP, BUTTON_HOLD_REACHED, &on, false, true, false, STEADKEY_INPUT_USB_OTP, 1},
+        {LOCAL_BUTTON_BOOT | LOCAL_BUTTON_MAIN | LOCAL_BUTTON_USB_OTP, BUTTON_CLICK_1, NULL, false, true, false, STEADKEY_INPUT_USB_OTP_OR_SHORTCUT, 0},
+        {LOCAL_BUTTON_BOOT | LOCAL_BUTTON_MAIN | LOCAL_BUTTON_USB_OTP, BUTTON_HOLD_REACHED, NULL, false, true, false, STEADKEY_INPUT_USB_OTP, 1},
     };
     for (unsigned i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
         const local_button_event event = {.aliases = cases[i].aliases, .gesture = cases[i].gesture};
-        const bluekey_input_action action = bluekey_input_route_idle(
+        const steadkey_input_action action = steadkey_input_route_idle(
             &event, cases[i].radio, cases[i].waiting, cases[i].usb, cases[i].reset);
         assert(action.kind == cases[i].kind && action.slot == cases[i].slot);
     }

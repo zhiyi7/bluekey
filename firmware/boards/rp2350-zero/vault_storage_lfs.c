@@ -61,13 +61,13 @@ static int erase_flash(const struct lfs_config *config, lfs_block_t block)
     return 0;
 }
 
-static bluekey_result erase_partition(void)
+static steadkey_result erase_partition(void)
 {
     /* Keep IRQ masking bounded to one sector. Erase superblock sectors last. */
     for (lfs_block_t block = block_count; block > 0; --block) {
-        if (erase_flash(NULL, block - 1) != 0) return BLUEKEY_ERR_IO_FAILURE;
+        if (erase_flash(NULL, block - 1) != 0) return STEADKEY_ERR_IO_FAILURE;
     }
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
 static bool blank_partition(void)
@@ -89,14 +89,14 @@ static uint32_t flash_capacity(void)
         ? UINT32_C(1) << result[3] : 0;
 }
 
-static bluekey_result prepare_flash(void)
+static steadkey_result prepare_flash(void)
 {
-#ifdef BLUEKEY_CCID_FIXTURE
-    return BLUEKEY_ERR_ACCESS_DENIED;
+#ifdef STEADKEY_CCID_FIXTURE
+    return STEADKEY_ERR_ACCESS_DENIED;
 #endif
     if ((uintptr_t)&__flash_binary_end > XIP_BASE + VAULT_FLASH_OFFSET ||
-        flash_capacity() != FLASH_LAYOUT_BYTES) return BLUEKEY_ERR_VAULT_BACKEND_LAYOUT_UNUSABLE;
-    return BLUEKEY_OK;
+        flash_capacity() != FLASH_LAYOUT_BYTES) return STEADKEY_ERR_VAULT_BACKEND_LAYOUT_UNUSABLE;
+    return STEADKEY_OK;
 }
 
 #include "../../platform/common/vault_storage_lfs.inc"

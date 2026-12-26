@@ -59,8 +59,8 @@ test("detectLocale follows browser language and respects saved preference", () =
     assert.equal(detectLocale({ languages: ["fr-FR"], language: "fr-FR" }, memoryStorage()), "en");
     assert.equal(detectLocale({ language: "zh-HK" }, memoryStorage()), "zh");
     assert.equal(detectLocale({ language: "ja-JP" }, memoryStorage()), "en");
-    assert.equal(detectLocale({ language: "zh-CN" }, memoryStorage({ "bluekey.lang": "en" })), "en");
-    assert.equal(detectLocale({ language: "en-US" }, memoryStorage({ "bluekey.lang": "zh" })), "zh");
+    assert.equal(detectLocale({ language: "zh-CN" }, memoryStorage({ "steadkey.lang": "en" })), "en");
+    assert.equal(detectLocale({ language: "en-US" }, memoryStorage({ "steadkey.lang": "zh" })), "zh");
 });
 
 test("switching locale updates dynamic helpers, error messages, and reset copy", () => {
@@ -69,7 +69,7 @@ test("switching locale updates dynamic helpers, error messages, and reset copy",
     try {
         setLocale("en", { storage });
         assert.equal(getLocale(), "en");
-        assert.equal(storage.getItem("bluekey.lang"), "en");
+        assert.equal(storage.getItem("steadkey.lang"), "en");
         assert.equal(t("中文", "English"), "English");
         assert.match(decodePrivateStatus("pinInvalid").message, /Incorrect PIN/);
         assert.match(decodePrivateStatus("spaceInsufficient", {

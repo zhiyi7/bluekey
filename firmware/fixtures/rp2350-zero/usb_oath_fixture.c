@@ -6,7 +6,7 @@
 
 static smartcard_oath_session session;
 static uint8_t device_id[8] = "BKOTEST1";
-/* Synthetic fixture password: bluekey-oath-fixture. This image has no Vault. */
+/* Synthetic fixture password: steadkey-oath-fixture. This image has no Vault. */
 static uint8_t access_key[OATH_AUTH_KEY_BYTES] = {
     0x82, 0xd3, 0xbf, 0xb1, 0xf8, 0xbe, 0x99, 0x2e, 0xe2, 0x8c, 0xf6, 0x05, 0xb2, 0x39, 0x68, 0x34
 };
@@ -33,7 +33,7 @@ static bool fixture_set_access(void *context, const uint8_t key[OATH_AUTH_KEY_BY
 static bool fixture_challenge(void *context, uint8_t challenge[OATH_CHALLENGE_BYTES])
 {
     (void)context;
-    return random_bytes(challenge, OATH_CHALLENGE_BYTES) == BLUEKEY_OK;
+    return random_bytes(challenge, OATH_CHALLENGE_BYTES) == STEADKEY_OK;
 }
 
 static void initialize_records(void)
@@ -41,7 +41,7 @@ static void initialize_records(void)
     if (initialized) return;
     initialized = true;
     static const uint8_t seed[] = "12345678901234567890";
-    static const char label[] = "BlueKey OATH fixture: RFC 6238 SHA-1 test account 0";
+    static const char label[] = "SteadKey OATH fixture: RFC 6238 SHA-1 test account 0";
     for (size_t i = 0; i < 8; i++) {
         smartcard_oath_entry *entry = &records[i];
         *entry = (smartcard_oath_entry){.name_length = sizeof(label) - 1, .seed_length = sizeof(seed) - 1,
@@ -111,7 +111,7 @@ static smartcard_oath_write_result fixture_remove(void *context, const uint8_t *
 static bool fixture_erase(void *context)
 {
     uint8_t id[sizeof(device_id)];
-    if (random_bytes(id, sizeof(id)) != BLUEKEY_OK) return false;
+    if (random_bytes(id, sizeof(id)) != STEADKEY_OK) return false;
     initialized = true;
     mbedtls_platform_zeroize(records, sizeof(records));
     memcpy(device_id, id, sizeof(id));

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "bluekey_errors.h"
+#include "steadkey_errors.h"
 #include <stdint.h>
 
 /* Internal to the root/entropy services. No protocol exposure. */
@@ -14,7 +14,7 @@ typedef struct {
 } vault_root_binding;
 typedef struct { uint8_t initial_material[40], counter_be[8]; } entropy_seed_counter;
 
-bluekey_result root_binding_find_unique(vault_root_binding *out);
-bluekey_result root_binding_upsert(const vault_root_binding *binding);
-bluekey_result entropy_seed_counter_find_unique(entropy_seed_counter *out);
-bluekey_result entropy_seed_counter_upsert(const entropy_seed_counter *state);
+steadkey_result root_binding_find_unique(vault_root_binding *out);
+steadkey_result root_binding_upsert(const vault_root_binding *binding);
+steadkey_result entropy_seed_counter_find_unique(entropy_seed_counter *out);
+steadkey_result entropy_seed_counter_upsert(const entropy_seed_counter *state);

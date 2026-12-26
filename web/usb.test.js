@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { UsbBoard } from "./usb.js";
-import { BlueKeyOp } from "./bluekey_protocol.generated.js";
+import { SteadKeyOp } from "./steadkey_protocol.generated.js";
 
 function setup(t, ready) {
     const saved = Object.getOwnPropertyDescriptor(globalThis, "navigator");
@@ -33,7 +33,7 @@ function setup(t, ready) {
     };
     const board = new UsbBoard();
     board.sendPlain = async op => {
-        assert.equal(op, BlueKeyOp.device_hello);
+        assert.equal(op, SteadKeyOp.device_hello);
         return new Map([[1, "Test"], [2, 63], [3, 1]]);
     };
     board.openPrivateChannel = async () => { board.handshake = true; };

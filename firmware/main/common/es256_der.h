@@ -3,10 +3,10 @@
 #include <stdint.h>
 #include <string.h>
 
-enum { BLUEKEY_ES256_DER_MAX = 72, BLUEKEY_ES384_DER_MAX = 104 };
+enum { STEADKEY_ES256_DER_MAX = 72, STEADKEY_ES384_DER_MAX = 104 };
 
 /* Fixed-width P-256 or P-384 r || s to minimal DER INTEGERs. */
-static inline size_t bluekey_ecdsa_encode_der(uint8_t *signature, const uint8_t *raw, size_t bytes)
+static inline size_t steadkey_ecdsa_encode_der(uint8_t *signature, const uint8_t *raw, size_t bytes)
 {
     size_t cursor = 2;
     for (size_t component = 0; component < 2 * bytes; component += bytes) {
@@ -25,7 +25,7 @@ static inline size_t bluekey_ecdsa_encode_der(uint8_t *signature, const uint8_t 
     return cursor;
 }
 
-static inline size_t bluekey_es256_encode_der(uint8_t signature[BLUEKEY_ES256_DER_MAX], const uint8_t raw[64])
+static inline size_t steadkey_es256_encode_der(uint8_t signature[STEADKEY_ES256_DER_MAX], const uint8_t raw[64])
 {
-    return bluekey_ecdsa_encode_der(signature, raw, 32);
+    return steadkey_ecdsa_encode_der(signature, raw, 32);
 }

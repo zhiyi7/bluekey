@@ -1,16 +1,16 @@
 #pragma once
 
-#include "bluekey_errors.h"
+#include "steadkey_errors.h"
 #include <stddef.h>
 #include <stdint.h>
 
 enum { RANDOM_BYTES_MAX = 64 };
 
-bluekey_result random_init(void);
-bluekey_result random_reseed_from_hardware(void);
-bluekey_result random_bytes(void *output, size_t length);
-bluekey_result random_bytes_at(void *output, size_t capacity, size_t offset, size_t length);
-bluekey_result random_reseed_with_supplement(const uint8_t input[32]);
+steadkey_result random_init(void);
+steadkey_result random_reseed_from_hardware(void);
+steadkey_result random_bytes(void *output, size_t length);
+steadkey_result random_bytes_at(void *output, size_t capacity, size_t offset, size_t length);
+steadkey_result random_reseed_with_supplement(const uint8_t input[32]);
 
 #define RANDOM_ARRAY(output) \
     ((void)sizeof(char[(!__builtin_types_compatible_p(__typeof__(output), __typeof__(&(output)[0])) && \

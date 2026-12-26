@@ -5,22 +5,22 @@
 #include <stdlib.h>
 #include <string.h>
 
-bluekey_fragment_header bluekey_fragment_read(const uint8_t bytes[20])
+steadkey_fragment_header steadkey_fragment_read(const uint8_t bytes[20])
 {
-    return (bluekey_fragment_header){bluekey_read_be32(bytes), bluekey_read_be32(bytes + 4), bluekey_read_be32(bytes + 8),
-        bluekey_read_be32(bytes + 12), bluekey_read_be32(bytes + 16)};
+    return (steadkey_fragment_header){steadkey_read_be32(bytes), steadkey_read_be32(bytes + 4), steadkey_read_be32(bytes + 8),
+        steadkey_read_be32(bytes + 12), steadkey_read_be32(bytes + 16)};
 }
 
-void bluekey_fragment_write(uint8_t bytes[20], bluekey_fragment_header fragment)
+void steadkey_fragment_write(uint8_t bytes[20], steadkey_fragment_header fragment)
 {
-    bluekey_write_be32(bytes, fragment.id);
-    bluekey_write_be32(bytes + 4, fragment.index);
-    bluekey_write_be32(bytes + 8, fragment.count);
-    bluekey_write_be32(bytes + 12, fragment.total);
-    bluekey_write_be32(bytes + 16, fragment.offset);
+    steadkey_write_be32(bytes, fragment.id);
+    steadkey_write_be32(bytes + 4, fragment.index);
+    steadkey_write_be32(bytes + 8, fragment.count);
+    steadkey_write_be32(bytes + 12, fragment.total);
+    steadkey_write_be32(bytes + 16, fragment.offset);
 }
 
-bool bluekey_fragment_fits(bluekey_fragment_header fragment, size_t length, size_t maximum, size_t max_count)
+bool steadkey_fragment_fits(steadkey_fragment_header fragment, size_t length, size_t maximum, size_t max_count)
 {
     return fragment.id && fragment.count && fragment.count <= max_count &&
            fragment.index < fragment.count && fragment.total <= maximum && fragment.count <= fragment.total &&
@@ -29,7 +29,7 @@ bool bluekey_fragment_fits(bluekey_fragment_header fragment, size_t length, size
            fragment.count - fragment.index - 1 <= fragment.total - fragment.offset - length;
 }
 
-bool bluekey_fragment_collect(bluekey_fragment_rx *rx, bluekey_fragment_header fragment,
+bool steadkey_fragment_collect(steadkey_fragment_rx *rx, steadkey_fragment_header fragment,
     const uint8_t *body, size_t length, int64_t now)
 {
     if (!rx->body) {
@@ -48,7 +48,7 @@ bool bluekey_fragment_collect(bluekey_fragment_rx *rx, bluekey_fragment_header f
     return true;
 }
 
-uint8_t *bluekey_fragment_take(bluekey_fragment_rx *rx)
+uint8_t *steadkey_fragment_take(steadkey_fragment_rx *rx)
 {
     if (!rx->body || rx->next.index != rx->next.count) return NULL;
     uint8_t *body = rx->body;
@@ -56,12 +56,12 @@ uint8_t *bluekey_fragment_take(bluekey_fragment_rx *rx)
     return body;
 }
 
-bool bluekey_fragment_expired(const bluekey_fragment_rx *rx, int64_t now, int64_t idle, int64_t lifetime)
+bool steadkey_fragment_expired(const steadkey_fragment_rx *rx, int64_t now, int64_t idle, int64_t lifetime)
 {
     return rx->body && (now - rx->last >= idle || now - rx->started >= lifetime);
 }
 
-void bluekey_fragment_clear(bluekey_fragment_rx *rx)
+void steadkey_fragment_clear(steadkey_fragment_rx *rx)
 {
     if (rx->body) {
         mbedtls_platform_zeroize(rx->body, rx->next.total);

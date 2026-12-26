@@ -9,25 +9,25 @@ bool oath_make_proof(const uint8_t key[OATH_AUTH_KEY_BYTES],
                      const uint8_t challenge[OATH_CHALLENGE_BYTES], uint8_t proof[OATH_PROOF_BYTES])
 {
     if (!key || !challenge || !proof) return false;
-    if (bluekey_hmac(BK_HASH_SHA1, key, OATH_AUTH_KEY_BYTES, challenge, OATH_CHALLENGE_BYTES,
-                    proof) == BLUEKEY_OK) return true;
+    if (steadkey_hmac(BK_HASH_SHA1, key, OATH_AUTH_KEY_BYTES, challenge, OATH_CHALLENGE_BYTES,
+                    proof) == STEADKEY_OK) return true;
     mbedtls_platform_zeroize(proof, OATH_PROOF_BYTES);
     return false;
 }
 
-bluekey_result oath_verify_proof(const uint8_t key[OATH_AUTH_KEY_BYTES],
+steadkey_result oath_verify_proof(const uint8_t key[OATH_AUTH_KEY_BYTES],
                                    const uint8_t challenge[OATH_CHALLENGE_BYTES],
                                    const uint8_t proof[OATH_PROOF_BYTES])
 {
     uint8_t expected[OATH_PROOF_BYTES];
-    bluekey_result result = BLUEKEY_ERR_OATH_PROOF_COMPUTATION_FAILED;
+    steadkey_result result = STEADKEY_ERR_OATH_PROOF_COMPUTATION_FAILED;
     if (proof && oath_make_proof(key, challenge, expected))
-        result = mbedtls_ct_memcmp(proof, expected, sizeof(expected)) ? BLUEKEY_ERR_OATH_PROOF_MISMATCH : BLUEKEY_OK;
+        result = mbedtls_ct_memcmp(proof, expected, sizeof(expected)) ? STEADKEY_ERR_OATH_PROOF_MISMATCH : STEADKEY_OK;
     mbedtls_platform_zeroize(expected, sizeof(expected));
     return result;
 }
 
-static bluekey_hash oath_hash(uint8_t algorithm)
+static steadkey_hash oath_hash(uint8_t algorithm)
 {
     switch (algorithm) {
         case OATH_SHA1: return BK_HASH_SHA1;
@@ -39,8 +39,8 @@ static bluekey_hash oath_hash(uint8_t algorithm)
 
 size_t oath_digest_size(uint8_t algorithm)
 {
-    const bluekey_hash hash = oath_hash(algorithm);
-    return hash ? bluekey_hash_size(hash) : 0;
+    const steadkey_hash hash = oath_hash(algorithm);
+    return hash ? steadkey_hash_size(hash) : 0;
 }
 
 bool oath_calculate(uint8_t algorithm, const uint8_t *seed, size_t seed_length,
@@ -50,13 +50,13 @@ bool oath_calculate(uint8_t algorithm, const uint8_t *seed, size_t seed_length,
     if (!length) return false;
     const size_t capacity = *length;
     *length = 0;
-    const bluekey_hash hash = oath_hash(algorithm);
+    const steadkey_hash hash = oath_hash(algorithm);
     if (!hash || !seed || !seed_length || !counter || !out) return false;
-    const size_t digest_length = bluekey_hash_size(hash);
+    const size_t digest_length = steadkey_hash_size(hash);
     const size_t result_length = truncated ? 4 : digest_length;
     if (capacity < result_length) return false;
     uint8_t digest[OATH_DIGEST_MAX];
-    bool ok = bluekey_hmac(hash, seed, seed_length, counter, OATH_CHALLENGE_BYTES, digest) == BLUEKEY_OK;
+    bool ok = steadkey_hmac(hash, seed, seed_length, counter, OATH_CHALLENGE_BYTES, digest) == STEADKEY_OK;
     if (ok) {
         const size_t offset = truncated ? digest[digest_length - 1] & 15 : 0;
         memcpy(out, digest + offset, result_length);

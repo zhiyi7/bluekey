@@ -18,8 +18,8 @@ static const uint8_t *supplement;
 static int entropy(void *context, unsigned char *output, size_t length)
 {
     (void)context;
-    static const char seed_label[] = "BlueKey DRBG seed v1";
-    static const char nonce_label[] = "BlueKey DRBG init nonce v1";
+    static const char seed_label[] = "SteadKey DRBG seed v1";
+    static const char nonce_label[] = "SteadKey DRBG init nonce v1";
     const char *label = length == 32 ? seed_label : nonce_label;
     const size_t label_length = strlen(label);
     uint8_t input[sizeof(nonce_label) - 1 + 32 + 1 + 32], digest[32];
@@ -32,8 +32,8 @@ static int entropy(void *context, unsigned char *output, size_t length)
         memcpy(input + input_length, supplement, 32);
         input_length += 32;
     }
-    if (platform_hardware_entropy(input + label_length) == BLUEKEY_OK &&
-        bluekey_sha256(input, input_length, digest) == PSA_SUCCESS) {
+    if (platform_hardware_entropy(input + label_length) == STEADKEY_OK &&
+        steadkey_sha256(input, input_length, digest) == PSA_SUCCESS) {
         memcpy(output, digest, length);
         result = 0;
     }
@@ -42,56 +42,56 @@ static int entropy(void *context, unsigned char *output, size_t length)
     return result;
 }
 
-bluekey_result random_init(void)
+steadkey_result random_init(void)
 {
-    if (initialized) return BLUEKEY_ERR_STATE_CONFLICT;
-    if (!platform_random_lock_init()) return BLUEKEY_ERR_NO_MEMORY;
+    if (initialized) return STEADKEY_ERR_STATE_CONFLICT;
+    if (!platform_random_lock_init()) return STEADKEY_ERR_NO_MEMORY;
     initialized = true;
     mbedtls_hmac_drbg_init(&drbg);
     ready = mbedtls_hmac_drbg_seed(&drbg, mbedtls_md_info_from_type(MBEDTLS_MD_SHA256),
                                    entropy, NULL, NULL, 0) == 0;
     if (!ready) mbedtls_hmac_drbg_free(&drbg);
-    return ready ? BLUEKEY_OK : BLUEKEY_ERR_RANDOM_GENERATION_FAILED;
+    return ready ? STEADKEY_OK : STEADKEY_ERR_RANDOM_GENERATION_FAILED;
 }
 
-static bluekey_result generate(void *output, size_t length)
+static steadkey_result generate(void *output, size_t length)
 {
-    if (!initialized || !platform_random_lock_take()) return BLUEKEY_ERR_STATE_CONFLICT;
+    if (!initialized || !platform_random_lock_take()) return STEADKEY_ERR_STATE_CONFLICT;
     bool ok = ready && mbedtls_hmac_drbg_random(&drbg, output, length) == 0;
     platform_random_lock_release();
-    return ok ? BLUEKEY_OK : BLUEKEY_ERR_RANDOM_GENERATION_FAILED;
+    return ok ? STEADKEY_OK : STEADKEY_ERR_RANDOM_GENERATION_FAILED;
 }
 
-bluekey_result random_reseed_from_hardware(void)
+steadkey_result random_reseed_from_hardware(void)
 {
-    if (!initialized || !platform_random_lock_take()) return BLUEKEY_ERR_STATE_CONFLICT;
+    if (!initialized || !platform_random_lock_take()) return STEADKEY_ERR_STATE_CONFLICT;
     bool ok = ready && mbedtls_hmac_drbg_reseed(&drbg, NULL, 0) == 0;
     platform_random_lock_release();
-    return ok ? BLUEKEY_OK : BLUEKEY_ERR_RANDOM_GENERATION_FAILED;
+    return ok ? STEADKEY_OK : STEADKEY_ERR_RANDOM_GENERATION_FAILED;
 }
 
-bluekey_result random_reseed_with_supplement(const uint8_t input[32])
+steadkey_result random_reseed_with_supplement(const uint8_t input[32])
 {
-    if (!input) return BLUEKEY_ERR_INVALID_ARGUMENT;
-    if (!initialized || !platform_random_lock_take()) return BLUEKEY_ERR_STATE_CONFLICT;
+    if (!input) return STEADKEY_ERR_INVALID_ARGUMENT;
+    if (!initialized || !platform_random_lock_take()) return STEADKEY_ERR_STATE_CONFLICT;
     supplement = input;
     bool ok = ready && mbedtls_hmac_drbg_reseed(&drbg, NULL, 0) == 0;
     supplement = NULL;
     platform_random_lock_release();
-    return ok ? BLUEKEY_OK : BLUEKEY_ERR_RANDOM_GENERATION_FAILED;
+    return ok ? STEADKEY_OK : STEADKEY_ERR_RANDOM_GENERATION_FAILED;
 }
 
-bluekey_result random_bytes(void *output, size_t length)
+steadkey_result random_bytes(void *output, size_t length)
 {
-    if (!output || length == 0 || length > RANDOM_BYTES_MAX) return BLUEKEY_ERR_INVALID_ARGUMENT;
-    bluekey_result result = generate(output, length);
-    if (result != BLUEKEY_OK) mbedtls_platform_zeroize(output, length);
+    if (!output || length == 0 || length > RANDOM_BYTES_MAX) return STEADKEY_ERR_INVALID_ARGUMENT;
+    steadkey_result result = generate(output, length);
+    if (result != STEADKEY_OK) mbedtls_platform_zeroize(output, length);
     return result;
 }
 
-bluekey_result random_bytes_at(void *output, size_t capacity, size_t offset, size_t length)
+steadkey_result random_bytes_at(void *output, size_t capacity, size_t offset, size_t length)
 {
-    if (!output || offset > capacity || length > capacity - offset) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (!output || offset > capacity || length > capacity - offset) return STEADKEY_ERR_INVALID_ARGUMENT;
     return random_bytes((uint8_t *)output + offset, length);
 }
 
@@ -107,7 +107,7 @@ psa_status_t __wrap_mbedtls_psa_external_get_random(mbedtls_psa_external_random_
     for (size_t offset = 0; offset < capacity;) {
         size_t remaining = capacity - offset;
         size_t count = remaining > RANDOM_BYTES_MAX ? RANDOM_BYTES_MAX : remaining;
-        if (random_bytes_at(output, capacity, offset, count) != BLUEKEY_OK) {
+        if (random_bytes_at(output, capacity, offset, count) != STEADKEY_OK) {
             mbedtls_platform_zeroize(output, capacity);
             return PSA_ERROR_INSUFFICIENT_ENTROPY;
         }

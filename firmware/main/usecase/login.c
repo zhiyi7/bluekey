@@ -89,9 +89,9 @@ static bool parse_ipv6(const char *value, size_t length, uint8_t out[16])
     return true;
 }
 
-static bool host_parse(const char *value, size_t length, bool ipv6, bluekey_login_target *out)
+static bool host_parse(const char *value, size_t length, bool ipv6, steadkey_login_target *out)
 {
-    if (!length || length > BLUEKEY_DNS_MAX + 1) return false;
+    if (!length || length > STEADKEY_DNS_MAX + 1) return false;
     if (ipv6) {
         if (!parse_ipv6(value, length, out->ip)) return false;
         out->ip_bytes = 16;
@@ -101,7 +101,7 @@ static bool host_parse(const char *value, size_t length, bool ipv6, bluekey_logi
         out->ip_bytes = 4;
         return true;
     }
-    if (!bluekey_dns_normalize(value, length, out->host)) return false;
+    if (!steadkey_dns_normalize(value, length, out->host)) return false;
     /* Browsers can interpret a host with a numeric/hexadecimal final label
      * as a noncanonical IPv4 address. Never match it as a DNS hostname. */
     const char *last = strrchr(out->host, '.');
@@ -110,14 +110,14 @@ static bool host_parse(const char *value, size_t length, bool ipv6, bluekey_logi
     if (last[strspn(last, "0123456789")] == 0 ||
         (prefix(last, last_length, "0x") &&
          (last_length == 2 || last[2 + strspn(last + 2, "0123456789abcdef")] == 0))) return false;
-    char base[BLUEKEY_DNS_MAX + 1];
-    if (bluekey_registrable_domain(out->host, strlen(out->host), base))
+    char base[STEADKEY_DNS_MAX + 1];
+    if (steadkey_registrable_domain(out->host, strlen(out->host), base))
         out->base_offset = (uint16_t)(strlen(out->host) - strlen(base));
     return true;
 }
 
 static bool parse(const char *value, size_t length, bool domain_only,
-                            bluekey_login_target *out)
+                            steadkey_login_target *out)
 {
     if (!value || !length || length > MAX_URL_BYTES) return false;
     for (size_t i = 0; i < length; i++) {
@@ -130,11 +130,11 @@ static bool parse(const char *value, size_t length, bool domain_only,
     if (domain_only) return host_parse(value, length, false, out) && !out->ip_bytes;
     size_t start;
     if (prefix(value, length, "https://")) {
-        out->scheme = BLUEKEY_LOGIN_WEB_HTTPS;
+        out->scheme = STEADKEY_LOGIN_WEB_HTTPS;
         out->port = 443;
         start = 8;
     } else if (prefix(value, length, "http://")) {
-        out->scheme = BLUEKEY_LOGIN_WEB_HTTP;
+        out->scheme = STEADKEY_LOGIN_WEB_HTTP;
         out->port = 80;
         start = 7;
     } else {
@@ -142,7 +142,7 @@ static bool parse(const char *value, size_t length, bool domain_only,
             if (value[i] == '/' || value[i] == '?' || value[i] == '#') break;
             if (value[i] == ':' && value[i + 1] == '/' && value[i + 2] == '/') return false;
         }
-        out->scheme = BLUEKEY_LOGIN_WEB_DOMAIN_ONLY;
+        out->scheme = STEADKEY_LOGIN_WEB_DOMAIN_ONLY;
         out->port = 0;
         start = 0;
     }
@@ -170,13 +170,13 @@ static bool parse(const char *value, size_t length, bool domain_only,
     return true;
 }
 
-bool bluekey_login_parse_web_target(const char *value, size_t length, bool domain_only,
-                            bluekey_login_target *out)
+bool steadkey_login_parse_web_target(const char *value, size_t length, bool domain_only,
+                            steadkey_login_target *out)
 {
     if (!out) return false;
-    *out = (bluekey_login_target){.base_offset = UINT16_MAX};
+    *out = (steadkey_login_target){.base_offset = UINT16_MAX};
     if (parse(value, length, domain_only, out)) return true;
-    *out = (bluekey_login_target){.base_offset = UINT16_MAX};
+    *out = (steadkey_login_target){.base_offset = UINT16_MAX};
     return false;
 }
 
@@ -186,21 +186,21 @@ static bool app_char(unsigned char c)
            (c >= 'a' && c <= 'z') || c == '-' || c == '_';
 }
 
-bool bluekey_login_parse_app_target(const char *value, size_t length, bluekey_login_target_scheme app_kind,
-                            bluekey_login_target *out)
+bool steadkey_login_parse_app_target(const char *value, size_t length, steadkey_login_target_scheme app_kind,
+                            steadkey_login_target *out)
 {
     if (!out) return false;
-    *out = (bluekey_login_target){.base_offset = UINT16_MAX};
+    *out = (steadkey_login_target){.base_offset = UINT16_MAX};
     if (!value || !length || length > MAX_URL_BYTES ||
-        (app_kind != BLUEKEY_LOGIN_ANDROID_APP && app_kind != BLUEKEY_LOGIN_APPLE_APP)) return false;
-    if (app_kind == BLUEKEY_LOGIN_ANDROID_APP && prefix(value, length, "androidapp://")) {
+        (app_kind != STEADKEY_LOGIN_ANDROID_APP && app_kind != STEADKEY_LOGIN_APPLE_APP)) return false;
+    if (app_kind == STEADKEY_LOGIN_ANDROID_APP && prefix(value, length, "androidapp://")) {
         value += 13;
         length -= 13;
-    } else if (app_kind == BLUEKEY_LOGIN_APPLE_APP && prefix(value, length, "iosapp://")) {
+    } else if (app_kind == STEADKEY_LOGIN_APPLE_APP && prefix(value, length, "iosapp://")) {
         value += 9;
         length -= 9;
     }
-    if (!length || length > BLUEKEY_DNS_MAX) return false;
+    if (!length || length > STEADKEY_DNS_MAX) return false;
     size_t parts = 1, part_length = 0;
     for (size_t i = 0; i < length; i++) {
         unsigned char c = (unsigned char)value[i];
@@ -220,40 +220,40 @@ bool bluekey_login_parse_app_target(const char *value, size_t length, bluekey_lo
     return true;
 }
 
-static bool is_app_scheme(bluekey_login_target_scheme scheme)
+static bool is_app_scheme(steadkey_login_target_scheme scheme)
 {
-    return scheme == BLUEKEY_LOGIN_ANDROID_APP || scheme == BLUEKEY_LOGIN_APPLE_APP;
+    return scheme == STEADKEY_LOGIN_ANDROID_APP || scheme == STEADKEY_LOGIN_APPLE_APP;
 }
 
-static uint16_t effective_custom_port(const bluekey_login_target *target)
+static uint16_t effective_custom_port(const steadkey_login_target *target)
 {
     if (target->port == 80 || target->port == 443) return 0;
     return target->port;
 }
 
-static bluekey_login_match_rank target_match(const bluekey_login_target *saved,
-                                             const bluekey_login_target *current)
+static steadkey_login_match_rank target_match(const steadkey_login_target *saved,
+                                             const steadkey_login_target *current)
 {
-    if (!saved || !current) return BLUEKEY_LOGIN_WEB_NONE;
+    if (!saved || !current) return STEADKEY_LOGIN_WEB_NONE;
     if (is_app_scheme(saved->scheme) || is_app_scheme(current->scheme)) {
         return saved->scheme == current->scheme && saved->host[0] && strcmp(saved->host, current->host) == 0
-            ? BLUEKEY_LOGIN_WEB_EXACT_HOST : BLUEKEY_LOGIN_WEB_NONE;
+            ? STEADKEY_LOGIN_WEB_EXACT_HOST : STEADKEY_LOGIN_WEB_NONE;
     }
-    if (effective_custom_port(saved) != effective_custom_port(current)) return BLUEKEY_LOGIN_WEB_NONE;
+    if (effective_custom_port(saved) != effective_custom_port(current)) return STEADKEY_LOGIN_WEB_NONE;
     if (saved->ip_bytes || current->ip_bytes) {
         return saved->ip_bytes == current->ip_bytes &&
                memcmp(saved->ip, current->ip, saved->ip_bytes) == 0
-            ? BLUEKEY_LOGIN_WEB_EXACT_HOST : BLUEKEY_LOGIN_WEB_NONE;
+            ? STEADKEY_LOGIN_WEB_EXACT_HOST : STEADKEY_LOGIN_WEB_NONE;
     }
-    if (!saved->host[0] || !current->host[0]) return BLUEKEY_LOGIN_WEB_NONE;
-    if (strcmp(saved->host, current->host) == 0) return BLUEKEY_LOGIN_WEB_EXACT_HOST;
+    if (!saved->host[0] || !current->host[0]) return STEADKEY_LOGIN_WEB_NONE;
+    if (strcmp(saved->host, current->host) == 0) return STEADKEY_LOGIN_WEB_EXACT_HOST;
     if (saved->base_offset >= sizeof(saved->host) || current->base_offset >= sizeof(current->host) ||
         strcmp(saved->host + saved->base_offset, current->host + current->base_offset))
-        return BLUEKEY_LOGIN_WEB_NONE;
-    return BLUEKEY_LOGIN_WEB_BASE_DOMAIN;
+        return STEADKEY_LOGIN_WEB_NONE;
+    return STEADKEY_LOGIN_WEB_BASE_DOMAIN;
 }
 
-static bool target_denies(const bluekey_login_target *rule, const bluekey_login_target *current)
+static bool target_denies(const steadkey_login_target *rule, const steadkey_login_target *current)
 {
     if (!rule || !current) return false;
     if (is_app_scheme(rule->scheme) || is_app_scheme(current->scheme)) {
@@ -265,10 +265,10 @@ static bool target_denies(const bluekey_login_target *rule, const bluekey_login_
     return rule->host[0] && !strcmp(rule->host, current->host);
 }
 
-static const char *lookup_site(const bluekey_login_target *site, login_target_kind *kind, char ip[34])
+static const char *lookup_site(const steadkey_login_target *site, login_target_kind *kind, char ip[34])
 {
-    if (site->scheme == BLUEKEY_LOGIN_ANDROID_APP) *kind = LOGIN_TARGET_ANDROID;
-    else if (site->scheme == BLUEKEY_LOGIN_APPLE_APP) *kind = LOGIN_TARGET_IOS;
+    if (site->scheme == STEADKEY_LOGIN_ANDROID_APP) *kind = LOGIN_TARGET_ANDROID;
+    else if (site->scheme == STEADKEY_LOGIN_APPLE_APP) *kind = LOGIN_TARGET_IOS;
     else *kind = LOGIN_TARGET_WEB;
     if (*kind == LOGIN_TARGET_WEB && site->ip_bytes) {
         static const char hex[] = "0123456789abcdef";
@@ -295,42 +295,42 @@ static bool prefix_ascii(vault_text_view view, const char *prefix)
     return true;
 }
 
-static bool parse_target(const login_item_target *target, bluekey_login_target *site)
+static bool parse_target(const login_item_target *target, steadkey_login_target *site)
 {
     const char *p = (const char *)target->reference.bytes;
     const size_t n = target->reference.length;
     if (target->kind == LOGIN_TARGET_ANDROID ||
         (target->kind == LOGIN_TARGET_WEB && prefix_ascii(target->reference, "androidapp://")))
-        return bluekey_login_parse_app_target(p, n, BLUEKEY_LOGIN_ANDROID_APP, site);
+        return steadkey_login_parse_app_target(p, n, STEADKEY_LOGIN_ANDROID_APP, site);
     if (target->kind == LOGIN_TARGET_IOS ||
         (target->kind == LOGIN_TARGET_WEB && prefix_ascii(target->reference, "iosapp://")))
-        return bluekey_login_parse_app_target(p, n, BLUEKEY_LOGIN_APPLE_APP, site);
-    return target->kind == LOGIN_TARGET_WEB && bluekey_login_parse_web_target(p, n, false, site);
+        return steadkey_login_parse_app_target(p, n, STEADKEY_LOGIN_APPLE_APP, site);
+    return target->kind == LOGIN_TARGET_WEB && steadkey_login_parse_web_target(p, n, false, site);
 }
 
-bluekey_login_match_rank bluekey_login_match(const login_item_data *data, const bluekey_login_target *site)
+steadkey_login_match_rank steadkey_login_match(const login_item_data *data, const steadkey_login_target *site)
 {
-    bluekey_login_match_rank best = BLUEKEY_LOGIN_WEB_NONE;
+    steadkey_login_match_rank best = STEADKEY_LOGIN_WEB_NONE;
     for (size_t i = 0; i < data->target_count; ++i) {
         const login_item_target *target = &data->targets[i];
-        bluekey_login_target parsed;
+        steadkey_login_target parsed;
         if (target->kind == LOGIN_TARGET_LINK_ONLY) continue;
         if (!parse_target(target, &parsed)) {
             if (target->mode == LOGIN_MATCH_NEVER_FILL &&
-                ((target->kind == LOGIN_TARGET_WEB && site->scheme <= BLUEKEY_LOGIN_WEB_HTTPS) ||
-                (target->kind == LOGIN_TARGET_ANDROID && site->scheme == BLUEKEY_LOGIN_ANDROID_APP) ||
-                (target->kind == LOGIN_TARGET_IOS && site->scheme == BLUEKEY_LOGIN_APPLE_APP))) return BLUEKEY_LOGIN_WEB_NONE;
+                ((target->kind == LOGIN_TARGET_WEB && site->scheme <= STEADKEY_LOGIN_WEB_HTTPS) ||
+                (target->kind == LOGIN_TARGET_ANDROID && site->scheme == STEADKEY_LOGIN_ANDROID_APP) ||
+                (target->kind == LOGIN_TARGET_IOS && site->scheme == STEADKEY_LOGIN_APPLE_APP))) return STEADKEY_LOGIN_WEB_NONE;
             continue;
         }
         if (target->mode == LOGIN_MATCH_NEVER_FILL) {
-            if (target_denies(&parsed, site)) return BLUEKEY_LOGIN_WEB_NONE;
+            if (target_denies(&parsed, site)) return STEADKEY_LOGIN_WEB_NONE;
             continue;
         }
-        const bool app = parsed.scheme == BLUEKEY_LOGIN_ANDROID_APP || parsed.scheme == BLUEKEY_LOGIN_APPLE_APP;
+        const bool app = parsed.scheme == STEADKEY_LOGIN_ANDROID_APP || parsed.scheme == STEADKEY_LOGIN_APPLE_APP;
         if (target->mode != LOGIN_MATCH_BASE_DOMAIN && target->mode != LOGIN_MATCH_HOST &&
             !(app && target->mode == LOGIN_MATCH_EXACT_APP)) continue;
-        const bluekey_login_match_rank rank = target_match(&parsed, site);
-        if (target->mode == LOGIN_MATCH_HOST && rank != BLUEKEY_LOGIN_WEB_EXACT_HOST) continue;
+        const steadkey_login_match_rank rank = target_match(&parsed, site);
+        if (target->mode == LOGIN_MATCH_HOST && rank != STEADKEY_LOGIN_WEB_EXACT_HOST) continue;
         if (rank > best) best = rank;
     }
     return best;
@@ -339,7 +339,7 @@ bluekey_login_match_rank bluekey_login_match(const login_item_data *data, const 
 static size_t derive_target_key(const login_item_target *target, login_target_kind *kind,
     char key[LOGIN_LOOKUP_KEY_BYTES])
 {
-    bluekey_login_target parsed;
+    steadkey_login_target parsed;
     if (target->mode == LOGIN_MATCH_NEVER_FILL || !parse_target(target, &parsed)) return 0;
     char ip[34];
     const char *text = lookup_site(&parsed, kind, ip);
@@ -348,7 +348,7 @@ static size_t derive_target_key(const login_item_target *target, login_target_ki
     return n;
 }
 
-vault_text_view bluekey_login_site_preview(const login_item_data *data, char key[LOGIN_LOOKUP_KEY_BYTES])
+vault_text_view steadkey_login_site_preview(const login_item_data *data, char key[LOGIN_LOOKUP_KEY_BYTES])
 {
     for (size_t i = 0; i < data->target_count; ++i) {
         login_target_kind kind;
@@ -358,7 +358,7 @@ vault_text_view bluekey_login_site_preview(const login_item_data *data, char key
     return (vault_text_view){0};
 }
 
-bluekey_result bluekey_login_visit_site(const bluekey_login_target *site, login_item_query_cursor *cursor,
+steadkey_result steadkey_login_visit_site(const steadkey_login_target *site, login_item_query_cursor *cursor,
     size_t limit, login_site_visitor visit, void *context)
 {
     login_item_target target = {0};
@@ -366,70 +366,70 @@ bluekey_result bluekey_login_visit_site(const bluekey_login_target *site, login_
     const char *text = lookup_site(site, &target.kind, ip);
     target.lookup_key = (vault_text_view){(const uint8_t *)text, strlen(text)};
     record_banked_access access = {0};
-    bluekey_result rc = bluekey_item_access_open(RECORD_BANK_LOGIN, &access);
-    if (rc == BLUEKEY_OK) rc = login_visit_site(&access.records, &target, derive_target_key, cursor, limit, visit, context);
+    steadkey_result rc = steadkey_item_access_open(RECORD_BANK_LOGIN, &access);
+    if (rc == STEADKEY_OK) rc = login_visit_site(&access.records, &target, derive_target_key, cursor, limit, visit, context);
     record_banked_access_close(&access);
     return rc;
 }
 
-bluekey_result bluekey_login_read(const vault_entry_id *id, uint32_t revision, login_item_data *out)
+steadkey_result steadkey_login_read(const vault_entry_id *id, uint32_t revision, login_item_data *out)
 {
     record_banked_access access = {0};
-    bluekey_result rc = bluekey_item_access_open(RECORD_BANK_LOGIN, &access);
-    if (rc == BLUEKEY_OK) {
+    steadkey_result rc = steadkey_item_access_open(RECORD_BANK_LOGIN, &access);
+    if (rc == STEADKEY_OK) {
         rc = login_find_unique(&access.records, id, revision, out);
     }
     record_banked_access_close(&access);
     return rc;
 }
 
-bluekey_result bluekey_login_list(vault_item_cursor *cursor, vault_entry_id *id)
+steadkey_result steadkey_login_list(vault_item_cursor *cursor, vault_entry_id *id)
 {
     record_banked_access access = {0};
-    bluekey_result rc = bluekey_item_access_open(RECORD_BANK_LOGIN, &access);
-    if (rc == BLUEKEY_OK) {
+    steadkey_result rc = steadkey_item_access_open(RECORD_BANK_LOGIN, &access);
+    if (rc == STEADKEY_OK) {
         rc = login_find_many(&access.records, cursor, id);
     }
     record_banked_access_close(&access);
     return rc;
 }
 
-bluekey_result bluekey_login_count(uint32_t *out)
+steadkey_result steadkey_login_count(uint32_t *out)
 {
     record_banked_access access = {0};
-    bluekey_result rc = bluekey_item_access_open(RECORD_BANK_LOGIN, &access);
-    if (rc == BLUEKEY_OK) {
+    steadkey_result rc = steadkey_item_access_open(RECORD_BANK_LOGIN, &access);
+    if (rc == STEADKEY_OK) {
         rc = record_banked_count(RECORD_BANK_LOGIN, access.records.area, out);
     }
     record_banked_access_close(&access);
     return rc;
 }
 
-bluekey_result bluekey_login_save(const vault_entry_id *id, uint32_t revision, const login_item_data *data,
+steadkey_result steadkey_login_save(const vault_entry_id *id, uint32_t revision, const login_item_data *data,
     vault_item_write_result *out)
 {
     if (!data || !data->password.bytes || data->target_count > 8 || data->extra_count > 16 || data->tag_count > 16)
-        return BLUEKEY_ERR_INVALID_ARGUMENT;
+        return STEADKEY_ERR_INVALID_ARGUMENT;
     const vault_item_write_request request = {.expected_revision = revision};
     record_banked_access access = {0};
-    bluekey_result rc = bluekey_item_access_open(RECORD_BANK_LOGIN, &access);
-    if (rc == BLUEKEY_OK) {
+    steadkey_result rc = steadkey_item_access_open(RECORD_BANK_LOGIN, &access);
+    if (rc == STEADKEY_OK) {
         rc = revision ? login_update(&access.records, id, data, &request, derive_target_key, out) :
         login_create(&access.records, id, data, derive_target_key, out);
-        if (rc == BLUEKEY_OK) bluekey_item_catalog_changed();
+        if (rc == STEADKEY_OK) steadkey_item_catalog_changed();
     }
     record_banked_access_close(&access);
     return rc;
 }
 
-bluekey_result bluekey_login_remove(const vault_entry_id *id, uint32_t revision, vault_item_write_result *out)
+steadkey_result steadkey_login_remove(const vault_entry_id *id, uint32_t revision, vault_item_write_result *out)
 {
     const vault_item_write_request request = {.expected_revision = revision};
     record_banked_access access = {0};
-    bluekey_result rc = bluekey_item_access_open(RECORD_BANK_LOGIN, &access);
-    if (rc == BLUEKEY_OK) {
+    steadkey_result rc = steadkey_item_access_open(RECORD_BANK_LOGIN, &access);
+    if (rc == STEADKEY_OK) {
         rc = login_delete(&access.records, id, &request, derive_target_key, out);
-        if (rc == BLUEKEY_OK) bluekey_item_catalog_changed();
+        if (rc == STEADKEY_OK) steadkey_item_catalog_changed();
     }
     record_banked_access_close(&access);
     return rc;

@@ -3,13 +3,13 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "bluekey_errors.h"
+#include "steadkey_errors.h"
 #include "hal/button_event.h"
 
 typedef void (*board_button_sink)(const button_event *event);
 
 /* Run after board_hardware_init. Attach the single event consumer from its task. */
-bluekey_result board_buttons_start(void);
+steadkey_result board_buttons_start(void);
 bool board_buttons_uses_interrupts(void); /* Board diagnostic only. */
 void board_buttons_attach_consumer(void);
 /* Select the optional main key. UINT8_MAX disables it; BOOT is unaffected. */

@@ -14,18 +14,18 @@ static const uint8_t oath_key[16] = {1,2,3,4};
 
 void mbedtls_platform_zeroize(void *ptr, size_t len) { memset(ptr, 0, len); }
 int mbedtls_ct_memcmp(const void *a, const void *b, size_t len) { return memcmp(a, b, len); }
-bluekey_result random_bytes(void *ptr, size_t len) { memset(ptr, 0x76, len); return BLUEKEY_OK; }
-size_t bluekey_hash_size(bluekey_hash hash)
+steadkey_result random_bytes(void *ptr, size_t len) { memset(ptr, 0x76, len); return STEADKEY_OK; }
+size_t steadkey_hash_size(steadkey_hash hash)
 {
     return hash == BK_HASH_SHA1 ? 20 : hash == BK_HASH_SHA256 ? 32 : 64;
 }
-bluekey_result bluekey_hmac(bluekey_hash hash, const uint8_t *key, size_t key_length,
+steadkey_result steadkey_hmac(steadkey_hash hash, const uint8_t *key, size_t key_length,
     const uint8_t *data, size_t length, uint8_t *out)
 {
     /* Exercise flow and proof binding, not the cryptographic primitive. */
-    for (size_t i = 0; i < bluekey_hash_size(hash); ++i)
+    for (size_t i = 0; i < steadkey_hash_size(hash); ++i)
         out[i] = (uint8_t)(i ^ data[i % length] ^ key[i % key_length]);
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
 static smartcard_oath_access_result access_state(void *ctx, uint8_t id[8], uint8_t key[16])
@@ -80,10 +80,10 @@ static void test_card_wire(void)
     witness[21] = 16;
     smartcard_apdu apdu = {.data = witness, .length = sizeof(witness)};
     const uint8_t *proof, *challenge;
-    assert(piv_wire_decode_witness(&apdu, &proof, &challenge) == BLUEKEY_PIV_WITNESS_REQUEST_FINISH);
+    assert(piv_wire_decode_witness(&apdu, &proof, &challenge) == STEADKEY_PIV_WITNESS_REQUEST_FINISH);
     assert(proof == witness + 4 && challenge == witness + 22);
     witness[21] = 15;
-    assert(piv_wire_decode_witness(&apdu, &proof, &challenge) == BLUEKEY_ERR_PIV_WITNESS_REQUEST_FORMAT);
+    assert(piv_wire_decode_witness(&apdu, &proof, &challenge) == STEADKEY_ERR_PIV_WITNESS_REQUEST_FORMAT);
     assert(!proof && !challenge);
     uint8_t signature[64] = {0x80}, response[PIV_SIGNATURE_REPLY_MAX_BYTES];
     signature[32] = 0x80;
@@ -148,29 +148,29 @@ int main(void)
     assert(run(&session, &storage, validate, sizeof(validate), out, &n) == 0x6982);
     assert(run(&session, &storage, list, sizeof(list), out, &n) == 0x9000);
 
-    bluekey_oath_web_reply web;
-    bluekey_oath_web_epoch(store_epoch);
-    assert(bluekey_oath_web_open(false, oath_key, true, validate + 7, validate + 29, &web) ==
-           BLUEKEY_ERR_OATH_WEB_EXCHANGE_INPUT_INVALID);
-    assert(bluekey_oath_web_open(false, oath_key, false, NULL, NULL, &web) == BLUEKEY_OATH_WEB_PUBLIC);
-    assert(bluekey_oath_web_granted(web.token));
-    assert(bluekey_oath_web_open(true, oath_key, false, NULL, NULL, &web) == BLUEKEY_OATH_WEB_CHALLENGE);
-    assert(!bluekey_oath_web_granted(web.token));
+    steadkey_oath_web_reply web;
+    steadkey_oath_web_epoch(store_epoch);
+    assert(steadkey_oath_web_open(false, oath_key, true, validate + 7, validate + 29, &web) ==
+           STEADKEY_ERR_OATH_WEB_EXCHANGE_INPUT_INVALID);
+    assert(steadkey_oath_web_open(false, oath_key, false, NULL, NULL, &web) == STEADKEY_OATH_WEB_PUBLIC);
+    assert(steadkey_oath_web_granted(web.token));
+    assert(steadkey_oath_web_open(true, oath_key, false, NULL, NULL, &web) == STEADKEY_OATH_WEB_CHALLENGE);
+    assert(!steadkey_oath_web_granted(web.token));
     assert(oath_make_proof(oath_key, web.challenge, validate + 7));
-    assert(bluekey_oath_web_open(true, oath_key, true, validate + 7, validate + 29, &web) ==
-           BLUEKEY_OATH_WEB_GRANTED);
-    assert(bluekey_oath_web_granted(web.token) && !memcmp(web.proof, expected_proof, 20));
+    assert(steadkey_oath_web_open(true, oath_key, true, validate + 7, validate + 29, &web) ==
+           STEADKEY_OATH_WEB_GRANTED);
+    assert(steadkey_oath_web_granted(web.token) && !memcmp(web.proof, expected_proof, 20));
     cbor_writer writer = {.data = out, .capacity = sizeof(out)};
     const uint8_t id[8] = {1};
-    bluekey_private_write_oath_view(&writer, id, true, web.token, NULL, web.proof);
+    steadkey_private_write_oath_view(&writer, id, true, web.token, NULL, web.proof);
     cbor_item response;
     assert(!writer.bad && cbor_parse(out, writer.length, &response) && response.value == 4);
-    assert(cbor_key(response, 1).length == BLUEKEY_OATH_VIEW_BYTES && cbor_key(response, 4).data == NULL &&
+    assert(cbor_key(response, 1).length == STEADKEY_OATH_VIEW_BYTES && cbor_key(response, 4).data == NULL &&
            cbor_key(response, 5).length == OATH_PROOF_BYTES);
-    assert(bluekey_oath_web_open(true, oath_key, true, validate + 7, validate + 29, &web) ==
-           BLUEKEY_ERR_OATH_WEB_EXCHANGE_INPUT_INVALID);
-    bluekey_oath_web_epoch(++store_epoch);
-    assert(!bluekey_oath_web_granted(web.token));
+    assert(steadkey_oath_web_open(true, oath_key, true, validate + 7, validate + 29, &web) ==
+           STEADKEY_ERR_OATH_WEB_EXCHANGE_INPUT_INVALID);
+    steadkey_oath_web_epoch(++store_epoch);
+    assert(!steadkey_oath_web_granted(web.token));
 
     puts("PASS card wire codecs and USB admission, independent CCID/Web OATH grants");
     return 0;

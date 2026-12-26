@@ -1,4 +1,4 @@
-#include "bluekey_record_namespace.h"
+#include "steadkey_record_namespace.h"
 #include "login_record.h"
 #include "hal/crypto.h"
 #include "record_utils.h"
@@ -25,22 +25,22 @@ typedef struct { uint8_t *bytes; size_t size, at; bool decode; } wire;
 
 static void body_path(char area, const vault_entry_id *id, char path[PATH_CAP])
 {
-    record_banked_item_path(path, area, BLUEKEY_RECORD_NS_LOGIN, id->bytes, sizeof(id->bytes));
+    record_banked_item_path(path, area, STEADKEY_RECORD_NS_LOGIN, id->bytes, sizeof(id->bytes));
 }
 
-static const char *const index_groups[] = {BLUEKEY_RECORD_NS_LOGIN_INDEX_WEB,
-    BLUEKEY_RECORD_NS_LOGIN_INDEX_ANDROID, BLUEKEY_RECORD_NS_LOGIN_INDEX_IOS};
+static const char *const index_groups[] = {STEADKEY_RECORD_NS_LOGIN_INDEX_WEB,
+    STEADKEY_RECORD_NS_LOGIN_INDEX_ANDROID, STEADKEY_RECORD_NS_LOGIN_INDEX_IOS};
 
-bluekey_result login_check_index_sizes(char area)
+steadkey_result login_check_index_sizes(char area)
 {
-    if (area != 'a' && area != 'b') return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (area != 'a' && area != 'b') return STEADKEY_ERR_INVALID_ARGUMENT;
     for (size_t i = 0; i < sizeof(index_groups) / sizeof(*index_groups); ++i) {
         char ns[VAULT_ITEM_NAME_BYTES + 1];
         record_banked_namespace(ns, area, index_groups[i]);
-        const bluekey_result rc = vault_check_namespace_sizes(ns, LOGIN_INDEX_BUCKET_LIMIT);
-        if (rc != BLUEKEY_OK) return rc;
+        const steadkey_result rc = vault_check_namespace_sizes(ns, LOGIN_INDEX_BUCKET_LIMIT);
+        if (rc != STEADKEY_OK) return rc;
     }
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
 static bool index_path(char area, login_target_kind kind, vault_text_view key, char path[PATH_CAP])
@@ -74,9 +74,9 @@ static void discard(blob *b)
     *b = (blob){0};
 }
 
-static bluekey_result load_blob(const char *path, const vault_item_key *key, size_t limit, blob *out)
+static steadkey_result load_blob(const char *path, const vault_item_key *key, size_t limit, blob *out)
 {
-    bluekey_result rc = vault_load_item(path, key, limit, &out->bytes, &out->size);
+    steadkey_result rc = vault_load_item(path, key, limit, &out->bytes, &out->size);
     out->capacity = out->size;
     return rc;
 }
@@ -158,59 +158,59 @@ static void put_revision(uint8_t *p, uint32_t n)
     for (size_t i = 0; i < 4; ++i) p[i] = (uint8_t)(n >> (24 - i * 8));
 }
 
-static bluekey_result encode_body(const login_item_data *data, blob *out)
+static steadkey_result encode_body(const login_item_data *data, blob *out)
 {
     login_item_data fields = *data;
     wire measure = {NULL, SIZE_MAX, BODY_HEADER, false};
-    if (!visit_body(&measure, &fields, false)) return BLUEKEY_ERR_INVALID_ARGUMENT;
-    if (measure.at > LOGIN_WIRE_LIMIT) return BLUEKEY_ERR_LOGIN_RECORD_ENCODED_SIZE_LIMIT_EXCEEDED;
+    if (!visit_body(&measure, &fields, false)) return STEADKEY_ERR_INVALID_ARGUMENT;
+    if (measure.at > LOGIN_WIRE_LIMIT) return STEADKEY_ERR_LOGIN_RECORD_ENCODED_SIZE_LIMIT_EXCEEDED;
     out->bytes = malloc(measure.at);
-    if (!out->bytes) return BLUEKEY_ERR_NO_MEMORY;
+    if (!out->bytes) return STEADKEY_ERR_NO_MEMORY;
     out->capacity = measure.at;
     memcpy(out->bytes, body_magic, sizeof(body_magic));
     wire w = {out->bytes, out->capacity, BODY_HEADER, false};
     if (!visit_body(&w, &fields, false)) {
         discard(out);
-        return BLUEKEY_ERR_INVALID_ARGUMENT;
+        return STEADKEY_ERR_INVALID_ARGUMENT;
     }
     out->size = w.at;
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
-static bluekey_result decode_body(blob *b, login_item_data *row)
+static steadkey_result decode_body(blob *b, login_item_data *row)
 {
     if (b->size < BODY_HEADER || memcmp(b->bytes, body_magic, sizeof(body_magic) - 1) ||
-        (b->bytes[3] != 1 && b->bytes[3] != body_magic[3])) return BLUEKEY_ERR_RECORD_FORMAT_INVALID;
+        (b->bytes[3] != 1 && b->bytes[3] != body_magic[3])) return STEADKEY_ERR_RECORD_FORMAT_INVALID;
     *row = (login_item_data){0};
     for (size_t i = sizeof(body_magic); i < BODY_HEADER; ++i)
         row->revision = (row->revision << 8) | b->bytes[i];
     wire w = {b->bytes, b->size, BODY_HEADER, true};
     return row->revision && visit_body(&w, row, b->bytes[3] == 1) && w.at == w.size ?
-        BLUEKEY_OK : BLUEKEY_ERR_RECORD_FORMAT_INVALID;
+        STEADKEY_OK : STEADKEY_ERR_RECORD_FORMAT_INVALID;
 }
 
-static bluekey_result load_body(const vault_record_context *storage, const vault_entry_id *id,
+static steadkey_result load_body(const vault_record_context *storage, const vault_entry_id *id,
     blob *b, login_item_data *row)
 {
     char path[PATH_CAP];
     body_path(storage->area, id, path);
-    bluekey_result rc = load_blob(path, storage->record_key, LOGIN_WIRE_LIMIT, b);
-    if (rc == BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND) return BLUEKEY_ERR_RECORD_NOT_FOUND;
-    if (rc == BLUEKEY_OK) rc = decode_body(b, row);
+    steadkey_result rc = load_blob(path, storage->record_key, LOGIN_WIRE_LIMIT, b);
+    if (rc == STEADKEY_ERR_VAULT_ITEM_NOT_FOUND) return STEADKEY_ERR_RECORD_NOT_FOUND;
+    if (rc == STEADKEY_OK) rc = decode_body(b, row);
     return rc;
 }
 
-bluekey_result login_find_unique(const vault_record_context *storage, const vault_entry_id *id,
+steadkey_result login_find_unique(const vault_record_context *storage, const vault_entry_id *id,
     uint32_t expected_revision, login_item_data *out)
 {
     if (!record_banked_context_valid(storage) || !record_entry_id_valid(id) || !out ||
-        (!out->workspace.bytes && out->workspace.capacity)) return BLUEKEY_ERR_INVALID_ARGUMENT;
+        (!out->workspace.bytes && out->workspace.capacity)) return STEADKEY_ERR_INVALID_ARGUMENT;
     blob b = {0};
     login_item_data row;
-    bluekey_result rc = load_body(storage, id, &b, &row);
-    if (rc == BLUEKEY_OK && expected_revision && row.revision != expected_revision)
-        rc = BLUEKEY_ERR_STATE_CONFLICT;
-    if (rc == BLUEKEY_OK) {
+    steadkey_result rc = load_body(storage, id, &b, &row);
+    if (rc == STEADKEY_OK && expected_revision && row.revision != expected_revision)
+        rc = STEADKEY_ERR_STATE_CONFLICT;
+    if (rc == STEADKEY_OK) {
         /* Copy only field contents; preserve missing vs present-empty views. */
         vault_text_view *views[4 + 2 * 8 + 16 + 2 * 16] =
             {&row.title, &row.username, &row.password, &row.notes};
@@ -226,7 +226,7 @@ bluekey_result login_find_unique(const vault_record_context *storage, const vaul
         }
         for (size_t i = 0; i < n; ++i) needed += views[i]->length;
         out->workspace.required = needed;
-        if (needed > out->workspace.capacity) rc = BLUEKEY_ERR_BUFFER_TOO_SMALL;
+        if (needed > out->workspace.capacity) rc = STEADKEY_ERR_BUFFER_TOO_SMALL;
         else {
             size_t offset = 0;
             for (size_t i = 0; i < n; ++i) {
@@ -256,56 +256,56 @@ static bool mapping_at(const blob *b, size_t pos, mapping *out)
     return true;
 }
 
-static bluekey_result load_bucket(const char *path, login_target_kind kind, const vault_item_key *key, blob *b)
+static steadkey_result load_bucket(const char *path, login_target_kind kind, const vault_item_key *key, blob *b)
 {
-    bluekey_result rc = load_blob(path, key, LOGIN_INDEX_BUCKET_LIMIT, b);
-    if (rc != BLUEKEY_OK) return rc;
+    steadkey_result rc = load_blob(path, key, LOGIN_INDEX_BUCKET_LIMIT, b);
+    if (rc != STEADKEY_OK) return rc;
     if (b->size <= INDEX_HEADER || memcmp(b->bytes, index_magic, INDEX_HEADER))
-        return BLUEKEY_ERR_LOGIN_INDEX_BUCKET_FORMAT_INVALID;
+        return STEADKEY_ERR_LOGIN_INDEX_BUCKET_FORMAT_INVALID;
     for (size_t pos = INDEX_HEADER; pos < b->size;) {
         mapping m;
         char actual[PATH_CAP];
         if (!mapping_at(b, pos, &m) || !index_path(path[0], kind, m.key, actual))
-            return BLUEKEY_ERR_LOGIN_INDEX_BUCKET_FORMAT_INVALID;
-        if (strcmp(path, actual)) return BLUEKEY_ERR_LOGIN_INDEX_BUCKET_BINDING_MISMATCH;
+            return STEADKEY_ERR_LOGIN_INDEX_BUCKET_FORMAT_INVALID;
+        if (strcmp(path, actual)) return STEADKEY_ERR_LOGIN_INDEX_BUCKET_BINDING_MISMATCH;
         pos = m.next;
     }
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
-static bluekey_result rebuild_bucket(const vault_record_context *storage, login_target_kind kind, const char *path,
+static steadkey_result rebuild_bucket(const vault_record_context *storage, login_target_kind kind, const char *path,
     login_key_fn derive);
 
 /* Only rebuild a bucket whose authenticated contents are structurally wrong.
  * An absent bucket can legitimately have no mappings. Do not turn a normal
  * miss, an authentication error or an I/O failure into a full Login scan. */
-static bluekey_result load_index(const vault_record_context *s, const char *path,
+static steadkey_result load_index(const vault_record_context *s, const char *path,
     login_target_kind kind, blob *b, bool *rebuilt, login_key_fn derive)
 {
     if (rebuilt) *rebuilt = false;
-    bluekey_result rc = load_bucket(path, kind, s->index_key, b);
-    if (rc != BLUEKEY_ERR_LOGIN_INDEX_BUCKET_FORMAT_INVALID &&
-        rc != BLUEKEY_ERR_LOGIN_INDEX_BUCKET_BINDING_MISMATCH) return rc;
+    steadkey_result rc = load_bucket(path, kind, s->index_key, b);
+    if (rc != STEADKEY_ERR_LOGIN_INDEX_BUCKET_FORMAT_INVALID &&
+        rc != STEADKEY_ERR_LOGIN_INDEX_BUCKET_BINDING_MISMATCH) return rc;
     discard(b);
     rc = rebuild_bucket(s, kind, path, derive);
-    if (rc != BLUEKEY_OK) return rc;
+    if (rc != STEADKEY_OK) return rc;
     if (rebuilt) *rebuilt = true;
     return load_bucket(path, kind, s->index_key, b);
 }
 
 /* In-memory append only; the bucket itself is written once per edit/rebuild. */
-static bluekey_result append_mapping(blob *b, const vault_entry_id *id, vault_text_view key)
+static steadkey_result append_mapping(blob *b, const vault_entry_id *id, vault_text_view key)
 {
     const size_t used = b->size ? b->size : INDEX_HEADER;
     const size_t added = sizeof(id->bytes) + 1 + key.length;
-    if (used > LOGIN_INDEX_BUCKET_LIMIT - added) return BLUEKEY_ERR_VAULT_RECORD_TOO_LARGE;
+    if (used > LOGIN_INDEX_BUCKET_LIMIT - added) return STEADKEY_ERR_VAULT_RECORD_TOO_LARGE;
     if (b->capacity < used + added) {
         const size_t grown = b->capacity <= SIZE_MAX / 2 ? b->capacity * 2 : b->capacity;
         const size_t wanted = grown > used + added ? grown : used + added;
         const size_t cap = wanted < LOGIN_INDEX_BUCKET_LIMIT ? wanted : LOGIN_INDEX_BUCKET_LIMIT;
         /* Contains only public lookup identifiers and record IDs. */
         uint8_t *p = realloc(b->bytes, cap);
-        if (!p) return BLUEKEY_ERR_NO_MEMORY;
+        if (!p) return STEADKEY_ERR_NO_MEMORY;
         b->bytes = p;
         b->capacity = cap;
     }
@@ -314,15 +314,15 @@ static bluekey_result append_mapping(blob *b, const vault_entry_id *id, vault_te
     b->bytes[used + sizeof(id->bytes)] = (uint8_t)key.length;
     memcpy(b->bytes + used + sizeof(id->bytes) + 1, key.bytes, key.length);
     b->size = used + added;
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
-static bluekey_result save_bucket(const char *path, const vault_item_key *key, const blob *b)
+static steadkey_result save_bucket(const char *path, const vault_item_key *key, const blob *b)
 {
     if (b->size > INDEX_HEADER) return vault_write_item(path, key, b->bytes, b->size);
-    const bluekey_result rc = vault_delete_item(path);
+    const steadkey_result rc = vault_delete_item(path);
     /* The desired final state of this derived bucket is absent. */
-    return rc == BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND ? BLUEKEY_OK : rc;
+    return rc == STEADKEY_ERR_VAULT_ITEM_NOT_FOUND ? STEADKEY_OK : rc;
 }
 
 /* Cache only for one index operation. Keys never enter the body encoder. */
@@ -363,21 +363,21 @@ static bool has_mapping(const login_item_data *row, const login_item_target *tar
 
 /* Apply one bucket's changes in one write. "from" is the list driving the
  * delta, "other" is the record at the other side of the edit. */
-static bluekey_result edit_bucket(const vault_record_context *s, const vault_entry_id *id,
+static steadkey_result edit_bucket(const vault_record_context *s, const vault_entry_id *id,
     const char *path, login_target_kind kind, const login_item_data *from,
     const login_item_data *other, bool add, login_key_fn derive)
 {
     blob b = {0};
-    bluekey_result rc = load_index(s, path, kind, &b, NULL, derive);
-    if (rc == BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND) rc = BLUEKEY_OK;
+    steadkey_result rc = load_index(s, path, kind, &b, NULL, derive);
+    if (rc == STEADKEY_ERR_VAULT_ITEM_NOT_FOUND) rc = STEADKEY_OK;
     bool changed = false;
-    for (size_t i = 0; rc == BLUEKEY_OK && i < from->target_count; ++i) {
+    for (size_t i = 0; rc == STEADKEY_OK && i < from->target_count; ++i) {
         const login_item_target *t = &from->targets[i];
         if (!t->lookup_key.bytes || t->kind != kind || has_mapping(from, t, i) ||
             (other && has_mapping(other, t, other->target_count))) continue;
         char p[PATH_CAP];
         if (!index_path(s->area, t->kind, t->lookup_key, p)) {
-            rc = BLUEKEY_ERR_RECORD_FORMAT_INVALID;
+            rc = STEADKEY_ERR_RECORD_FORMAT_INVALID;
             break;
         }
         if (strcmp(path, p)) continue;
@@ -385,7 +385,7 @@ static bluekey_result edit_bucket(const vault_record_context *s, const vault_ent
         for (size_t pos = INDEX_HEADER; pos < b.size;) {
             mapping m;
             if (!mapping_at(&b, pos, &m)) {
-                rc = BLUEKEY_ERR_LOGIN_INDEX_BUCKET_FORMAT_INVALID;
+                rc = STEADKEY_ERR_LOGIN_INDEX_BUCKET_FORMAT_INVALID;
                 break;
             }
             if (same(t->lookup_key, m.key) && !memcmp(id->bytes, m.id.bytes, sizeof(id->bytes))) {
@@ -396,35 +396,35 @@ static bluekey_result edit_bucket(const vault_record_context *s, const vault_ent
                 changed = true;
             } else pos = m.next;
         }
-        if (rc == BLUEKEY_OK && add && !found) {
+        if (rc == STEADKEY_OK && add && !found) {
             rc = append_mapping(&b, id, t->lookup_key);
             changed = true;
         }
     }
-    if (rc == BLUEKEY_OK && changed) rc = save_bucket(path, s->index_key, &b);
+    if (rc == STEADKEY_OK && changed) rc = save_bucket(path, s->index_key, &b);
     discard(&b);
     return rc;
 }
 
-static bluekey_result edit_index(const vault_record_context *s, const vault_entry_id *id,
+static steadkey_result edit_index(const vault_record_context *s, const vault_entry_id *id,
     const login_item_data *from, const login_item_data *other, bool add, login_key_fn derive)
 {
-    if (!from) return BLUEKEY_OK;
+    if (!from) return STEADKEY_OK;
     char done[8][PATH_CAP];
     size_t count = 0;
     for (size_t i = 0; i < from->target_count; ++i) {
         const login_item_target *t = &from->targets[i];
         if (!t->lookup_key.bytes || (other && has_mapping(other, t, other->target_count))) continue;
         char path[PATH_CAP];
-        if (!index_path(s->area, t->kind, t->lookup_key, path)) return BLUEKEY_ERR_RECORD_FORMAT_INVALID;
+        if (!index_path(s->area, t->kind, t->lookup_key, path)) return STEADKEY_ERR_RECORD_FORMAT_INVALID;
         bool handled = false;
         for (size_t j = 0; j < count; ++j) if (!strcmp(done[j], path)) handled = true;
         if (handled) continue;
-        const bluekey_result rc = edit_bucket(s, id, path, t->kind, from, other, add, derive);
-        if (rc != BLUEKEY_OK) return rc;
+        const steadkey_result rc = edit_bucket(s, id, path, t->kind, from, other, add, derive);
+        if (rc != STEADKEY_OK) return rc;
         strcpy(done[count++], path);
     }
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
 static bool has_index(const login_item_data *row)
@@ -441,53 +441,53 @@ static void invalidate_query(char area)
 
 typedef enum { INSERT, UPDATE, UPSERT, DELETE } mutation;
 
-static bluekey_result mutate(const vault_record_context *s, const vault_entry_id *id, const login_item_data *data,
+static steadkey_result mutate(const vault_record_context *s, const vault_entry_id *id, const login_item_data *data,
     uint32_t expected, mutation op, login_key_fn derive, vault_item_write_result *result)
 {
     if (!record_banked_context_valid(s) || !record_entry_id_valid(id) || !derive ||
-        (op != DELETE && (!data || data->target_count > 8))) return BLUEKEY_ERR_INVALID_ARGUMENT;
+        (op != DELETE && (!data || data->target_count > 8))) return STEADKEY_ERR_INVALID_ARGUMENT;
     blob previous = {0}, next = {0};
     indexed_login *rows = calloc(2, sizeof(*rows));
-    if (!rows) return BLUEKEY_ERR_NO_MEMORY;
+    if (!rows) return STEADKEY_ERR_NO_MEMORY;
     login_item_data *old = &rows[0].row, *current = &rows[1].row;
     char path[PATH_CAP];
     body_path(s->area, id, path);
-    bluekey_result rc;
+    steadkey_result rc;
     if (op == INSERT) {
         rc = vault_item_exists(path);
-        if (rc == BLUEKEY_OK) rc = BLUEKEY_ERR_ALREADY_EXISTS;
-        else if (rc == BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND) rc = BLUEKEY_OK;
+        if (rc == STEADKEY_OK) rc = STEADKEY_ERR_ALREADY_EXISTS;
+        else if (rc == STEADKEY_ERR_VAULT_ITEM_NOT_FOUND) rc = STEADKEY_OK;
         old = NULL;
     } else {
         rc = load_body(s, id, &previous, old);
-        if (rc == BLUEKEY_ERR_RECORD_NOT_FOUND && op == UPSERT && !expected) {
+        if (rc == STEADKEY_ERR_RECORD_NOT_FOUND && op == UPSERT && !expected) {
             old = NULL;
-            rc = BLUEKEY_OK;
+            rc = STEADKEY_OK;
         }
-        if (rc == BLUEKEY_OK && old && expected && expected != old->revision) rc = BLUEKEY_ERR_STATE_CONFLICT;
+        if (rc == STEADKEY_OK && old && expected && expected != old->revision) rc = STEADKEY_ERR_STATE_CONFLICT;
     }
     uint32_t revision = old ? old->revision : 0;
-    if (rc == BLUEKEY_OK && revision == UINT32_MAX) rc = BLUEKEY_ERR_LOGIN_REVISION_LIMIT_REACHED;
-    if (rc == BLUEKEY_OK && old) derive_targets(&rows[0], derive);
-    if (rc == BLUEKEY_OK && data) {
+    if (rc == STEADKEY_OK && revision == UINT32_MAX) rc = STEADKEY_ERR_LOGIN_REVISION_LIMIT_REACHED;
+    if (rc == STEADKEY_OK && old) derive_targets(&rows[0], derive);
+    if (rc == STEADKEY_OK && data) {
         *current = *data;
         derive_targets(&rows[1], derive);
         rc = encode_body(current, &next);
-        if (rc == BLUEKEY_OK) put_revision(next.bytes + sizeof(body_magic), revision + 1);
+        if (rc == STEADKEY_OK) put_revision(next.bytes + sizeof(body_magic), revision + 1);
     } else current = NULL;
 
-    if (rc == BLUEKEY_OK && (has_index(old) || has_index(current)) && !s->index_key)
-        rc = BLUEKEY_ERR_INVALID_ARGUMENT;
-    if (rc == BLUEKEY_OK) {
+    if (rc == STEADKEY_OK && (has_index(old) || has_index(current)) && !s->index_key)
+        rc = STEADKEY_ERR_INVALID_ARGUMENT;
+    if (rc == STEADKEY_OK) {
         invalidate_query(s->area);
         /* Add first. Until the body commits, lookup cross-checks each mapping
          * against the confirmed body, so a failed write cannot expose a false hit. */
         rc = edit_index(s, id, current, old, true, derive);
-        if (rc == BLUEKEY_OK) rc = data ?
+        if (rc == STEADKEY_OK) rc = data ?
             vault_write_item(path, s->record_key, next.bytes, next.size) : vault_delete_item(path);
-        if (rc == BLUEKEY_OK) {
-            const bluekey_result cleanup = edit_index(s, id, old, current, false, derive);
-            if (cleanup != BLUEKEY_OK) rc = BLUEKEY_ERR_LOGIN_INDEX_CLEANUP_INCOMPLETE;
+        if (rc == STEADKEY_OK) {
+            const steadkey_result cleanup = edit_index(s, id, old, current, false, derive);
+            if (cleanup != STEADKEY_OK) rc = STEADKEY_ERR_LOGIN_INDEX_CLEANUP_INCOMPLETE;
             else if (result) *result = (vault_item_write_result){*id, revision + 1, op == DELETE};
         }
     }
@@ -497,81 +497,81 @@ static bluekey_result mutate(const vault_record_context *s, const vault_entry_id
     return rc;
 }
 
-bluekey_result login_create(const vault_record_context *storage, const vault_entry_id *id,
+steadkey_result login_create(const vault_record_context *storage, const vault_entry_id *id,
     const login_item_data *data, login_key_fn derive, vault_item_write_result *result)
 {
-    if (!record_banked_context_valid(storage) || !data || !result) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (!record_banked_context_valid(storage) || !data || !result) return STEADKEY_ERR_INVALID_ARGUMENT;
     if (id) return mutate(storage, id, data, 0, INSERT, derive, result);
     char group[VAULT_ITEM_NAME_BYTES + 1];
-    record_banked_namespace(group, storage->area, BLUEKEY_RECORD_NS_LOGIN);
+    record_banked_namespace(group, storage->area, STEADKEY_RECORD_NS_LOGIN);
     vault_item_filename name;
-    bluekey_result rc = record_generate_filename(group, NULL, &name);
-    if (rc != BLUEKEY_OK) return rc;
+    steadkey_result rc = record_generate_filename(group, NULL, &name);
+    if (rc != STEADKEY_OK) return rc;
     vault_entry_id generated;
     memcpy(generated.bytes, name.text, sizeof(generated.bytes));
     return mutate(storage, &generated, data, 0, INSERT, derive, result);
 }
 
-bluekey_result login_update(const vault_record_context *storage, const vault_entry_id *id,
+steadkey_result login_update(const vault_record_context *storage, const vault_entry_id *id,
     const login_item_data *data, const vault_item_write_request *request, login_key_fn derive, vault_item_write_result *result)
 {
-    if (!request || !result) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (!request || !result) return STEADKEY_ERR_INVALID_ARGUMENT;
     return mutate(storage, id, data, request->expected_revision, UPDATE, derive, result);
 }
 
-bluekey_result login_upsert(const vault_record_context *storage, const vault_entry_id *id,
+steadkey_result login_upsert(const vault_record_context *storage, const vault_entry_id *id,
     const login_item_data *data, const vault_item_write_request *request, login_key_fn derive, vault_item_write_result *result)
 {
-    if (!request || !result) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (!request || !result) return STEADKEY_ERR_INVALID_ARGUMENT;
     return mutate(storage, id, data, request->expected_revision, UPSERT, derive, result);
 }
 
-bluekey_result login_delete(const vault_record_context *storage, const vault_entry_id *id,
+steadkey_result login_delete(const vault_record_context *storage, const vault_entry_id *id,
     const vault_item_write_request *request, login_key_fn derive, vault_item_write_result *result)
 {
-    if (!request || !result) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (!request || !result) return STEADKEY_ERR_INVALID_ARGUMENT;
     return mutate(storage, id, NULL, request->expected_revision, DELETE, derive, result);
 }
 
-bluekey_result login_find_many(const vault_record_context *storage, vault_item_cursor *cursor, vault_entry_id *out)
+steadkey_result login_find_many(const vault_record_context *storage, vault_item_cursor *cursor, vault_entry_id *out)
 {
-    return record_find_many_banked(storage, BLUEKEY_RECORD_NS_LOGIN, cursor,
-        BLUEKEY_ERR_LOGIN_RECORD_KEY_FORMAT_INVALID, out);
+    return record_find_many_banked(storage, STEADKEY_RECORD_NS_LOGIN, cursor,
+        STEADKEY_ERR_LOGIN_RECORD_KEY_FORMAT_INVALID, out);
 }
 
-bluekey_result login_visit_site(const vault_record_context *storage, const login_item_target *target,
+steadkey_result login_visit_site(const vault_record_context *storage, const login_item_target *target,
     login_key_fn derive, login_item_query_cursor *cursor, size_t limit, login_site_visitor visit, void *context)
 {
     char path[PATH_CAP];
     if (!record_banked_context_valid(storage) || !storage->index_key || !target || !derive || !cursor || !limit || !visit ||
         !index_path(storage->area, target->kind, target->lookup_key, path) ||
-        (!cursor->revision && cursor->next_match)) return BLUEKEY_ERR_INVALID_ARGUMENT;
+        (!cursor->revision && cursor->next_match)) return STEADKEY_ERR_INVALID_ARGUMENT;
     uint8_t token[2 + LOOKUP_KEY_LIMIT] = {(uint8_t)storage->area, (uint8_t)target->kind};
     memcpy(token + 2, target->lookup_key.bytes, target->lookup_key.length);
     uint8_t digest[32];
-    if (bluekey_sha256(token, 2 + target->lookup_key.length, digest) != BLUEKEY_OK)
-        return BLUEKEY_ERR_CRYPTO_OPERATION_FAILED;
+    if (steadkey_sha256(token, 2 + target->lookup_key.length, digest) != STEADKEY_OK)
+        return STEADKEY_ERR_CRYPTO_OPERATION_FAILED;
     uint64_t rev = query_revision[storage->area == 'b'];
     if (cursor->revision && (cursor->revision != rev || memcmp(cursor->target_digest, digest, sizeof(digest))))
-        return BLUEKEY_ERR_STALE_CURSOR;
+        return STEADKEY_ERR_STALE_CURSOR;
 
     blob b = {0};
     bool rebuilt;
-    bluekey_result rc = load_index(storage, path, target->kind, &b, &rebuilt, derive);
-    if (rebuilt && (rc == BLUEKEY_OK || rc == BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND)) {
+    steadkey_result rc = load_index(storage, path, target->kind, &b, &rebuilt, derive);
+    if (rebuilt && (rc == STEADKEY_OK || rc == STEADKEY_ERR_VAULT_ITEM_NOT_FOUND)) {
         if (cursor->revision) {
             discard(&b);
-            return BLUEKEY_ERR_STALE_CURSOR;
+            return STEADKEY_ERR_STALE_CURSOR;
         }
         rev = query_revision[storage->area == 'b'];
     }
     size_t pos = cursor->next_match ? cursor->next_match : INDEX_HEADER;
-    if (rc == BLUEKEY_OK) {
-        rc = BLUEKEY_CURSOR_END;
+    if (rc == STEADKEY_OK) {
+        rc = STEADKEY_CURSOR_END;
         while (pos < b.size) {
             mapping m;
             if (!mapping_at(&b, pos, &m)) {
-                rc = BLUEKEY_ERR_LOGIN_INDEX_BUCKET_FORMAT_INVALID;
+                rc = STEADKEY_ERR_LOGIN_INDEX_BUCKET_FORMAT_INVALID;
                 break;
             }
             pos = m.next;
@@ -579,20 +579,20 @@ bluekey_result login_visit_site(const vault_record_context *storage, const login
             blob body = {0};
             login_item_data row;
             rc = load_body(storage, &m.id, &body, &row);
-            const bool hit = rc == BLUEKEY_OK && body_has_mapping(&row, target, derive);
+            const bool hit = rc == STEADKEY_OK && body_has_mapping(&row, target, derive);
             bool stop = false;
             if (hit) rc = visit(&m.id, &row, context, &stop);
             discard(&body);
             if (hit) {
-                if (rc != BLUEKEY_OK || stop || !--limit) break;
-            } else if (rc != BLUEKEY_OK && rc != BLUEKEY_ERR_RECORD_NOT_FOUND && !record_is_damaged(rc)) {
+                if (rc != STEADKEY_OK || stop || !--limit) break;
+            } else if (rc != STEADKEY_OK && rc != STEADKEY_ERR_RECORD_NOT_FOUND && !record_is_damaged(rc)) {
                 break;
             }
-            rc = BLUEKEY_CURSOR_END;
+            rc = STEADKEY_CURSOR_END;
         }
-    } else if (rc == BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND) rc = BLUEKEY_CURSOR_END;
+    } else if (rc == STEADKEY_ERR_VAULT_ITEM_NOT_FOUND) rc = STEADKEY_CURSOR_END;
     discard(&b);
-    if (rc == BLUEKEY_OK || rc == BLUEKEY_CURSOR_END) {
+    if (rc == STEADKEY_OK || rc == STEADKEY_CURSOR_END) {
         cursor->revision = rev;
         memcpy(cursor->target_digest, digest, sizeof(digest));
         cursor->next_match = pos;
@@ -600,52 +600,52 @@ bluekey_result login_visit_site(const vault_record_context *storage, const login
     return rc;
 }
 
-static bluekey_result copy_site_id(const vault_entry_id *id, const login_item_data *row,
+static steadkey_result copy_site_id(const vault_entry_id *id, const login_item_data *row,
     void *context, bool *stop)
 {
     (void)row;
     (void)stop;
     *(vault_entry_id *)context = *id;
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
-bluekey_result login_find_many_by_site(const vault_record_context *storage,
+steadkey_result login_find_many_by_site(const vault_record_context *storage,
     const login_item_target *target, login_key_fn derive, login_item_query_cursor *cursor, vault_entry_id *out)
 {
-    return out ? login_visit_site(storage, target, derive, cursor, 1, copy_site_id, out) : BLUEKEY_ERR_INVALID_ARGUMENT;
+    return out ? login_visit_site(storage, target, derive, cursor, 1, copy_site_id, out) : STEADKEY_ERR_INVALID_ARGUMENT;
 }
 
-static bluekey_result rebuild_bucket(const vault_record_context *storage, login_target_kind kind, const char *path,
+static steadkey_result rebuild_bucket(const vault_record_context *storage, login_target_kind kind, const char *path,
     login_key_fn derive)
 {
     blob index = {0};
     vault_namespace_cursor scan = {0};
     vault_entry_id id;
     indexed_login *entry = malloc(sizeof(*entry));
-    if (!entry) return BLUEKEY_ERR_NO_MEMORY;
-    bluekey_result rc;
-    while ((rc = record_next_banked_id(storage->area, BLUEKEY_RECORD_NS_LOGIN, &scan,
-        BLUEKEY_ERR_LOGIN_RECORD_KEY_FORMAT_INVALID, &id)) == BLUEKEY_OK) {
+    if (!entry) return STEADKEY_ERR_NO_MEMORY;
+    steadkey_result rc;
+    while ((rc = record_next_banked_id(storage->area, STEADKEY_RECORD_NS_LOGIN, &scan,
+        STEADKEY_ERR_LOGIN_RECORD_KEY_FORMAT_INVALID, &id)) == STEADKEY_OK) {
         blob body = {0};
         rc = load_body(storage, &id, &body, &entry->row);
-        if (rc == BLUEKEY_OK) {
+        if (rc == STEADKEY_OK) {
             derive_targets(entry, derive);
             for (size_t i = 0; i < entry->row.target_count; ++i) {
                 const login_item_target *t = &entry->row.targets[i];
                 char p[PATH_CAP];
                 if (t->kind != kind || !t->lookup_key.bytes || has_mapping(&entry->row, t, i)) continue;
                 if (!index_path(storage->area, t->kind, t->lookup_key, p)) {
-                    rc = BLUEKEY_ERR_RECORD_FORMAT_INVALID;
+                    rc = STEADKEY_ERR_RECORD_FORMAT_INVALID;
                     break;
                 }
                 if (!strcmp(path, p)) rc = append_mapping(&index, &id, t->lookup_key);
-                if (rc != BLUEKEY_OK) break;
+                if (rc != STEADKEY_OK) break;
             }
         }
         discard(&body);
-        if (rc != BLUEKEY_OK) break;
+        if (rc != STEADKEY_OK) break;
     }
-    if (rc == BLUEKEY_CURSOR_END) {
+    if (rc == STEADKEY_CURSOR_END) {
         invalidate_query(storage->area);
         rc = save_bucket(path, storage->index_key, &index);
     }

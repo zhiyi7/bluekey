@@ -14,10 +14,10 @@ static unsigned output_hmacs, writes, reads, hashes;
 
 int64_t platform_time_us(void) { return 17000; }
 
-bluekey_result platform_device_id(uint8_t id[6])
+steadkey_result platform_device_id(uint8_t id[6])
 {
     memcpy(id, "dev123", 6);
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
 static void check_input(const uint8_t *input, size_t length)
@@ -33,45 +33,45 @@ static void check_input(const uint8_t *input, size_t length)
     }
 }
 
-bluekey_result root_service_entropy_mac(const void *data, size_t length, uint8_t out[32])
+steadkey_result root_service_entropy_mac(const void *data, size_t length, uint8_t out[32])
 {
     const uint8_t *input = data;
     check_input(input, length);
     ++output_hmacs;
     if (fail_hmac || !hardware_root) {
         memset(out, 0xff, 32);
-        return fail_hmac ? BLUEKEY_ERR_CRYPTO_PROVIDER_STATE_INVALID : BLUEKEY_ERR_RANDOM_GENERATION_FAILED;
+        return fail_hmac ? STEADKEY_ERR_CRYPTO_PROVIDER_STATE_INVALID : STEADKEY_ERR_RANDOM_GENERATION_FAILED;
     }
     memset(out, input[length - 1], 32);
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
-bluekey_result bluekey_sha256(const uint8_t *data, size_t length, uint8_t out[32])
+steadkey_result steadkey_sha256(const uint8_t *data, size_t length, uint8_t out[32])
 {
     assert(!hardware_root);
     check_input(data, length);
     ++hashes;
     memset(out, data[length - 1], 32);
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
-bluekey_result entropy_seed_counter_find_unique(entropy_seed_counter *out)
+steadkey_result entropy_seed_counter_find_unique(entropy_seed_counter *out)
 {
     ++reads;
-    if (!present) return BLUEKEY_ERR_ENTROPY_SEED_COUNTER_NOT_FOUND;
+    if (!present) return STEADKEY_ERR_ENTROPY_SEED_COUNTER_NOT_FOUND;
     memcpy(out->initial_material, disk, CONTEXT);
     memcpy(out->counter_be, disk + CONTEXT, COUNTER);
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
-bluekey_result entropy_seed_counter_upsert(const entropy_seed_counter *state)
+steadkey_result entropy_seed_counter_upsert(const entropy_seed_counter *state)
 {
     ++writes;
-    if (fail_write) return BLUEKEY_ERR_IO_FAILURE;
+    if (fail_write) return STEADKEY_ERR_IO_FAILURE;
     memcpy(disk, state->initial_material, CONTEXT);
     memcpy(disk + CONTEXT, state->counter_be, COUNTER);
     present = true;
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
 int main(void)

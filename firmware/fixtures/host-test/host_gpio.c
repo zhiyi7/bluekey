@@ -5,16 +5,16 @@
 /* This host target simulates the C3 settings layout, without a device SDK. */
 uint8_t board_hardware_default_confirm_pin(void) { return UINT8_MAX; }
 uint8_t board_hardware_boot_pin(void) { return 9; }
-size_t board_hardware_confirm_pins(uint8_t out[BLUEKEY_CONFIRM_PIN_CAPACITY])
+size_t board_hardware_confirm_pins(uint8_t out[STEADKEY_CONFIRM_PIN_CAPACITY])
 {
     static const uint8_t pins[] = {0, 6, 7, 10};
     memcpy(out, pins, sizeof(pins));
     return sizeof(pins);
 }
-uint8_t board_hardware_light_colors(void) { return (1U << BLUEKEY_LIGHT_COLORS) - 1; }
-const bluekey_light_sequence *board_hardware_default_lights(void)
+uint8_t board_hardware_light_colors(void) { return (1U << STEADKEY_LIGHT_COLORS) - 1; }
+const steadkey_light_sequence *board_hardware_default_lights(void)
 {
-    static const bluekey_light_sequence lights[BLUEKEY_LIGHT_EVENTS];
+    static const steadkey_light_sequence lights[STEADKEY_LIGHT_EVENTS];
     return lights;
 }
 

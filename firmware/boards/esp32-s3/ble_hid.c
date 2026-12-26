@@ -39,7 +39,7 @@ static int access_hid(uint16_t connection, uint16_t attribute, struct ble_gatt_a
     return os_mbuf_append(access->om, bytes, length) ? BLE_ATT_ERR_INSUFFICIENT_RES : 0;
 }
 
-const struct ble_gatt_svc_def bluekey_keyboard_services[] = {
+const struct ble_gatt_svc_def steadkey_keyboard_services[] = {
     {
         .type = BLE_GATT_SVC_TYPE_PRIMARY, .uuid = BLE_UUID16_DECLARE(0x1812),
         .characteristics = (const struct ble_gatt_chr_def[]) {
@@ -65,5 +65,5 @@ const struct ble_gatt_svc_def bluekey_keyboard_services[] = {
 
 bool ble_platform_keyboard_notify(uint16_t connection, const uint8_t report[8])
 {
-    return bluekey_ble_notify(connection, keyboard_report_handle, report, 8) == 0;
+    return steadkey_ble_notify(connection, keyboard_report_handle, report, 8) == 0;
 }

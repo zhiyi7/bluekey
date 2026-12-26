@@ -31,15 +31,15 @@ static uint8_t *generation(uint8_t bytes[BINDING_BYTES], bk_scope scope)
     return bytes + GENERATIONS_AT + (scope - 1) * GENERATION_BYTES;
 }
 
-static bluekey_result root_mac(const uint8_t record[BINDING_BYTES], const void *data, size_t length,
+static steadkey_result root_mac(const uint8_t record[BINDING_BYTES], const void *data, size_t length,
                              uint8_t out[KEY_SIZE])
 {
     if (record[SOURCE_AT] == ROOT_HARDWARE)
-        return platform_root_hmac(record[SLOT_AT], data, length, out) == BLUEKEY_OK
-            ? BLUEKEY_OK : BLUEKEY_ERR_CRYPTO_HARDWARE_FAILURE;
+        return platform_root_hmac(record[SLOT_AT], data, length, out) == STEADKEY_OK
+            ? STEADKEY_OK : STEADKEY_ERR_CRYPTO_HARDWARE_FAILURE;
     if (record[SOURCE_AT] != ROOT_SOFTWARE || record[SLOT_AT] != ROOT_NO_BLOCK)
-        return BLUEKEY_ERR_CRYPTO_DATA_INVALID;
-    return bluekey_hmac(BK_HASH_SHA256, record + SOFTWARE_AT, KEY_SIZE, data, length, out);
+        return STEADKEY_ERR_CRYPTO_DATA_INVALID;
+    return steadkey_hmac(BK_HASH_SHA256, record + SOFTWARE_AT, KEY_SIZE, data, length, out);
 }
 
 static void activate(const vault_root_binding *root)
@@ -57,37 +57,37 @@ static void activate(const vault_root_binding *root)
     ready = true;
 }
 
-static bluekey_result publish(vault_root_binding *root)
+static steadkey_result publish(vault_root_binding *root)
 {
-    bluekey_result rc = root_binding_upsert(root);
-    if (rc == BLUEKEY_OK) activate(root);
+    steadkey_result rc = root_binding_upsert(root);
+    if (rc == STEADKEY_OK) activate(root);
     return rc;
 }
 
-bluekey_result root_service_start(void)
+steadkey_result root_service_start(void)
 {
     vault_root_binding root = {0};
-    bluekey_result rc = root_binding_find_unique(&root);
-    if (rc == BLUEKEY_OK) {
+    steadkey_result rc = root_binding_find_unique(&root);
+    if (rc == STEADKEY_OK) {
         activate(&root);
-    } else if (rc == BLUEKEY_ERR_ROOT_BINDING_NOT_FOUND) {
+    } else if (rc == STEADKEY_ERR_ROOT_BINDING_NOT_FOUND) {
         platform_root_candidate candidates[PLATFORM_ROOT_MAX_CANDIDATES];
         size_t count = 0;
-        if (platform_root_candidates(candidates, PLATFORM_ROOT_MAX_CANDIDATES, &count) != BLUEKEY_OK) {
-            rc = BLUEKEY_ERR_ROOT_BINDING_HARDWARE_SLOT_UNAVAILABLE;
-        } else if (platform_device_id(root.device_id) != BLUEKEY_OK) {
-            rc = BLUEKEY_ERR_ROOT_BINDING_DEVICE_ID_UNAVAILABLE;
+        if (platform_root_candidates(candidates, PLATFORM_ROOT_MAX_CANDIDATES, &count) != STEADKEY_OK) {
+            rc = STEADKEY_ERR_ROOT_BINDING_HARDWARE_SLOT_UNAVAILABLE;
+        } else if (platform_device_id(root.device_id) != STEADKEY_OK) {
+            rc = STEADKEY_ERR_ROOT_BINDING_DEVICE_ID_UNAVAILABLE;
         } else {
             root.source = count ? VAULT_ROOT_HARDWARE : VAULT_ROOT_SOFTWARE;
             root.slot = count ? candidates[0].slot : ROOT_NO_BLOCK;
-            if ((!count && RANDOM_ARRAY(root.software_root) != BLUEKEY_OK) ||
-                RANDOM_ARRAY(root.vault_generation) != BLUEKEY_OK ||
-                RANDOM_ARRAY(root.oath_generation) != BLUEKEY_OK ||
-                RANDOM_ARRAY(root.fido_generation) != BLUEKEY_OK ||
-                RANDOM_ARRAY(root.piv_generation) != BLUEKEY_OK ||
-                RANDOM_ARRAY(root.pgp_generation) != BLUEKEY_OK ||
-                RANDOM_ARRAY(root.otp_generation) != BLUEKEY_OK)
-                rc = BLUEKEY_ERR_CRYPTO_OPERATION_FAILED;
+            if ((!count && RANDOM_ARRAY(root.software_root) != STEADKEY_OK) ||
+                RANDOM_ARRAY(root.vault_generation) != STEADKEY_OK ||
+                RANDOM_ARRAY(root.oath_generation) != STEADKEY_OK ||
+                RANDOM_ARRAY(root.fido_generation) != STEADKEY_OK ||
+                RANDOM_ARRAY(root.piv_generation) != STEADKEY_OK ||
+                RANDOM_ARRAY(root.pgp_generation) != STEADKEY_OK ||
+                RANDOM_ARRAY(root.otp_generation) != STEADKEY_OK)
+                rc = STEADKEY_ERR_CRYPTO_OPERATION_FAILED;
             else rc = publish(&root);
         }
     }
@@ -95,11 +95,11 @@ bluekey_result root_service_start(void)
     return rc;
 }
 
-bluekey_result root_service_reset_fido(const uint8_t generation_id[16])
+steadkey_result root_service_reset_fido(const uint8_t generation_id[16])
 {
     vault_root_binding root;
-    bluekey_result rc = root_binding_find_unique(&root);
-    if (rc == BLUEKEY_OK) {
+    steadkey_result rc = root_binding_find_unique(&root);
+    if (rc == STEADKEY_OK) {
         memcpy(root.fido_generation, generation_id, sizeof(root.fido_generation));
         rc = publish(&root);
     }
@@ -107,11 +107,11 @@ bluekey_result root_service_reset_fido(const uint8_t generation_id[16])
     return rc;
 }
 
-bluekey_result root_service_reset_user_domains(const uint8_t generation_id[16], bool erase_root)
+steadkey_result root_service_reset_user_domains(const uint8_t generation_id[16], bool erase_root)
 {
     vault_root_binding root;
-    bluekey_result rc = root_binding_find_unique(&root);
-    if (rc == BLUEKEY_OK) {
+    steadkey_result rc = root_binding_find_unique(&root);
+    if (rc == STEADKEY_OK) {
         uint8_t *values[] = {root.vault_generation, root.oath_generation, root.fido_generation,
             root.piv_generation, root.pgp_generation, root.otp_generation};
         for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); ++i) {
@@ -119,9 +119,9 @@ bluekey_result root_service_reset_user_domains(const uint8_t generation_id[16], 
             values[i][0] ^= (uint8_t)(i + 1);
         }
         if (erase_root && root.source == VAULT_ROOT_SOFTWARE &&
-            RANDOM_ARRAY(root.software_root) != BLUEKEY_OK)
-            rc = BLUEKEY_ERR_CRYPTO_OPERATION_FAILED;
-        if (rc == BLUEKEY_OK) rc = publish(&root);
+            RANDOM_ARRAY(root.software_root) != STEADKEY_OK)
+            rc = STEADKEY_ERR_CRYPTO_OPERATION_FAILED;
+        if (rc == STEADKEY_OK) rc = publish(&root);
     }
     mbedtls_platform_zeroize(&root, sizeof(root));
     return rc;
@@ -144,130 +144,130 @@ bool root_service_info(uint8_t *source, uint8_t *slot)
 /* PIN prekey already carries its fixed label and device ID, assembled by
  * vault_derive. Do not change those bytes or the PBKDF2 input here. */
 static const char *const mac_labels[BK_MAC_COUNT] = {
-    [BK_MAC_FIDO_PREFLIGHT] = "BlueKey vault preflight v2",
-    [BK_MAC_FIDO_UV_PREFLIGHT] = "BlueKey vault preflight v3",
-    [BK_MAC_ENTROPY_FALLBACK] = "BlueKey recovery RNG output v2",
+    [BK_MAC_FIDO_PREFLIGHT] = "SteadKey vault preflight v2",
+    [BK_MAC_FIDO_UV_PREFLIGHT] = "SteadKey vault preflight v3",
+    [BK_MAC_ENTROPY_FALLBACK] = "SteadKey recovery RNG output v2",
 };
 
-static bluekey_result root_service_mac_from(const uint8_t record[BINDING_BYTES], bk_mac_purpose purpose,
+static steadkey_result root_service_mac_from(const uint8_t record[BINDING_BYTES], bk_mac_purpose purpose,
                                                    const void *data, size_t length, uint8_t out[KEY_SIZE])
 {
-    if ((unsigned)purpose >= BK_MAC_COUNT || !data || !out) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if ((unsigned)purpose >= BK_MAC_COUNT || !data || !out) return STEADKEY_ERR_INVALID_ARGUMENT;
     if (purpose == BK_MAC_PIN_PREKEY) {
-        static const char prefix[] = BLUEKEY_PIN_PREKEY_LABEL;
+        static const char prefix[] = STEADKEY_PIN_PREKEY_LABEL;
         const size_t prefix_length = sizeof(prefix) - 1;
         if (length != prefix_length + PIN_MATERIAL_SIZE + 1 + DEVICE_BYTES ||
             memcmp(data, prefix, prefix_length) ||
             ((const uint8_t *)data)[prefix_length + PIN_MATERIAL_SIZE] != CRYPTO_VERSION ||
             memcmp((const uint8_t *)data + length - DEVICE_BYTES, record + DEVICE_AT, DEVICE_BYTES))
-            return BLUEKEY_ERR_INVALID_ARGUMENT;
+            return STEADKEY_ERR_INVALID_ARGUMENT;
         return root_mac(record, data, length, out);
     }
     uint8_t input[352];
     const char *label = mac_labels[purpose];
-    if (!label) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (!label) return STEADKEY_ERR_INVALID_ARGUMENT;
     size_t n = strlen(label);
-    if (length > sizeof(input) - n) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (length > sizeof(input) - n) return STEADKEY_ERR_INVALID_ARGUMENT;
     memcpy(input, label, n);
     memcpy(input + n, data, length);
-    bluekey_result status = root_mac(record, input, n + length, out);
+    steadkey_result status = root_mac(record, input, n + length, out);
     mbedtls_platform_zeroize(input, n + length);
     return status;
 }
 
-bluekey_result root_service_mac(bk_mac_purpose purpose, const void *data, size_t length, uint8_t out[KEY_SIZE])
+steadkey_result root_service_mac(bk_mac_purpose purpose, const void *data, size_t length, uint8_t out[KEY_SIZE])
 {
-    return ready ? root_service_mac_from(binding, purpose, data, length, out) : BLUEKEY_ERR_CRYPTO_PROVIDER_STATE_INVALID;
+    return ready ? root_service_mac_from(binding, purpose, data, length, out) : STEADKEY_ERR_CRYPTO_PROVIDER_STATE_INVALID;
 }
 
-bluekey_result root_service_entropy_mac(const void *data, size_t length, uint8_t out[KEY_SIZE])
+steadkey_result root_service_entropy_mac(const void *data, size_t length, uint8_t out[KEY_SIZE])
 {
     if (ready) return root_service_mac(BK_MAC_ENTROPY_FALLBACK, data, length, out);
 
     vault_root_binding root;
-    bluekey_result opened = root_binding_find_unique(&root);
-    if (opened == BLUEKEY_OK) {
+    steadkey_result opened = root_binding_find_unique(&root);
+    if (opened == STEADKEY_OK) {
         activate(&root);
         mbedtls_platform_zeroize(&root, sizeof(root));
-        bluekey_result rc = root_service_mac(BK_MAC_ENTROPY_FALLBACK, data, length, out);
+        steadkey_result rc = root_service_mac(BK_MAC_ENTROPY_FALLBACK, data, length, out);
         root_service_close();
         return rc;
     }
     mbedtls_platform_zeroize(&root, sizeof(root));
-    if (opened != BLUEKEY_ERR_ROOT_BINDING_NOT_FOUND) return BLUEKEY_ERR_CRYPTO_PROVIDER_STATE_INVALID;
+    if (opened != STEADKEY_ERR_ROOT_BINDING_NOT_FOUND) return STEADKEY_ERR_CRYPTO_PROVIDER_STATE_INVALID;
 
     /* Apply the same existing hardware priority as initialization. A blank
      * device without a hardware root is distinct from a failed existing root. */
     platform_root_candidate candidates[PLATFORM_ROOT_MAX_CANDIDATES];
     size_t count = 0;
-    if (platform_root_candidates(candidates, PLATFORM_ROOT_MAX_CANDIDATES, &count) != BLUEKEY_OK)
-        return BLUEKEY_ERR_CRYPTO_PROVIDER_STATE_INVALID;
-    if (!count) return BLUEKEY_ERR_RANDOM_GENERATION_FAILED;
+    if (platform_root_candidates(candidates, PLATFORM_ROOT_MAX_CANDIDATES, &count) != STEADKEY_OK)
+        return STEADKEY_ERR_CRYPTO_PROVIDER_STATE_INVALID;
+    if (!count) return STEADKEY_ERR_RANDOM_GENERATION_FAILED;
     uint8_t record[BINDING_BYTES] = {[SOURCE_AT] = ROOT_HARDWARE, [SLOT_AT] = candidates[0].slot};
     return root_service_mac_from(record, BK_MAC_ENTROPY_FALLBACK, data, length, out);
 }
 
-static bluekey_result derive_scope_key(bk_scope scope, uint8_t out[KEY_SIZE])
+static steadkey_result derive_scope_key(bk_scope scope, uint8_t out[KEY_SIZE])
 {
-    if (!ready || scope < BK_SCOPE_VAULT || scope >= BK_SCOPE_COUNT) return BLUEKEY_ERR_CRYPTO_PROVIDER_STATE_INVALID;
+    if (!ready || scope < BK_SCOPE_VAULT || scope >= BK_SCOPE_COUNT) return STEADKEY_ERR_CRYPTO_PROVIDER_STATE_INVALID;
     unsigned index = scope - 1;
     if (scope_cached[index]) {
         memcpy(out, scope_keys[index], KEY_SIZE);
-        return BLUEKEY_OK;
+        return STEADKEY_OK;
     }
-    static const uint8_t label[] = "BlueKey scope key v2";
+    static const uint8_t label[] = "SteadKey scope key v2";
     uint8_t data[sizeof(label) - 1 + 1 + DEVICE_BYTES + GENERATION_BYTES];
     size_t at = sizeof(label) - 1;
     memcpy(data, label, at);
     data[at++] = (uint8_t)scope;
     memcpy(data + at, binding + DEVICE_AT, DEVICE_BYTES);
     memcpy(data + at + DEVICE_BYTES, generation(binding, scope), GENERATION_BYTES);
-    bluekey_result rc = root_mac(binding, data, sizeof(data), out);
-    if (rc == BLUEKEY_OK) {
+    steadkey_result rc = root_mac(binding, data, sizeof(data), out);
+    if (rc == STEADKEY_OK) {
         memcpy(scope_keys[index], out, KEY_SIZE);
         scope_cached[index] = true;
     }
     return rc;
 }
 
-static bluekey_result scope_expand(bk_scope scope, const uint8_t *label, size_t length, uint8_t out[KEY_SIZE])
+static steadkey_result scope_expand(bk_scope scope, const uint8_t *label, size_t length, uint8_t out[KEY_SIZE])
 {
     uint8_t scope_key[KEY_SIZE];
-    bluekey_result rc = derive_scope_key(scope, scope_key);
-    if (rc == BLUEKEY_OK)
-        rc = bluekey_hmac(BK_HASH_SHA256, scope_key, sizeof(scope_key), label, length, out);
+    steadkey_result rc = derive_scope_key(scope, scope_key);
+    if (rc == STEADKEY_OK)
+        rc = steadkey_hmac(BK_HASH_SHA256, scope_key, sizeof(scope_key), label, length, out);
     mbedtls_platform_zeroize(scope_key, sizeof(scope_key));
     return rc;
 }
 
-bluekey_result root_service_named_record_key(bk_scope scope, const char *name, uint8_t out[KEY_SIZE])
+steadkey_result root_service_named_record_key(bk_scope scope, const char *name, uint8_t out[KEY_SIZE])
 {
-    static const uint8_t record_label[] = "BlueKey named record v2";
+    static const uint8_t record_label[] = "SteadKey named record v2";
     uint8_t enc_key[KEY_SIZE], record[sizeof(record_label) - 1 + 15];
-    if (!name) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (!name) return STEADKEY_ERR_INVALID_ARGUMENT;
     size_t name_len = strlen(name);
-    if (name_len > 15) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (name_len > 15) return STEADKEY_ERR_INVALID_ARGUMENT;
     memcpy(record, record_label, sizeof(record_label) - 1);
     memcpy(record + sizeof(record_label) - 1, name, name_len);
-    bluekey_result rc = root_service_scope_enc_key(scope, enc_key);
-    if (rc == BLUEKEY_OK)
-        rc = bluekey_hmac(BK_HASH_SHA256, enc_key, sizeof(enc_key), record, sizeof(record_label) - 1 + name_len, out);
+    steadkey_result rc = root_service_scope_enc_key(scope, enc_key);
+    if (rc == STEADKEY_OK)
+        rc = steadkey_hmac(BK_HASH_SHA256, enc_key, sizeof(enc_key), record, sizeof(record_label) - 1 + name_len, out);
     mbedtls_platform_zeroize(enc_key, sizeof(enc_key));
     return rc;
 }
 
-bluekey_result root_service_scope_enc_key(bk_scope scope, uint8_t out[KEY_SIZE])
+steadkey_result root_service_scope_enc_key(bk_scope scope, uint8_t out[KEY_SIZE])
 {
-    static const uint8_t label[] = "BlueKey enc v2";
+    static const uint8_t label[] = "SteadKey enc v2";
     return scope_expand(scope, label, sizeof(label) - 1, out);
 }
 
 bool root_service_bond_keys(uint8_t encryption[KEY_SIZE], uint8_t tweak[KEY_SIZE])
 {
-    static const uint8_t enc_label[] = "BlueKey bond encryption v2";
-    static const uint8_t tweak_label[] = "BlueKey bond tweak v2";
-    return scope_expand(BK_SCOPE_BOND, enc_label, sizeof(enc_label) - 1, encryption) == BLUEKEY_OK &&
-           scope_expand(BK_SCOPE_BOND, tweak_label, sizeof(tweak_label) - 1, tweak) == BLUEKEY_OK;
+    static const uint8_t enc_label[] = "SteadKey bond encryption v2";
+    static const uint8_t tweak_label[] = "SteadKey bond tweak v2";
+    return scope_expand(BK_SCOPE_BOND, enc_label, sizeof(enc_label) - 1, encryption) == STEADKEY_OK &&
+           scope_expand(BK_SCOPE_BOND, tweak_label, sizeof(tweak_label) - 1, tweak) == STEADKEY_OK;
 }
 
 bool root_service_scope_generation(bk_scope scope, uint8_t out[16])

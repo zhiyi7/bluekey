@@ -101,14 +101,14 @@ bool platform_root_available(uint8_t block)
     return ok;
 }
 
-bluekey_result platform_root_hmac(uint8_t block, const void *input, size_t length, uint8_t output[32])
+steadkey_result platform_root_hmac(uint8_t block, const void *input, size_t length, uint8_t output[32])
 {
-    if ((!input && length) || !output) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if ((!input && length) || !output) return STEADKEY_ERR_INVALID_ARGUMENT;
     uint8_t key[32];
-    if (!read_root_key(block, key)) return BLUEKEY_ERR_ROOT_BINDING_HARDWARE_SLOT_UNAVAILABLE;
-    bluekey_result status = bluekey_hmac(BK_HASH_SHA256, key, sizeof(key), input, length, output);
+    if (!read_root_key(block, key)) return STEADKEY_ERR_ROOT_BINDING_HARDWARE_SLOT_UNAVAILABLE;
+    steadkey_result status = steadkey_hmac(BK_HASH_SHA256, key, sizeof(key), input, length, output);
     mbedtls_platform_zeroize(key, sizeof(key));
-    return status == BLUEKEY_OK ? BLUEKEY_OK : BLUEKEY_ERR_IO_FAILURE;
+    return status == STEADKEY_OK ? STEADKEY_OK : STEADKEY_ERR_IO_FAILURE;
 }
 
 uint8_t platform_select_hardware_root(void)
@@ -173,11 +173,11 @@ int main(void)
     assert(platform_select_hardware_root() == 0);
     sim_otp_raw[OTP_DATA_PAGE0_LOCK1_ROW + 48u * 2u] = encode_vote3(0x3Du);
 
-    /* 5. HMAC output matches reference bluekey_hmac(root, msg) */
-    const uint8_t msg[] = "BlueKey RP2350 OTP root verification";
+    /* 5. HMAC output matches reference steadkey_hmac(root, msg) */
+    const uint8_t msg[] = "SteadKey RP2350 OTP root verification";
     uint8_t got[32], expected[32];
-    assert(platform_root_hmac(0, msg, sizeof(msg) - 1, got) == BLUEKEY_OK);
-    assert(bluekey_hmac(BK_HASH_SHA256, root, sizeof(root), msg, sizeof(msg) - 1, expected) == PSA_SUCCESS);
+    assert(platform_root_hmac(0, msg, sizeof(msg) - 1, got) == STEADKEY_OK);
+    assert(steadkey_hmac(BK_HASH_SHA256, root, sizeof(root), msg, sizeof(msg) - 1, expected) == PSA_SUCCESS);
     assert(memcmp(got, expected, 32) == 0);
 
     /* 6. Setting CRIT1 enables secure boot & full read-protection lock status */

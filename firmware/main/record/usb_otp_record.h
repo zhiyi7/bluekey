@@ -13,6 +13,6 @@ typedef struct {
     usb_otp_slot_config slots[2];
 } usb_otp_slots_state;
 
-bluekey_result usb_otp_slots_load(usb_otp_slots_state *out);
-bluekey_result usb_otp_slots_store(const usb_otp_slots_state *state);
-bluekey_result usb_otp_slots_reset(void);
+steadkey_result usb_otp_slots_load(usb_otp_slots_state *out);
+steadkey_result usb_otp_slots_store(const usb_otp_slots_state *state);
+steadkey_result usb_otp_slots_reset(void);

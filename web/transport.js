@@ -1,11 +1,11 @@
 import {
-    BLUEKEY_PRIVATE_VERSION, BLUEKEY_PRIVATE_MAX_RECORD_BYTES, BLUEKEY_PRIVATE_FRAME_HEADER_BYTES,
-    BLUEKEY_PRIVATE_MAX_RECORDS_PER_DIRECTION, BLUEKEY_PRIVATE_SESSION_MAX_SECONDS,
-    BLUEKEY_PRIVATE_MAX_PLAINTEXT_BYTES,
-    BlueKeyFragments, BlueKeyOp, BlueKeyOperationBudget, BlueKeyOperationContract, BlueKeyPinOperation,
-    BlueKeyPrivateUuids, BLUEKEY_STATUS_CODE,
-} from "./bluekey_protocol.generated.js";
-import { BlueKeyError, classifyTransportFailure, throwPrivateStatus } from "./errors.js";
+    STEADKEY_PRIVATE_VERSION, STEADKEY_PRIVATE_MAX_RECORD_BYTES, STEADKEY_PRIVATE_FRAME_HEADER_BYTES,
+    STEADKEY_PRIVATE_MAX_RECORDS_PER_DIRECTION, STEADKEY_PRIVATE_SESSION_MAX_SECONDS,
+    STEADKEY_PRIVATE_MAX_PLAINTEXT_BYTES,
+    SteadKeyFragments, SteadKeyOp, SteadKeyOperationBudget, SteadKeyOperationContract, SteadKeyPinOperation,
+    SteadKeyPrivateUuids, STEADKEY_STATUS_CODE,
+} from "./steadkey_protocol.generated.js";
+import { SteadKeyError, classifyTransportFailure, throwPrivateStatus } from "./errors.js";
 import { t } from "./i18n.js";
 import { mlkem768KeyGen, mlkem768Decaps, MLKEM768_CT_BYTES } from "./mlkem768.js";
 
@@ -32,7 +32,7 @@ function deviceResetConfirmationMatches(confirmationText, operationLabel, digits
     return label.length > 0 && normalize(confirmationText) === label + digits;
 }
 
-const pinConfirmationNames = new Map(Object.entries(BlueKeyPinOperation)
+const pinConfirmationNames = new Map(Object.entries(SteadKeyPinOperation)
     .filter(([, name]) => ["pin.confirm.poll", "pin.confirm.cancel", "pin.confirm.login"].includes(name))
     .map(([operation, name]) => [Number(operation), name]));
 
@@ -42,7 +42,7 @@ export function pinConfirmationArguments(operation, confirmationId, identityToke
         !(identityToken instanceof Uint8Array) || identityToken.length !== 16 ||
         (managementToken !== undefined && (!(managementToken instanceof Uint8Array) || managementToken.length !== 32)) ||
         (name === "pin.confirm.login" && managementToken !== undefined)) {
-        throw Error(t("BlueKey 按键确认参数无效", "Invalid BlueKey button confirmation parameters"));
+        throw Error(t("SteadKey 按键确认参数无效", "Invalid SteadKey button confirmation parameters"));
     }
     return fields([2, operation], [3, confirmationId], [97, identityToken],
         ...(managementToken ? [[99, managementToken]] : []));
@@ -85,7 +85,7 @@ export { encode as encodeCbor };
 function decode(data) {
     let offset = 0;
     function get(depth = 0) {
-        if (offset >= data.length || depth > 8) throw Error("BlueKey的响应不完整");
+        if (offset >= data.length || depth > 8) throw Error("SteadKey的响应不完整");
         const tag = data[offset++];
         if (tag === 246) return null;
         if (tag === 244 || tag === 245) return tag === 245;
@@ -93,7 +93,7 @@ function decode(data) {
         let size = BigInt(tag & 31);
         if (size >= 24) {
             const width = [1, 2, 4, 8][Number(size) - 24];
-            if (!width || offset + width > data.length) throw Error("BlueKey返回了无效的长度");
+            if (!width || offset + width > data.length) throw Error("SteadKey返回了无效的长度");
             size = 0n;
             for (let index = 0; index < width; index++) size = (size << 8n) | BigInt(data[offset++]);
         }
@@ -101,9 +101,9 @@ function decode(data) {
             const value = type ? -1n - size : size;
             return value >= BigInt(Number.MIN_SAFE_INTEGER) && value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : value;
         }
-        if (size > BigInt(Number.MAX_SAFE_INTEGER)) throw Error("BlueKey返回了超出范围的长度");
+        if (size > BigInt(Number.MAX_SAFE_INTEGER)) throw Error("SteadKey返回了超出范围的长度");
         size = Number(size);
-        if (size > data.length - offset) throw Error("BlueKey的响应不完整");
+        if (size > data.length - offset) throw Error("SteadKey的响应不完整");
         if (type === 2 || type === 3) {
             const part = data.slice(offset, offset + size);
             offset += size;
@@ -115,25 +115,25 @@ function decode(data) {
             for (let index = 0; index < size; index++) result.set(get(depth + 1), get(depth + 1));
             return result;
         }
-        throw Error("BlueKey返回了未知的数据类型");
+        throw Error("SteadKey返回了未知的数据类型");
     }
     const result = get();
-    if (offset !== data.length) throw Error("BlueKey返回了多余的数据");
+    if (offset !== data.length) throw Error("SteadKey返回了多余的数据");
     return result;
 }
 
 export { decode as decodeCbor };
 
-const uuid = (name) => BlueKeyPrivateUuids[name];
-const recordBudget = BLUEKEY_PRIVATE_MAX_RECORD_BYTES - BlueKeyFragments.recordHeadroomBytes;
+const uuid = (name) => SteadKeyPrivateUuids[name];
+const recordBudget = STEADKEY_PRIVATE_MAX_RECORD_BYTES - SteadKeyFragments.recordHeadroomBytes;
 const tagBytes = 16;
 const outerFixedBytes = 33;
 const maxOperationBytes = 32;
 const operationPattern = /^[a-z][A-Za-z0-9]*(?:\.[A-Za-z0-9]+)*$/;
-const minPieceLimit = Math.min(BLUEKEY_PRIVATE_MAX_PLAINTEXT_BYTES,
-    recordBudget - outerFixedBytes - maxOperationBytes - BlueKeyFragments.headerBytes - tagBytes);
+const minPieceLimit = Math.min(STEADKEY_PRIVATE_MAX_PLAINTEXT_BYTES,
+    recordBudget - outerFixedBytes - maxOperationBytes - SteadKeyFragments.headerBytes - tagBytes);
 const maxMessageRecords = BigInt(Math.ceil(
-    Math.max(BlueKeyFragments.maxRequestBytes, BlueKeyFragments.maxResponseBytes) / minPieceLimit));
+    Math.max(SteadKeyFragments.maxRequestBytes, SteadKeyFragments.maxResponseBytes) / minPieceLimit));
 
 function recordNonce(base, sequence) {
     const nonce = base.slice();
@@ -144,18 +144,18 @@ function recordNonce(base, sequence) {
 
 export async function sealRecords(operation, body, messageId, session) {
     const op = bytes.encode(operation);
-    const maximum = session ? (BlueKeyOperationBudget[operation]?.requestMaxBytes ?? BlueKeyFragments.defaultRequestBytes)
-        : BlueKeyFragments.maxPublicBytes;
+    const maximum = session ? (SteadKeyOperationBudget[operation]?.requestMaxBytes ?? SteadKeyFragments.defaultRequestBytes)
+        : SteadKeyFragments.maxPublicBytes;
     if (!op.length || op.length > maxOperationBytes || !operationPattern.test(operation) || !messageId ||
-        !body.length || body.length > maximum) throw Error("BlueKey 私有消息超出范围");
+        !body.length || body.length > maximum) throw Error("SteadKey 私有消息超出范围");
     const tag = session ? tagBytes : 0;
     const outerLength = outerFixedBytes + op.length;
-    const headerLength = outerLength + BlueKeyFragments.headerBytes;
-    const pieceLimit = Math.min(BLUEKEY_PRIVATE_MAX_PLAINTEXT_BYTES, recordBudget - headerLength - tag);
+    const headerLength = outerLength + SteadKeyFragments.headerBytes;
+    const pieceLimit = Math.min(STEADKEY_PRIVATE_MAX_PLAINTEXT_BYTES, recordBudget - headerLength - tag);
     const count = Math.ceil(body.length / pieceLimit);
-    if ((!session && count !== 1) || count > BlueKeyFragments.maxFragments ||
-        (session && session.txSequence + BigInt(count) > BigInt(BLUEKEY_PRIVATE_MAX_RECORDS_PER_DIRECTION))) {
-        throw Error("BlueKey 私有通信分片数或序号超出范围");
+    if ((!session && count !== 1) || count > SteadKeyFragments.maxFragments ||
+        (session && session.txSequence + BigInt(count) > BigInt(STEADKEY_PRIVATE_MAX_RECORDS_PER_DIRECTION))) {
+        throw Error("SteadKey 私有通信分片数或序号超出范围");
     }
     const records = [];
     try {
@@ -163,8 +163,8 @@ export async function sealRecords(operation, body, messageId, session) {
             const piece = body.subarray(offset, offset + pieceLimit);
             const header = new Uint8Array(headerLength);
             const view = new DataView(header.buffer);
-            header.set(bytes.encode("BKPR"));
-            header[4] = BLUEKEY_PRIVATE_VERSION;
+            header.set(bytes.encode("SKPR"));
+            header[4] = STEADKEY_PRIVATE_VERSION;
             header[5] = session ? 0 : 2;
             if (session) {
                 header.set(session.sessionId, 6);
@@ -202,8 +202,8 @@ export async function sealRecords(operation, body, messageId, session) {
 export class PrivateResponse {
     constructor(operation, messageId, session) {
         this.operation = bytes.encode(operation);
-        this.maximum = session ? (BlueKeyOperationBudget[operation]?.responseMaxBytes ?? BlueKeyFragments.defaultResponseBytes)
-            : BlueKeyFragments.maxPublicBytes;
+        this.maximum = session ? (SteadKeyOperationBudget[operation]?.responseMaxBytes ?? SteadKeyFragments.defaultResponseBytes)
+            : SteadKeyFragments.maxPublicBytes;
         this.messageId = messageId;
         this.session = session;
         this.index = 0;
@@ -228,22 +228,22 @@ export class PrivateResponse {
     async consume(record) {
         const session = this.session;
         const outerLength = outerFixedBytes + (record[30] ?? 0);
-        const headerLength = outerLength + BlueKeyFragments.headerBytes;
+        const headerLength = outerLength + SteadKeyFragments.headerBytes;
         const tag = session ? tagBytes : 0;
         if (this.closed || record.length <= headerLength + tag || record.length > recordBudget ||
-            text.decode(record.subarray(0, 4)) !== "BKPR" || record[4] !== BLUEKEY_PRIVATE_VERSION ||
+            text.decode(record.subarray(0, 4)) !== "SKPR" || record[4] !== STEADKEY_PRIVATE_VERSION ||
             record[5] !== (session ? 1 : 3) || record[30] !== this.operation.length ||
             this.operation.some((byte, index) => byte !== record[31 + index]) ||
             record.subarray(6, 22).some((byte, index) => byte !== (session?.sessionId[index] ?? 0))) {
-            throw Error("BlueKey 私有通信响应头无效");
+            throw Error("SteadKey 私有通信响应头无效");
         }
         const view = new DataView(record.buffer, record.byteOffset, record.byteLength);
         const payloadLength = view.getUint16(outerLength - 2);
         const sequence = view.getBigUint64(22);
         if (payloadLength !== record.length - headerLength ||
-            payloadLength - tag > BLUEKEY_PRIVATE_MAX_PLAINTEXT_BYTES ||
-            sequence !== (session?.rxSequence ?? 0n) || sequence >= BigInt(BLUEKEY_PRIVATE_MAX_RECORDS_PER_DIRECTION)) {
-            throw Error("BlueKey 私有通信响应长度或序号无效");
+            payloadLength - tag > STEADKEY_PRIVATE_MAX_PLAINTEXT_BYTES ||
+            sequence !== (session?.rxSequence ?? 0n) || sequence >= BigInt(STEADKEY_PRIVATE_MAX_RECORDS_PER_DIRECTION)) {
+            throw Error("SteadKey 私有通信响应长度或序号无效");
         }
         let piece = record.subarray(headerLength);
         if (session) {
@@ -258,7 +258,7 @@ export class PrivateResponse {
             }
         }
         try {
-            if (this.closed) throw Error("BlueKey 私有通信响应已取消");
+            if (this.closed) throw Error("SteadKey 私有通信响应已取消");
             const id = view.getUint32(outerLength);
             const index = view.getUint32(outerLength + 4);
             const count = view.getUint32(outerLength + 8);
@@ -268,13 +268,13 @@ export class PrivateResponse {
             const maximum = this.maximum;
             const now = performance.now();
             if (id !== this.messageId || index !== this.index || offset !== this.offset ||
-                !count || count > Math.min(total, BlueKeyFragments.maxFragments) ||
+                !count || count > Math.min(total, SteadKeyFragments.maxFragments) ||
                 (!session && count !== 1) || index >= count || total > maximum ||
                 remaining < count - index - 1 || ((index + 1 === count) !== (remaining === 0)) ||
                 (this.body && (this.body.length !== total || this.count !== count ||
-                    now - this.started >= BlueKeyFragments.messageTimeoutMs ||
-                    now - this.last >= BlueKeyFragments.idleTimeoutMs))) {
-                throw Error("BlueKey 私有通信响应分片无效");
+                    now - this.started >= SteadKeyFragments.messageTimeoutMs ||
+                    now - this.last >= SteadKeyFragments.idleTimeoutMs))) {
+                throw Error("SteadKey 私有通信响应分片无效");
             }
             if (!this.body) {
                 this.body = new Uint8Array(total);
@@ -297,7 +297,7 @@ export class PrivateResponse {
     }
 }
 
-const savedDeviceKey = "bluekey.bluetoothDeviceId";
+const savedDeviceKey = "steadkey.bluetoothDeviceId";
 
 export class Board {
     get carrier() { return 1; }
@@ -314,12 +314,12 @@ export class Board {
                 : permitted.length === 1 ? permitted[0] : undefined;
             if (!this.device) await this.selectDevice();
         }
-        if (!this.device) throw Error(t("请先选择 BlueKey", "Select a BlueKey first"));
+        if (!this.device) throw Error(t("请先选择 SteadKey", "Select a SteadKey first"));
         if (this.disconnectHandler) this.device.removeEventListener("gattserverdisconnected", this.disconnectHandler);
         this.disconnectHandler = () => {
             this.clearManagementIdentity();
             this.clearPrivateSession();
-            this.pending?.finish(undefined, Error(t("BlueKey 蓝牙连接已断开", "BlueKey Bluetooth connection lost")));
+            this.pending?.finish(undefined, Error(t("SteadKey 蓝牙连接已断开", "SteadKey Bluetooth connection lost")));
             this.onDisconnect?.();
         };
         this.device.addEventListener("gattserverdisconnected", this.disconnectHandler, { once: true });
@@ -348,7 +348,7 @@ export class Board {
         this.connectionStage = t("验证加密管理通道", "Verifying encrypted management channel");
         await response.startNotifications();
         for (let attempt = 0; (await status.readValue()).getUint8(0) !== 1; attempt++) {
-            if (attempt === 3) throw Error(t("BlueKey 蓝牙通道尚未就绪", "BlueKey Bluetooth channel is not ready yet"));
+            if (attempt === 3) throw Error(t("SteadKey 蓝牙通道尚未就绪", "SteadKey Bluetooth channel is not ready yet"));
             await new Promise(resolve => setTimeout(resolve, 120));
         }
         const name = await this.startManagement();
@@ -357,7 +357,7 @@ export class Board {
     }
 
     async startManagement() {
-        const info = await this.sendPlain(BlueKeyOp.device_hello, new Map());
+        const info = await this.sendPlain(SteadKeyOp.device_hello, new Map());
         this.chunk = Math.max(11, Math.min(235, (info.get(2) ?? 20) - 9));
         this.vaultPhase = info.get(3) ?? 0;
         await this.openPrivateChannel();
@@ -370,7 +370,7 @@ export class Board {
     }
 
     setManagementIdentityToken(value) {
-        if (!(value instanceof Uint8Array) || value.length !== 16) throw Error("BlueKey 返回了无效的管理身份令牌");
+        if (!(value instanceof Uint8Array) || value.length !== 16) throw Error("SteadKey 返回了无效的管理身份令牌");
         const changed = this.managementIdentityToken !== undefined && !sameBytes(this.managementIdentityToken, value);
         this.clearPinEntry();
         this.managementIdentityToken?.fill(0);
@@ -392,7 +392,7 @@ export class Board {
 
     managementArguments(args, identityToken = this.managementIdentityToken) {
         if (!(args instanceof Map) || !(identityToken instanceof Uint8Array) || identityToken.length !== 16) {
-            throw Error(t("请先连接并解锁 BlueKey 管理会话", "Connect and unlock the BlueKey management session first"));
+            throw Error(t("请先连接并解锁 SteadKey 管理会话", "Connect and unlock the SteadKey management session first"));
         }
         const result = new Map(args);
         result.set(97, identityToken);
@@ -402,7 +402,7 @@ export class Board {
     sendManagement(operation, args, ignoreMissing = false) {
         const managementToken = args instanceof Map ? args.get(99) : undefined;
         if (!(managementToken instanceof Uint8Array) || managementToken.length !== 32) {
-            throw Error("BlueKey 管理操作缺少管理令牌");
+            throw Error("SteadKey 管理操作缺少管理令牌");
         }
         return this.send(operation, this.managementArguments(args), ignoreMissing);
     }
@@ -426,7 +426,7 @@ export class Board {
     }
 
     async openPrivateChannel() {
-        if (this.pending) throw Error("BlueKey 正在处理上一条请求，暂不能更新私有通信密钥");
+        if (this.pending) throw Error("SteadKey 正在处理上一条请求，暂不能更新私有通信密钥");
         const endingManagement = this.managementIdentityToken !== undefined || this.backupTransportKey !== undefined;
         this.clearPrivateSession();
         if (endingManagement) this.onManagementSessionEnded?.();
@@ -441,7 +441,7 @@ export class Board {
             clientPublic = new Uint8Array(await crypto.subtle.exportKey("raw", local.publicKey));
             kem = mlkem768KeyGen();
             clientRandom = crypto.getRandomValues(new Uint8Array(32));
-            const begun = await this.sendPlain(BlueKeyOp.handshake_begin, new Map([
+            const begun = await this.sendPlain(SteadKeyOp.handshake_begin, new Map([
                 ["clientRandom", clientRandom], ["clientPublicKey", clientPublic],
                 ["clientKemPublicKey", kem.publicKey],
             ]));
@@ -453,7 +453,7 @@ export class Board {
                 !(devicePublic instanceof Uint8Array) || devicePublic.length !== 65 || devicePublic[0] !== 4 ||
                 !(kemCiphertext instanceof Uint8Array) || kemCiphertext.length !== MLKEM768_CT_BYTES ||
                 !(sessionId instanceof Uint8Array) || sessionId.length !== 16) {
-                throw Error("BlueKey 返回了无效的私有通信握手");
+                throw Error("SteadKey 返回了无效的私有通信握手");
             }
             const deviceKey = await crypto.subtle.importKey("raw", devicePublic,
                 { name: "ECDH", namedCurve: "P-256" }, false, []);
@@ -463,8 +463,8 @@ export class Board {
             shared = join(sharedP256, sharedKem);
             clientKemHash = await digest(kem.publicKey);
             kemCtHash = await digest(kemCiphertext);
-            const prefix = bytes.encode("BlueKey-Private-v2");
-            transcript = join(prefix, Uint8Array.of(0, BLUEKEY_PRIVATE_VERSION, 2, this.carrier), clientRandom, deviceRandom,
+            const prefix = bytes.encode("SteadKey-Private-v2");
+            transcript = join(prefix, Uint8Array.of(0, STEADKEY_PRIVATE_VERSION, 2, this.carrier), clientRandom, deviceRandom,
                 clientPublic, devicePublic, clientKemHash, kemCtHash);
             transcriptHash = await digest(transcript);
             salt = await digest(join(prefix, Uint8Array.of(0), bytes.encode("salt"), Uint8Array.of(0),
@@ -485,17 +485,17 @@ export class Board {
             clientFinished = await derive("finished c", 32);
             deviceFinished = await derive("finished d", 32);
             if (sid.some((byte, index) => byte !== sessionId[index])) {
-                throw Error("BlueKey 私有通信会话标识校验失败");
+                throw Error("SteadKey 私有通信会话标识校验失败");
             }
             const clientFinishedKey = await crypto.subtle.importKey("raw", clientFinished,
                 { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
             clientProof = new Uint8Array(await crypto.subtle.sign("HMAC", clientFinishedKey, transcriptHash));
-            const finished = await this.sendPlain(BlueKeyOp.handshake_finish, new Map([
+            const finished = await this.sendPlain(SteadKeyOp.handshake_finish, new Map([
                 ["sessionId", sessionId], ["proof", clientProof],
             ]));
             receivedProof = finished.get("proof");
             if (!(receivedProof instanceof Uint8Array) || receivedProof.length !== 32) {
-                throw Error("BlueKey 返回了无效的握手确认");
+                throw Error("SteadKey 返回了无效的握手确认");
             }
             const deviceFinishedKey = await crypto.subtle.importKey("raw", deviceFinished,
                 { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
@@ -503,15 +503,15 @@ export class Board {
             const finishedSessionId = finished.get("sessionId");
             if (!verified || !(finishedSessionId instanceof Uint8Array) ||
                 finishedSessionId.some((byte, index) => byte !== sessionId[index])) {
-                throw Error("BlueKey 私有通信设备确认失败");
+                throw Error("SteadKey 私有通信设备确认失败");
             }
             if (epoch !== this.privateChannelEpoch || !this.connected) {
-                throw Error("BlueKey 连接已变化，旧连接的私有密钥不能复用");
+                throw Error("SteadKey 连接已变化，旧连接的私有密钥不能复用");
             }
             const txKey = await crypto.subtle.importKey("raw", c2dKey, "AES-GCM", false, ["encrypt"]);
             const rxKey = await crypto.subtle.importKey("raw", d2cKey, "AES-GCM", false, ["decrypt"]);
             if (epoch !== this.privateChannelEpoch || !this.connected) {
-                throw Error("BlueKey 连接已变化，旧连接的私有密钥不能复用");
+                throw Error("SteadKey 连接已变化，旧连接的私有密钥不能复用");
             }
             this.privateSession = {
                 sessionId, txKey, rxKey, txIv: c2dIv, rxIv: d2cIv,
@@ -536,16 +536,16 @@ export class Board {
     }
 
     async ensurePrivateChannel() {
-        if (!this.connected) throw Error(t("BlueKey 连接已断开", "BlueKey connection closed"));
+        if (!this.connected) throw Error(t("SteadKey 连接已断开", "SteadKey connection closed"));
         const session = this.privateSession;
         const renewalMarginMs = 5000;
         const expiredSoon = session && performance.now() >= session.establishedAt +
-            BLUEKEY_PRIVATE_SESSION_MAX_SECONDS * 1000 - renewalMarginMs;
-        const recordLimit = BigInt(BLUEKEY_PRIVATE_MAX_RECORDS_PER_DIRECTION);
+            STEADKEY_PRIVATE_SESSION_MAX_SECONDS * 1000 - renewalMarginMs;
+        const recordLimit = BigInt(STEADKEY_PRIVATE_MAX_RECORDS_PER_DIRECTION);
         const exhausted = session && (session.txSequence + maxMessageRecords > recordLimit ||
             session.rxSequence + maxMessageRecords > recordLimit);
         if (session && !session.needsRekey && !expiredSoon && !exhausted) return;
-        if (this.pending) throw Error("BlueKey 正在处理上一条请求，暂不能更新私有通信密钥");
+        if (this.pending) throw Error("SteadKey 正在处理上一条请求，暂不能更新私有通信密钥");
         if (!this.privateRekey) {
             this.privateRekey = this.openPrivateChannel().finally(() => { this.privateRekey = undefined; });
         }
@@ -554,11 +554,11 @@ export class Board {
 
     async confirm(operation, args, token, label, waiter) {
         if (!(token instanceof Uint8Array) || token.length !== 32 || !(args instanceof Map)) {
-            throw Error("BlueKey 管理确认参数无效");
+            throw Error("SteadKey 管理确认参数无效");
         }
         const identityToken = this.managementIdentityToken;
         if (!(identityToken instanceof Uint8Array) || identityToken.length !== 16) {
-            throw Error(t("请先连接并解锁 BlueKey 管理会话", "Connect and unlock the BlueKey management session first"));
+            throw Error(t("请先连接并解锁 SteadKey 管理会话", "Connect and unlock the SteadKey management session first"));
         }
         const approvedArgs = new Map(args);
         approvedArgs.set(99, token);
@@ -567,9 +567,9 @@ export class Board {
         return await waiter(challenge, label, { identityToken, managementToken: token }, async (id) => {
             if (this.managementIdentityToken !== identityToken || identityToken.length !== 16 ||
                 !sameBytes(this.managementIdentityToken, identityToken)) {
-                throw Error(t("BlueKey 管理会话已变化，请重新发起操作", "BlueKey management session changed. Please retry."));
+                throw Error(t("SteadKey 管理会话已变化，请重新发起操作", "SteadKey management session changed. Please retry."));
             }
-            return await this.send(BlueKeyOp.pin_confirm_continue, new Map([
+            return await this.send(SteadKeyOp.pin_confirm_continue, new Map([
                 ["confirmationId", id], ["identityToken", identityToken], ["managementToken", token],
                 ["approvedOperation", operation], ["approvedArgs", authorizedArgs],
             ]));
@@ -578,15 +578,15 @@ export class Board {
 
     async submitDeviceReset(operation, challenge, confirmationText, operationLabel, managementToken) {
         if (!(challenge instanceof Map) || ![1, 2, 3].includes(operation) || challenge.get(1) !== operation) {
-            throw Error("BlueKey 清除挑战参数无效");
+            throw Error("SteadKey 清除挑战参数无效");
         }
         const token = challenge.get(2);
         const digits = challenge.get(3);
-        if (!(token instanceof Uint8Array) || token.length !== 16) throw Error(t("BlueKey 清除挑战参数无效", "Invalid BlueKey reset challenge parameters"));
+        if (!(token instanceof Uint8Array) || token.length !== 16) throw Error(t("SteadKey 清除挑战参数无效", "Invalid SteadKey reset challenge parameters"));
         if (!deviceResetConfirmationMatches(confirmationText, operationLabel, digits)) {
             throw Error(t("确认文字不匹配", "Confirmation text does not match"));
         }
-        return await this.sendManagement(BlueKeyOp.device_reset_submit,
+        return await this.sendManagement(SteadKeyOp.device_reset_submit,
             fields([2, operation], [3, token], [4, digits], [99, managementToken]));
     }
 
@@ -604,9 +604,9 @@ export class Board {
         const total = frame.getUint16(5);
         const offset = frame.getUint16(7);
         const length = frame.byteLength - 9;
-        if (kind !== 3 || !length || !total || total > BLUEKEY_PRIVATE_MAX_RECORD_BYTES ||
+        if (kind !== 3 || !length || !total || total > STEADKEY_PRIVATE_MAX_RECORD_BYTES ||
             offset !== pending.offset || offset + length > total || (pending.data && pending.data.length !== total)) {
-            pending.finish(undefined, Error("BlueKey 响应帧无效"));
+            pending.finish(undefined, Error("SteadKey 响应帧无效"));
             return;
         }
         pending.data ??= new Uint8Array(total);
@@ -621,11 +621,11 @@ export class Board {
     }
 
     async sendPlain(operation, args) {
-        if (![BlueKeyOp.device_hello, BlueKeyOp.handshake_begin, BlueKeyOp.handshake_finish].includes(operation)) {
-            throw Error("只有握手操作可使用未加密的 BlueKey 私有通信");
+        if (![SteadKeyOp.device_hello, SteadKeyOp.handshake_begin, SteadKeyOp.handshake_finish].includes(operation)) {
+            throw Error("只有握手操作可使用未加密的 SteadKey 私有通信");
         }
         const request = encode(new Map([
-            ["version", BLUEKEY_PRIVATE_VERSION], ["operation", operation], ["args", args],
+            ["version", STEADKEY_PRIVATE_VERSION], ["operation", operation], ["args", args],
         ]));
         const messageId = crypto.getRandomValues(new Uint32Array(1))[0] || 1;
         const records = await sealRecords(operation, request, messageId);
@@ -640,8 +640,8 @@ export class Board {
             body?.fill(0);
             receiver.clear();
         }
-        if (!(response instanceof Map) || response.get("version") !== BLUEKEY_PRIVATE_VERSION) {
-            throw Error("BlueKey 返回了无效的私有通信握手响应");
+        if (!(response instanceof Map) || response.get("version") !== STEADKEY_PRIVATE_VERSION) {
+            throw Error("SteadKey 返回了无效的私有通信握手响应");
         }
         const status = response.get("status");
         throwPrivateStatus(status, { stage: "handshake" });
@@ -650,9 +650,9 @@ export class Board {
 
     async sealPrivate(operation, value, requestId) {
         const session = this.privateSession;
-        if (!session) throw Error("BlueKey 私有通信会话尚未建立");
+        if (!session) throw Error("SteadKey 私有通信会话尚未建立");
         const messageId = Number(session.txSequence) + 1;
-        const body = encode(new Map([["version", BLUEKEY_PRIVATE_VERSION], ["requestId", requestId], ["args", value]]));
+        const body = encode(new Map([["version", STEADKEY_PRIVATE_VERSION], ["requestId", requestId], ["args", value]]));
         try {
             return { messageId, records: await sealRecords(operation, body, messageId, session) };
         } finally {
@@ -665,20 +665,20 @@ export class Board {
         try {
             envelope = decode(body);
         } catch (cause) {
-            throw new BlueKeyError("BlueKey 私有通信响应无效", { kind: "protocol", domain: "management", cause });
+            throw new SteadKeyError("SteadKey 私有通信响应无效", { kind: "protocol", domain: "management", cause });
         }
         let responseId;
         try {
             responseId = envelope instanceof Map ? BigInt(envelope.get("requestId") ?? 0) : 0n;
         } catch (cause) {
-            throw new BlueKeyError("BlueKey 私有通信响应关联失败", { kind: "protocol", domain: "management", cause });
+            throw new SteadKeyError("SteadKey 私有通信响应关联失败", { kind: "protocol", domain: "management", cause });
         }
-        if (!(envelope instanceof Map) || envelope.get("version") !== BLUEKEY_PRIVATE_VERSION || responseId !== requestId) {
-            throw new BlueKeyError("BlueKey 私有通信响应关联失败", { kind: "protocol", domain: "management" });
+        if (!(envelope instanceof Map) || envelope.get("version") !== STEADKEY_PRIVATE_VERSION || responseId !== requestId) {
+            throw new SteadKeyError("SteadKey 私有通信响应关联失败", { kind: "protocol", domain: "management" });
         }
         const status = envelope.get("status");
         if (status === "ok" && envelope.has("errorContext")) {
-            throw new BlueKeyError("BlueKey 成功响应包含了无效的错误上下文", { kind: "protocol", domain: "management" });
+            throw new SteadKeyError("SteadKey 成功响应包含了无效的错误上下文", { kind: "protocol", domain: "management" });
         }
         throwPrivateStatus(status, { errorContext: envelope.get("errorContext") });
         return envelope.get("result");
@@ -695,20 +695,20 @@ export class Board {
     }
 
     async writeRecord(id, data) {
-        if (!data.length || data.length > BLUEKEY_PRIVATE_MAX_RECORD_BYTES) throw Error("BlueKey 记录长度无效");
+        if (!data.length || data.length > STEADKEY_PRIVATE_MAX_RECORD_BYTES) throw Error("SteadKey 记录长度无效");
         for (let offset = 0; offset < data.length; offset += this.chunk) {
             const body = data.subarray(offset, offset + this.chunk);
-            const frame = new Uint8Array(BLUEKEY_PRIVATE_FRAME_HEADER_BYTES + body.length);
+            const frame = new Uint8Array(STEADKEY_PRIVATE_FRAME_HEADER_BYTES + body.length);
             const header = new DataView(frame.buffer);
             header.setUint8(0, 1);
             header.setUint32(1, id);
             header.setUint16(5, data.length);
             header.setUint16(7, offset);
-            frame.set(body, BLUEKEY_PRIVATE_FRAME_HEADER_BYTES);
+            frame.set(body, STEADKEY_PRIVATE_FRAME_HEADER_BYTES);
             try {
                 await this.writeFrame(frame, offset + body.length === data.length);
             } catch (error) {
-                error.bluekeyMayHaveBeenDelivered = offset + body.length === data.length;
+                error.steadkeyMayHaveBeenDelivered = offset + body.length === data.length;
                 throw error;
             } finally {
                 frame.fill(0);
@@ -717,7 +717,7 @@ export class Board {
     }
 
     async exchange(data, receive) {
-        if (this.pending || !this.connected) throw Error(t("BlueKey 忙碌或连接已断开", "BlueKey is busy or disconnected"));
+        if (this.pending || !this.connected) throw Error(t("SteadKey 忙碌或连接已断开", "SteadKey is busy or disconnected"));
         const id = crypto.getRandomValues(new Uint32Array(1))[0] || 1;
         let pending;
         const reply = new Promise((resolve, reject) => {
@@ -733,18 +733,18 @@ export class Board {
             const keepAlive = () => {
                 clearTimeout(timer);
                 timer = setTimeout(() => {
-                    const error = Error(t("BlueKey 响应超时", "BlueKey response timed out"));
+                    const error = Error(t("SteadKey 响应超时", "SteadKey response timed out"));
                     error.name = "TimeoutError";
-                    error.bluekeyReceivedRecords = records > 0;
+                    error.steadkeyReceivedRecords = records > 0;
                     finish(undefined, error);
-                }, Math.min(records ? BlueKeyFragments.idleTimeoutMs : 38000, responseDeadline - performance.now()));
+                }, Math.min(records ? SteadKeyFragments.idleTimeoutMs : 38000, responseDeadline - performance.now()));
             };
             pending = { id, offset: 0, keepAlive, finish, accept: (record) => {
                 records++;
-                if (records === 1) responseDeadline = performance.now() + BlueKeyFragments.messageTimeoutMs;
-                if (records > BlueKeyFragments.maxFragments) {
+                if (records === 1) responseDeadline = performance.now() + SteadKeyFragments.messageTimeoutMs;
+                if (records > SteadKeyFragments.maxFragments) {
                     record.fill(0);
-                    finish(undefined, Error("BlueKey 响应记录过多"));
+                    finish(undefined, Error("SteadKey 响应记录过多"));
                     return;
                 }
                 keepAlive();
@@ -773,7 +773,7 @@ export class Board {
             written = true;
             return await reply;
         } catch (error) {
-            if (written) error.bluekeyMayHaveBeenDelivered = true;
+            if (written) error.steadkeyMayHaveBeenDelivered = true;
             pending.finish(undefined, error);
             throw error;
         }
@@ -792,15 +792,15 @@ export class Board {
     }
 
     async sendNow(operation, value = new Map(), ignoreMissing = false, boundEpoch) {
-        if (typeof operation !== "string") throw Error("BlueKey 私有命令必须使用文本操作名");
+        if (typeof operation !== "string") throw Error("SteadKey 私有命令必须使用文本操作名");
         try {
             await this.ensurePrivateChannel();
         } catch (error) {
             throw classifyTransportFailure(error);
         }
         if (boundEpoch !== undefined && boundEpoch !== (this.privateChannelEpoch ?? 0)) {
-            throw new BlueKeyError(t("管理会话已更新。请重新打开管理窗口并解锁。", "Management session was replaced. Reopen the management window and unlock."), {
-                kind: "protocol", code: BLUEKEY_STATUS_CODE.pinRequired, source: "client",
+            throw new SteadKeyError(t("管理会话已更新。请重新打开管理窗口并解锁。", "Management session was replaced. Reopen the management window and unlock."), {
+                kind: "protocol", code: STEADKEY_STATUS_CODE.pinRequired, source: "client",
             });
         }
         const requestIdBytes = crypto.getRandomValues(new Uint8Array(8));
@@ -810,7 +810,7 @@ export class Board {
         requestIdBytes.fill(0);
         let request, receiver;
         let response;
-        const operationMayMutate = BlueKeyOperationContract[operation]?.outcomeMayBeUnknownOnTransportFailure === true;
+        const operationMayMutate = SteadKeyOperationContract[operation]?.outcomeMayBeUnknownOnTransportFailure === true;
         let possibleDelivery = false;
         try {
             request = await this.sealPrivate(operation, value, requestId);
@@ -823,8 +823,8 @@ export class Board {
             try {
                 response = await this.exchange(last, record => receiver.open(record));
             } catch (firstError) {
-                possibleDelivery ||= firstError.bluekeyMayHaveBeenDelivered === true;
-                if (firstError.name !== "TimeoutError" || firstError.bluekeyReceivedRecords ||
+                possibleDelivery ||= firstError.steadkeyMayHaveBeenDelivered === true;
+                if (firstError.name !== "TimeoutError" || firstError.steadkeyReceivedRecords ||
                     !this.connected) throw firstError;
                 response = await this.exchange(last, record => receiver.open(record));
             }
@@ -834,7 +834,7 @@ export class Board {
             const failure = classifyTransportFailure(error, {
                 outcomeUnknown: possibleDelivery && operationMayMutate && !error?.definitiveStatus,
             });
-            if (ignoreMissing && failure.code === BLUEKEY_STATUS_CODE.notFound) return null;
+            if (ignoreMissing && failure.code === STEADKEY_STATUS_CODE.notFound) return null;
             if (this.privateSession && !failure.definitiveStatus) this.privateSession.needsRekey = true;
             throw failure;
         } finally {
@@ -849,7 +849,7 @@ const zero = new Uint8Array(16);
 const digest = async (value) => new Uint8Array(await crypto.subtle.digest("SHA-256", value));
 
 async function agreement(board) {
-    const peer = (await board.send(BlueKeyOp.pin_getagreement, new Map())).get(1);
+    const peer = (await board.send(SteadKeyOp.pin_getagreement, new Map())).get(1);
     const local = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
     const publicKey = await crypto.subtle.importKey("raw", join(Uint8Array.of(4), peer.get(-2), peer.get(-3)),
         { name: "ECDH", namedCurve: "P-256" }, false, []);
@@ -871,9 +871,9 @@ async function decryptToken(hmac, data, sessionId, identityToken) {
     if (!(data instanceof Uint8Array) || data.length !== 60 ||
         !(sessionId instanceof Uint8Array) || sessionId.length !== 16 ||
         !(identityToken instanceof Uint8Array) || identityToken.length !== 16) {
-        throw Error(t("BlueKey返回了无效的管理令牌", "BlueKey returned an invalid management token"));
+        throw Error(t("SteadKey返回了无效的管理令牌", "SteadKey returned an invalid management token"));
     }
-    const label = bytes.encode("BlueKey management token wrap v1");
+    const label = bytes.encode("SteadKey management token wrap v1");
     const rawWrapKey = new Uint8Array(await crypto.subtle.sign("HMAC", hmac, label));
     try {
         const wrapKey = await crypto.subtle.importKey("raw", rawWrapKey, "AES-GCM", false, ["decrypt"]);
@@ -905,23 +905,23 @@ export async function unlock(board, pin, waiter) {
     input.fill(0);
     const checkIdentity = () => {
         if (board.managementIdentityToken !== identityToken)
-            throw Error(t("BlueKey 管理会话已变化，请重新登录", "BlueKey management session changed. Please sign in again."));
+            throw Error(t("SteadKey 管理会话已变化，请重新登录", "SteadKey management session changed. Please sign in again."));
     };
     let encrypted, token;
     try {
         encrypted = await encrypt(aes, hash.subarray(0, 16));
         checkIdentity();
         if (board.pinEntry !== pinEntry) throw Error(t("PIN 输入请求已失效，请重新打开 PIN 输入界面", "PIN entry request expired. Please reopen the PIN prompt."));
-        const challenge = await board.send(BlueKeyOp.pin_login, fields([1, 1], [2, 5], [3, cose],
+        const challenge = await board.send(SteadKeyOp.pin_login, fields([1, 1], [2, 5], [3, cose],
             [6, encrypted], [97, identityToken], [98, pinEntry]));
         checkIdentity();
         if (board.pinEntry !== pinEntry) throw Error(t("PIN 输入请求已失效，请重新打开 PIN 输入界面", "PIN entry request expired. Please reopen the PIN prompt."));
         board.clearPinEntry();
         const result = await waiter(challenge, t("登录管理", "Sign in to management"), { identityToken },
-            id => board.send(BlueKeyOp.pin_confirm_login, pinConfirmationArguments(14, id, identityToken)));
+            id => board.send(SteadKeyOp.pin_confirm_login, pinConfirmationArguments(14, id, identityToken)));
         checkIdentity();
         token = await decryptToken(hmac, result.get(2), board.privateSession?.sessionId, identityToken);
-        const transport = new Uint8Array(await crypto.subtle.sign("HMAC", hmac, bytes.encode("BlueKey backup transport v1")));
+        const transport = new Uint8Array(await crypto.subtle.sign("HMAC", hmac, bytes.encode("SteadKey backup transport v1")));
         try {
             const backupKey = await crypto.subtle.importKey("raw", transport, "AES-GCM", false, ["encrypt"]);
             checkIdentity();
@@ -959,7 +959,7 @@ export async function setPIN(board, pin) {
         if (board.managementIdentityToken !== identityToken || board.pinEntry !== pinEntry) {
             throw Error(t("PIN 输入请求已失效，请重新打开 PIN 输入界面", "PIN entry request expired. Please reopen the PIN prompt."));
         }
-        await board.send(BlueKeyOp.pin_set, fields([1, 1], [2, 3], [3, cose], [4, proof],
+        await board.send(SteadKeyOp.pin_set, fields([1, 1], [2, 3], [3, cose], [4, proof],
             [5, encrypted], [97, identityToken], [98, pinEntry]));
     } finally {
         padded.fill(0);
@@ -970,7 +970,7 @@ export async function setPIN(board, pin) {
 }
 
 export async function isPINConfigured(board) {
-    const response = await board.send(BlueKeyOp.ctap_forward, new Map([["request", Uint8Array.of(0x04)]]));
+    const response = await board.send(SteadKeyOp.ctap_forward, new Map([["request", Uint8Array.of(0x04)]]));
     if (!(response instanceof Uint8Array) || !response.length || response[0] !== 0) return undefined;
     const info = decode(response.subarray(1));
     const options = info instanceof Map ? info.get(4) : undefined;
@@ -991,7 +991,7 @@ export async function changePIN(board, token, oldPin, newPin, waiter) {
         const oldCipher = await encrypt(aes, hash.subarray(0, 16));
         const newCipher = await encrypt(aes, padded);
         const proof = new Uint8Array(await crypto.subtle.sign("HMAC", hmac, join(newCipher, oldCipher))).slice(0, 16);
-        await board.confirm(BlueKeyOp.pin_change,
+        await board.confirm(SteadKeyOp.pin_change,
             fields([1, 1], [2, 4], [3, cose], [4, proof], [5, newCipher], [6, oldCipher], [99, token]),
             token, t("更改 PIN", "Change PIN"), waiter);
     } finally {

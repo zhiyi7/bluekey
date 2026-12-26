@@ -1,6 +1,6 @@
 # ESP32 Flash 布局
 
-S3 的用户记录和 BlueKey 设置加密后存入 LittleFS Vault（分区名 `vault`，类型 `data`，子类型 `littlefs`）。独立的系统 `nvs` 分区保留给 ESP-IDF 系统数据，例如射频校准和 NimBLE 配对，不存 Vault 记录。
+S3 的用户记录和 SteadKey 设置加密后存入 LittleFS Vault（分区名 `vault`，类型 `data`，子类型 `littlefs`）。独立的系统 `nvs` 分区保留给 ESP-IDF 系统数据，例如射频校准和 NimBLE 配对，不存 Vault 记录。
 
 ## 4 MiB ESP32-S3
 

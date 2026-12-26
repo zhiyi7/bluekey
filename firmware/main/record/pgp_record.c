@@ -1,5 +1,5 @@
 #include "common/byte_order.h"
-#include "bluekey_record_namespace.h"
+#include "steadkey_record_namespace.h"
 #include "pgp_record.h"
 #include "record_utils.h"
 #include "hal/vault_storage_private.h"
@@ -18,7 +18,7 @@ enum {
     WIRE_SIZE_V2 = HEADER + 3 * ROLE_SIZE_V2 + TAIL_SIZE,
     WIRE_MAX = WIRE_SIZE_V2 + V4_EXTRA + 1 + PGP_KDF_MAX + 3 * (CARD_KEY_MAX - 32),
 };
-static const char path[] = BLUEKEY_RECORD_NS_STATE "/pgp_state";
+static const char path[] = STEADKEY_RECORD_NS_STATE "/pgp_state";
 
 static bool valid_role(const pgp_key_role_state *slot, bool decryption)
 {
@@ -98,11 +98,11 @@ static bool read_field(const uint8_t **p, uint8_t *value, uint8_t *length, size_
     return true;
 }
 
-bluekey_result pgp_state_upsert(const pgp_storage_state *row)
+steadkey_result pgp_state_upsert(const pgp_storage_state *row)
 {
     if (!row || !valid_roles(row) || row->pw1_length > sizeof(row->pw1) || row->pw3_length > sizeof(row->pw3) ||
         row->reset_code_length > sizeof(row->reset_code) || row->name_length > sizeof(row->name) ||
-        row->language_length > sizeof(row->language) || row->kdf_length > sizeof(row->kdf)) return BLUEKEY_ERR_INVALID_ARGUMENT;
+        row->language_length > sizeof(row->language) || row->kdf_length > sizeof(row->kdf)) return STEADKEY_ERR_INVALID_ARGUMENT;
     /* Keep v2/v3 readable by older firmware until a long field is actually used. */
     const bool v4 = row->url_length > LEGACY_URL || row->login_length > LEGACY_LOGIN;
     const bool wide = v4 || row->kdf_length || role_width(&row->signature) > 32 ||
@@ -112,14 +112,14 @@ bluekey_result pgp_state_upsert(const pgp_storage_state *row)
     const size_t size = HEADER + 3 * 27 + role_width(&row->signature) + role_width(&row->decryption) +
         role_width(&row->authentication) + TAIL_SIZE + (v4 ? V4_EXTRA : 0) + (wide ? 1 + sizeof(row->kdf) : 0);
     uint8_t *wire = calloc(1, size);
-    if (!wire) return BLUEKEY_ERR_NO_MEMORY;
+    if (!wire) return STEADKEY_ERR_NO_MEMORY;
     wire[0] = v4 ? 4 : wide ? 3 : 2;
     wire[1] = row->terminated | (row->pw1_valid_once << 1);
     wire[2] = row->pw1_retries;
     wire[3] = row->pw3_retries;
     wire[4] = row->reset_code_retries;
     wire[5] = row->sex;
-    bluekey_write_be32(wire + 6, row->signatures);
+    steadkey_write_be32(wire + 6, row->signatures);
     uint8_t *p = pack_role(wire + HEADER, &row->signature);
     p = pack_role(p, &row->decryption);
     p = pack_role(p, &row->authentication);
@@ -132,28 +132,28 @@ bluekey_result pgp_state_upsert(const pgp_storage_state *row)
     write_field(&p, row->login, row->login_length, v4 ? sizeof(row->login) : LEGACY_LOGIN);
     if (wide) write_field(&p, row->kdf, row->kdf_length, sizeof(row->kdf));
     vault_item_key key = {0};
-    bluekey_result rc = record_prepare_root_key(BK_SCOPE_OPENPGP, NULL, &key);
-    if (rc == BLUEKEY_OK) rc = vault_write_item(path, &key, wire, p - wire);
+    steadkey_result rc = record_prepare_root_key(BK_SCOPE_OPENPGP, NULL, &key);
+    if (rc == STEADKEY_OK) rc = vault_write_item(path, &key, wire, p - wire);
     mbedtls_platform_zeroize(&key, sizeof(key));
     mbedtls_platform_zeroize(wire, size);
     free(wire);
     return rc;
 }
 
-bluekey_result pgp_state_find_unique(pgp_storage_state *out)
+steadkey_result pgp_state_find_unique(pgp_storage_state *out)
 {
-    if (!out) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (!out) return STEADKEY_ERR_INVALID_ARGUMENT;
     uint8_t *wire = malloc(WIRE_MAX);
-    if (!wire) return BLUEKEY_ERR_NO_MEMORY;
+    if (!wire) return STEADKEY_ERR_NO_MEMORY;
     size_t length = 0;
     vault_item_key key = {0};
-    bluekey_result rc = record_prepare_root_key(BK_SCOPE_OPENPGP, NULL, &key);
-    if (rc == BLUEKEY_OK) {
+    steadkey_result rc = record_prepare_root_key(BK_SCOPE_OPENPGP, NULL, &key);
+    if (rc == STEADKEY_OK) {
         rc = vault_read_item_limited(path, &key, wire, WIRE_MAX, WIRE_MAX, &length);
-        if (rc == BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND) rc = BLUEKEY_ERR_OPENPGP_STATE_NOT_FOUND;
+        if (rc == STEADKEY_ERR_VAULT_ITEM_NOT_FOUND) rc = STEADKEY_ERR_OPENPGP_STATE_NOT_FOUND;
     }
     mbedtls_platform_zeroize(&key, sizeof(key));
-    if (rc == BLUEKEY_OK) {
+    if (rc == STEADKEY_OK) {
         memset(out, 0, sizeof(*out));
         const bool v1 = length == WIRE_SIZE_V1 && wire[0] == 1;
         const bool v2 = length == WIRE_SIZE_V2 && wire[0] == 2;
@@ -182,12 +182,12 @@ bluekey_result pgp_state_find_unique(pgp_storage_state *out)
             !read_field(&p, out->login, &out->login_length, v4 ? sizeof(out->login) : LEGACY_LOGIN) ||
             ((v3 || v4) && !read_field(&p, out->kdf, &out->kdf_length, sizeof(out->kdf)))) {
             mbedtls_platform_zeroize(out, sizeof(*out));
-            rc = BLUEKEY_ERR_RECORD_FORMAT_INVALID;
+            rc = STEADKEY_ERR_RECORD_FORMAT_INVALID;
         } else {
             out->terminated = (wire[1] & 1u) != 0;
             out->pw1_valid_once = (wire[1] & 2u) != 0;
             out->pw1_retries = wire[2]; out->pw3_retries = wire[3]; out->reset_code_retries = wire[4];
-            out->sex = wire[5]; out->signatures = bluekey_read_be32(wire + 6);
+            out->sex = wire[5]; out->signatures = steadkey_read_be32(wire + 6);
         }
     }
     mbedtls_platform_zeroize(wire, WIRE_MAX);
@@ -195,8 +195,8 @@ bluekey_result pgp_state_find_unique(pgp_storage_state *out)
     return rc;
 }
 
-bluekey_result pgp_state_delete(void)
+steadkey_result pgp_state_delete(void)
 {
-    const bluekey_result rc = vault_delete_item(path);
-    return rc == BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND ? BLUEKEY_ERR_OPENPGP_STATE_NOT_FOUND : rc;
+    const steadkey_result rc = vault_delete_item(path);
+    return rc == STEADKEY_ERR_VAULT_ITEM_NOT_FOUND ? STEADKEY_ERR_OPENPGP_STATE_NOT_FOUND : rc;
 }

@@ -1,7 +1,7 @@
 import { hexBytes } from "./byte-format.mjs";
 import { UsbBoard } from "./usb.js";
 import { Board, bytes, text, fields, join, pinBytes, pinConfirmationArguments, unlock, setPIN, changePIN, isPINConfigured } from "./transport.js";
-import { BLUEKEY_STATUS_CODE, BlueKeyOp, BlueKeyBusinessOperation, BlueKeyPinOperation } from "./bluekey_protocol.generated.js";
+import { STEADKEY_STATUS_CODE, SteadKeyOp, SteadKeyBusinessOperation, SteadKeyPinOperation } from "./steadkey_protocol.generated.js";
 import { BoardKeyPrompt } from "./board-prompt.js";
 import { ItemClient, ItemManager } from "./items.js";
 import {
@@ -135,7 +135,7 @@ const itemClient = new ItemClient({
     getBoard: () => board,
     getToken: () => token,
     confirmOperation: (operation, args, label, isActive) => {
-        if (!board || !token) throw Error(t("请先连接并解锁 BlueKey", "Connect and unlock BlueKey first"));
+        if (!board || !token) throw Error(t("请先连接并解锁 SteadKey", "Connect and unlock SteadKey first"));
         const current = board;
         const session = token;
         return current.confirm(operation, args, session, label, (challenge, action, owner, proceed) =>
@@ -280,7 +280,7 @@ function setDevice(label, state) {
 }
 
 function connectedDeviceName() {
-    return (deviceName || "BlueKey") + (board instanceof UsbBoard ? " · USB" : t(" · 蓝牙", " · BLE"));
+    return (deviceName || "SteadKey") + (board instanceof UsbBoard ? " · USB" : t(" · 蓝牙", " · BLE"));
 }
 
 function deviceStatusLabel() {
@@ -303,8 +303,8 @@ function render() {
         ? t("本机管理台", "Local Manager")
         : t("硬件安全密钥", "Hardware Security Key");
     document.title = connected
-        ? t("BlueKey 管理", "BlueKey Manager")
-        : t("BlueKey · 硬件安全密钥", "BlueKey · Hardware Security Key");
+        ? t("SteadKey 管理", "SteadKey Manager")
+        : t("SteadKey · 硬件安全密钥", "SteadKey · Hardware Security Key");
     setDevice(deviceStatusLabel(), connected ? (unlocked ? "online" : "locked") : deviceState);
     const firstSetup = board?.vaultPhase === 3;
     const unavailable = board?.vaultPhase === 4;
@@ -324,8 +324,8 @@ function render() {
             : t("输入设备 PIN", "Enter device PIN");
     $("#pin-description").textContent = firstSetup
         ? t(
-            "这台 BlueKey 还没有 PIN。请设置一个新的设备 PIN，输入两次并记住它。",
-            "This BlueKey does not have a PIN yet. Create a new PIN, enter it twice, and remember it."
+            "这台 SteadKey 还没有 PIN。请设置一个新的设备 PIN，输入两次并记住它。",
+            "This SteadKey does not have a PIN yet. Create a new PIN, enter it twice, and remember it."
         )
         : unavailable
             ? t(
@@ -333,8 +333,8 @@ function render() {
                 "The device could not open credential storage. Existing data is preserved; check the boot logs."
             )
             : t(
-                "解锁这次管理会话。PIN 只在这台电脑和 BlueKey 之间使用。",
-                "Unlock this management session. Your PIN is used only between this computer and BlueKey."
+                "解锁这次管理会话。PIN 只在这台电脑和 SteadKey 之间使用。",
+                "Unlock this management session. Your PIN is used only between this computer and SteadKey."
             );
     if (connected) $("#lock-device-name").textContent = connectedDeviceName();
 }
@@ -425,15 +425,15 @@ function submit(selector, action) {
 
 function manage(operation, args = [], ignoreMissing = false) {
     if (!board || !token) throw Error(t("请先连接并解锁", "Connect and unlock first"));
-    const name = BlueKeyBusinessOperation[operation];
-    if (!name) throw Error(t("未定义的 BlueKey 管理操作", "Undefined BlueKey management operation"));
+    const name = SteadKeyBusinessOperation[operation];
+    if (!name) throw Error(t("未定义的 SteadKey 管理操作", "Undefined SteadKey management operation"));
     return board.sendManagement(name, fields([1, operation], [99, token], ...args), ignoreMissing);
 }
 
 function confirmManage(operation, args, label, isActive) {
     if (!board || !token) throw Error(t("请先连接并解锁", "Connect and unlock first"));
-    const name = BlueKeyBusinessOperation[operation];
-    if (!name) throw Error(t("未定义的 BlueKey 管理操作", "Undefined BlueKey management operation"));
+    const name = SteadKeyBusinessOperation[operation];
+    if (!name) throw Error(t("未定义的 SteadKey 管理操作", "Undefined SteadKey management operation"));
     return board.confirm(name, fields([1, operation], [99, token], ...args),
         token, label, (challenge, action, session, proceed) =>
             waitForBoardConfirmation(challenge, action, session, proceed, isActive));
@@ -478,7 +478,7 @@ async function waitForBoardConfirmation(challenge, label, session, proceed, isAc
         remaining < 1 || remaining > 90000) {
         throw Error(t("设备返回了无效的按键确认请求", "Device returned an invalid button confirmation request"));
     }
-    const control = operation => current.send(BlueKeyPinOperation[operation],
+    const control = operation => current.send(SteadKeyPinOperation[operation],
         pinConfirmationArguments(operation, id, identityToken, managementToken));
     const waiting = { cancelled: false };
     confirmation = waiting;
@@ -1022,7 +1022,7 @@ click("#export-settings", async () => {
     const capabilities = decodeBoardCapabilities(data.get(18));
     const sequences = capabilities && decodeLightTimings(data.get(9), capabilities.mask);
     const configuration = {
-        model: "BlueKey", version: 4, name: data.get(1),
+        model: "SteadKey", version: 4, name: data.get(1),
         clickMs: data.get(6), keyMs: data.get(7),
         confirmPin: validConfirmPin(capabilities, data.get(16)) ? data.get(16) : undefined,
         pinCacheSeconds: data.get(pinCacheKey),
@@ -1031,7 +1031,7 @@ click("#export-settings", async () => {
     const url = URL.createObjectURL(new Blob([JSON.stringify(configuration, null, 2)], { type: "application/json" }));
     const link = document.createElement("a");
     link.href = url;
-    link.download = "BlueKey-config.json";
+    link.download = "SteadKey-config.json";
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     status(t("配置已导出", "Configuration exported"));
@@ -1107,14 +1107,14 @@ function pinPrompt(current) {
         return t("请两次输入新 PIN，核对后确认首次设置。",
             "Enter your new PIN twice to confirm first-time setup.");
     }
-    return t("输入 BlueKey 上的 PIN，然后短按设备键确认登录",
-        "Enter your BlueKey PIN, then short-press the device button to sign in.");
+    return t("输入 SteadKey 上的 PIN，然后短按设备键确认登录",
+        "Enter your SteadKey PIN, then short-press the device button to sign in.");
 }
 
 async function showPinEntry(current) {
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     if (current !== board || document.hidden) throw Error(t("请在当前页面打开 PIN 输入界面", "Open the PIN prompt in the active tab"));
-    const entry = await current.send(BlueKeyOp.pin_openentry, new Map());
+    const entry = await current.send(SteadKeyOp.pin_openentry, new Map());
     const confirmationId = entry instanceof Map ? entry.get(90) : undefined;
     const remaining = entry instanceof Map ? entry.get(91) : undefined;
     const identityToken = entry instanceof Map ? entry.get(93) : undefined;
@@ -1213,7 +1213,7 @@ async function connectDevice(usb) {
             chooseDevice = false;
         }
         board = current;
-        deviceName = name || "BlueKey";
+        deviceName = name || "SteadKey";
         $("#bind").closest(".card").hidden = usb;
         locked();
         if (current.vaultPhase !== 4) {
@@ -1233,12 +1233,12 @@ async function connectDevice(usb) {
         if (current === board) disconnected();
         else setDevice(t("尚未连接", "Not connected"), "offline");
         if (usb && error.name === "NotFoundError") {
-            throw Error(t("未选择设备。请用数据线连接，五击 BOOT 后选择 BlueKey Management。", "No device selected. Connect a data cable, press BOOT five times, then select BlueKey Management."));
+            throw Error(t("未选择设备。请用数据线连接，五击 BOOT 后选择 SteadKey Management。", "No device selected. Connect a data cable, press BOOT five times, then select SteadKey Management."));
         }
         if (error.name === "NotFoundError") {
             throw Error(t(
-                "没有选到 BlueKey。请快速五击 BOOT，指示灯闪烁时再选择蓝牙连接。",
-                "No BlueKey selected. Press BOOT 5 times quickly and select Bluetooth while the LED blinks."
+                "没有选到 SteadKey。请快速五击 BOOT，指示灯闪烁时再选择蓝牙连接。",
+                "No SteadKey selected. Press BOOT 5 times quickly and select Bluetooth while the LED blinks."
             ));
         }
         if (current.device) {
@@ -1271,7 +1271,7 @@ click("#disconnect", async () => {
     const current = board;
     if (current?.pinEntry && !token && current.managementIdentityToken instanceof Uint8Array &&
         current.managementIdentityToken.length === 16) {
-        await current.send(BlueKeyOp.pin_confirm_cancel,
+        await current.send(SteadKeyOp.pin_confirm_cancel,
             pinConfirmationArguments(12, current.pinEntry, current.managementIdentityToken)).catch(() => {});
     } else if (token) {
         await manage(16).catch(() => {});
@@ -1299,7 +1299,7 @@ async function unlockManagement(current, pin, firstSetup = false) {
         throw error;
     }
     render();
-    const phase = (await board.sendPlain(BlueKeyOp.device_hello, new Map())).get(3);
+    const phase = (await board.sendPlain(SteadKeyOp.device_hello, new Map())).get(3);
     board.vaultPhase = phase;
     if (phase === 1 || phase === 2) {
         const info = await manage(20);
@@ -1350,8 +1350,8 @@ submit("#setup-pin", async (form) => {
     pinBytes(pin).fill(0);
     if (!(await ask(
         t("确认首次设置设备 PIN", "Confirm new device PIN"),
-        t("这将成为这台 BlueKey 的新设备 PIN。以后解锁需要它，请确认你已核对并记住。",
-            "This will become your BlueKey’s PIN. You will need it to unlock the device — make sure you remember it."),
+        t("这将成为这台 SteadKey 的新设备 PIN。以后解锁需要它，请确认你已核对并记住。",
+            "This will become your SteadKey’s PIN. You will need it to unlock the device — make sure you remember it."),
         t("我已记住，设置新 PIN", "I remember it, set PIN")
     ))) return;
     await ensurePINEntry(current);
@@ -1360,7 +1360,7 @@ submit("#setup-pin", async (form) => {
         await setPIN(current, pin);
     } catch (error) {
         if (current === board && current.connected) {
-        const info = await current.sendPlain(BlueKeyOp.device_hello, new Map()).catch(() => null);
+        const info = await current.sendPlain(SteadKeyOp.device_hello, new Map()).catch(() => null);
             if (info?.get(3) !== undefined) {
                 current.vaultPhase = info.get(3);
                 locked();
@@ -1477,7 +1477,7 @@ submit("#change", async (form) => {
             }));
     } catch (error) {
         if (error.code === 0xe1 && current === board) {
-            current.vaultPhase = (await current.sendPlain(BlueKeyOp.device_hello, new Map())).get(3);
+            current.vaultPhase = (await current.sendPlain(SteadKeyOp.device_hello, new Map())).get(3);
             locked();
         }
         throw error;
@@ -2147,7 +2147,7 @@ submit("#new-totp", async (form) => {
         await manage(5, [[2, label], [4, algorithm], [5, digits], [6, period], [8, issuer], [9, touch],
             ...(seed ? [[3, seed]] : []), ...(slot === null ? [] : [[7, slot]]), ...extra]);
     } catch (error) {
-        if (error.code === BLUEKEY_STATUS_CODE.conflict) throw Error(t("已有同名验证码。请修改标题或发行者，再保存。", "A TOTP entry with this name already exists. Change the label or issuer."));
+        if (error.code === STEADKEY_STATUS_CODE.conflict) throw Error(t("已有同名验证码。请修改标题或发行者，再保存。", "A TOTP entry with this name already exists. Change the label or issuer."));
         throw error;
     } finally {
         seed?.fill(0);
@@ -2420,7 +2420,7 @@ click("#bind", async () => {
 
 /* ---------- backup ---------- */
 
-const backupHeaderLength = 36;
+const backupHeaderLength = 37;
 const backupTagLength = 16;
 const backupFrameMax = 3 + 540 + backupTagLength;
 const backupIterations = 600_000;
@@ -2456,7 +2456,7 @@ async function backupEntropy(wrapped, salt) {
     new DataView(sequence.buffer).setUint32(0, ++board.backupEntropySequence);
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const input = crypto.getRandomValues(new Uint8Array(32));
-    const additionalData = join(bytes.encode("BlueKey DRBG backup v1"), sequence, wrapped.subarray(0, 12), salt, token);
+    const additionalData = join(bytes.encode("SteadKey DRBG backup v1"), sequence, wrapped.subarray(0, 12), salt, token);
     try {
         const sealed = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData }, board.backupTransportKey, input);
         return join(sequence, iv, new Uint8Array(sealed));
@@ -2468,8 +2468,8 @@ async function backupEntropy(wrapped, salt) {
 
 function backupFrames(file) {
     if (file.length < backupHeaderLength + 2 * backupTagLength + 2 || file.length > backupFileMaxBytes ||
-        text.decode(file.subarray(0, 7)) !== "BLUEKEY" || file[7] !== 10) {
-        throw Error(t("BlueKey 备份格式无效", "Invalid BlueKey backup format"));
+        text.decode(file.subarray(0, 8)) !== "STEADKEY" || file[8] !== 10) {
+        throw Error(t("SteadKey 备份格式无效", "Invalid SteadKey backup format"));
     }
     const frames = [];
     let cursor = backupHeaderLength + backupTagLength;
@@ -2582,7 +2582,7 @@ submit("#backup", async (form) => {
                 const url = URL.createObjectURL(new Blob(parts, { type: "application/octet-stream" }));
                 const anchor = document.createElement("a");
                 anchor.href = url;
-                anchor.download = "BlueKey-" + new Date().toISOString().slice(0, 10) + ".bluekey";
+                anchor.download = "SteadKey-" + new Date().toISOString().slice(0, 10) + ".steadkey";
                 anchor.click();
                 setTimeout(() => URL.revokeObjectURL(url), 1000);
                 status(isEnglish()
@@ -2618,7 +2618,7 @@ submit("#restore", async (form) => {
     if (!(await ask(
         t("恢复加密备份", "Restore encrypted backup"),
         isEnglish()
-            ? `Import ${frames.length} segments into this empty BlueKey? Current PIN, settings, and pairings are kept.`
+            ? `Import ${frames.length} segments into this empty SteadKey? Current PIN, settings, and pairings are kept.`
             : "把备份中的 " + frames.length + " 个数据段导入空库？原 PIN、设置和配对会保留。",
         t("开始恢复", "Start restore")
     ))) return;
@@ -2649,7 +2649,7 @@ submit("#restore", async (form) => {
                 throw Error(t("备份密码错误或备份文件损坏，尚未写入设备", "Wrong backup password or corrupted archive. Nothing was written."));
             }
             if (error.code === 238) {
-                throw Error(t("这块 BlueKey 还有用户数据，不能恢复。请先使用「清空数据」。", "This BlueKey still contains user data. Clear data first before restoring."));
+                throw Error(t("这块 SteadKey 还有用户数据，不能恢复。请先使用「清空数据」。", "This SteadKey still contains user data. Clear data first before restoring."));
             }
             throw error;
         }
@@ -2855,7 +2855,7 @@ function askDeviceResetConfirmationText(option, challenge) {
         hint.textContent = matches
             ? t(
                 "确认文字已匹配，点击下方按钮后请在设备上短按确认键。",
-                "Text matched. Click the button below, then short-press confirm on BlueKey."
+                "Text matched. Click the button below, then short-press confirm on SteadKey."
             )
             : t(
                 "不区分大小写，空格可省略；输入一致后即可进入设备按键确认。",

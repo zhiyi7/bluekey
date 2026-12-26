@@ -8,12 +8,12 @@ typedef struct {
     size_t index;
     int64_t next_at;
     bool key_down;
-} bluekey_keyboard_output;
+} steadkey_keyboard_output;
 
 /* Only call once the transport accepts the corresponding report. The current
  * byte advances on release, never on press or a failed send. The returned
  * completion flag is for the caller to clear its own queue and authorization. */
-static inline bool bluekey_keyboard_output_sent(bluekey_keyboard_output *state,
+static inline bool steadkey_keyboard_output_sent(steadkey_keyboard_output *state,
     size_t length, int64_t now, int64_t step_us)
 {
     const bool released = state->key_down;

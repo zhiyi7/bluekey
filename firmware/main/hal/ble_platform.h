@@ -24,9 +24,9 @@ typedef struct {
     int64_t compare_ended_request, compare_ended_at;
     bool pairing_succeeded;
     bool keyboard_disconnected;
-} bluekey_ble_input_snapshot;
+} steadkey_ble_input_snapshot;
 
-bluekey_ble_input_snapshot ble_platform_take_input_events(void);
+steadkey_ble_input_snapshot ble_platform_take_input_events(void);
 
 bool ble_platform_pairing_open(int64_t now);
 bool ble_platform_management_open(void);
@@ -52,9 +52,9 @@ typedef struct {
     bool authenticated;
     bool fido_subscribed;
     bool mac_relay_ready;
-} bluekey_ble_link_info;
+} steadkey_ble_link_info;
 
-size_t ble_platform_active_links(bluekey_ble_link_info *out, size_t capacity);
+size_t ble_platform_active_links(steadkey_ble_link_info *out, size_t capacity);
 size_t ble_platform_link_capacity(void);
 
 typedef struct {
@@ -65,9 +65,9 @@ typedef struct {
     uint8_t peer_id[7];
     uint16_t mtu;
     size_t length;
-} bluekey_ble_rx_request;
+} steadkey_ble_rx_request;
 
-bool ble_platform_take_rx(bluekey_ble_rx_request *out, uint8_t *buffer, size_t capacity,
+bool ble_platform_take_rx(steadkey_ble_rx_request *out, uint8_t *buffer, size_t capacity,
                           uint16_t *timeout_handles, size_t *timeout_count, size_t max_timeouts);
 void ble_platform_complete_rx(uint16_t connection, uint32_t generation);
 bool ble_platform_link_live(uint16_t connection, uint32_t generation, bool fido, bool allow_cancelled);

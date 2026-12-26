@@ -59,7 +59,7 @@ static void init_led(void)
     const gpio_config_t idle = {.pin_bit_mask = UINT64_C(1) << BOARD_RGB_PIN, .mode = GPIO_MODE_OUTPUT};
     gpio_set_level(BOARD_RGB_PIN, 0);
     gpio_config(&idle);
-    ESP_LOGW("bluekey", "SuperMini status LED unavailable: %s", esp_err_to_name(rc));
+    ESP_LOGW("steadkey", "SuperMini status LED unavailable: %s", esp_err_to_name(rc));
 }
 
 void board_hardware_init(void)
@@ -70,7 +70,7 @@ void board_hardware_init(void)
     const esp_pm_config_t clock = {.min_freq_mhz = 80,
         .max_freq_mhz = 240, .light_sleep_enable = false};
     esp_err_t rc = esp_pm_configure(&clock);
-    if (rc != ESP_OK) ESP_LOGW("bluekey", "Board power management unavailable: %s", esp_err_to_name(rc));
+    if (rc != ESP_OK) ESP_LOGW("steadkey", "Board power management unavailable: %s", esp_err_to_name(rc));
     init_led();
     // The USB device driver owns the internal PHY and USB Serial/JTAG mux.
     // GPIO initialization does not alter USB, VBUS sensing, or the charger.

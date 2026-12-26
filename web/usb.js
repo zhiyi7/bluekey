@@ -15,7 +15,7 @@ export class UsbBoard extends Board {
     async connect() {
         if (!navigator.hid) throw Error(t("请使用支持 WebHID 的桌面版 Chrome 或 Edge", "Use desktop Chrome or Edge with WebHID support"));
         [this.device] = await navigator.hid.requestDevice({ filters: [{ vendorId: 0x1209, productId: 0x0004, usagePage: 0xff42, usage: 1 }] });
-        if (!this.device) throw new DOMException("No BlueKey selected", "NotFoundError");
+        if (!this.device) throw new DOMException("No SteadKey selected", "NotFoundError");
         this.connectionStage = t("建立 USB 连接", "Opening USB connection");
         await this.device.open();
         this.listeners = new AbortController();

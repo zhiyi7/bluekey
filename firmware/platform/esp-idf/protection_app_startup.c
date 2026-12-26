@@ -5,7 +5,7 @@
     CONFIG_SECURE_FLASH_ENC_ENABLED || CONFIG_NVS_SEC_KEY_PROTECT_USING_HMAC || \
     CONFIG_BOOTLOADER_ANTI_ROLLBACK_ENABLE || CONFIG_BOOT_ROM_LOG_ALWAYS_OFF || \
     CONFIG_BOOT_ROM_LOG_ON_GPIO_LOW || CONFIG_BOOT_ROM_LOG_ON_GPIO_HIGH
-#error The BlueKey signed trial application must not provision eFuses at startup
+#error The SteadKey signed trial application must not provision eFuses at startup
 #endif
 
 // ESP-IDF calls both functions before app_main. The gated second-stage

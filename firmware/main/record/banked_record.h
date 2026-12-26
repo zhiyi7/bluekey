@@ -17,20 +17,20 @@ typedef struct {
     vault_item_key body, index;
 } record_banked_access;
 
-bluekey_result record_banked_access_open(record_banked_group group, char area,
+steadkey_result record_banked_access_open(record_banked_group group, char area,
     const vault_item_key *pin_key, record_banked_access *access);
 void record_banked_access_close(record_banked_access *access);
 
-bluekey_result record_banked_key(record_banked_group group, const vault_item_key *pin_key, vault_item_key *out);
-bluekey_result record_passkey_proof_key(vault_item_key *out);
-bluekey_result record_banked_count(record_banked_group group, char area, uint32_t *count);
+steadkey_result record_banked_key(record_banked_group group, const vault_item_key *pin_key, vault_item_key *out);
+steadkey_result record_passkey_proof_key(vault_item_key *out);
+steadkey_result record_banked_count(record_banked_group group, char area, uint32_t *count);
 /* Moves an entire group in bounded batches. Success means the source is empty.
  * A previously copied destination must match before the source is deleted. */
-bluekey_result record_banked_move_all(record_banked_group group, char source, char target,
+steadkey_result record_banked_move_all(record_banked_group group, char source, char target,
     const vault_item_key *old_pin_key, const vault_item_key *new_pin_key);
-bluekey_result record_banked_delete_first(record_banked_group group, char area);
+steadkey_result record_banked_delete_first(record_banked_group group, char area);
 
 /* Shared native copy-before-delete machinery; callers own area selection and keys. */
-bluekey_result record_move_all(const char *group, char source, char target,
+steadkey_result record_move_all(const char *group, char source, char target,
     const vault_item_key *old_key, const vault_item_key *new_key, const vault_item_key *proof_key, size_t limit);
-bluekey_result record_group_delete_first(const char *group, char area);
+steadkey_result record_group_delete_first(const char *group, char area);

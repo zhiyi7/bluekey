@@ -11,9 +11,9 @@ static board_gesture_state button;
 static bool started;
 static int64_t sample_due_us;
 
-bluekey_result board_buttons_start(void)
+steadkey_result board_buttons_start(void)
 {
-    if (started) return BLUEKEY_OK;
+    if (started) return STEADKEY_OK;
     const uint8_t pin = board_hardware_boot_pin();
     /* The BOOT switch is on QSPI CSn. The existing SRAM read is the only
      * sampler; do not install a regular GPIO IRQ or move it to the other core. */
@@ -21,7 +21,7 @@ bluekey_result board_buttons_start(void)
     sample_due_us = (int64_t)time_us_64();
     board_gesture_reset(&button, pin, pressed, sample_due_us);
     started = true;
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
 void board_buttons_set_main_key(uint8_t gpio) { (void)gpio; }
@@ -55,7 +55,7 @@ void board_buttons_service_through(int64_t through_us, board_button_sink sink, i
     }
     if (now < sample_due_us) return;
     const bool down = rp2350_boot_button_pressed();
-    if (now - sample_due_us >= BLUEKEY_BUTTON_DEBOUNCE_MS * INT64_C(1000)) {
+    if (now - sample_due_us >= STEADKEY_BUTTON_DEBOUNCE_MS * INT64_C(1000)) {
         board_gesture_resync(&button, down, now);
         if (gap_through_us) *gap_through_us = now;
     } else {

@@ -4,10 +4,10 @@
 #include "auth/private_session.h"
 #include <string.h>
 
-extern bool __real_bluekey_private_session_binding(const bluekey_private_link *, uint8_t [16]);
-bool __wrap_bluekey_private_session_binding(const bluekey_private_link *link, uint8_t session[16])
+extern bool __real_steadkey_private_session_binding(const steadkey_private_link *, uint8_t [16]);
+bool __wrap_steadkey_private_session_binding(const steadkey_private_link *link, uint8_t session[16])
 {
-    bool ok = __real_bluekey_private_session_binding(link, session);
+    bool ok = __real_steadkey_private_session_binding(link, session);
     if (business_trace_active()) {
         business_value_event event = {.kind = BUSINESS_VALUE_SESSION_GATE, .input_value = link ? link->generation : 0,
             .output_value = link ? link->connection : 0, .success = ok};
@@ -25,11 +25,11 @@ bool __wrap_bluekey_private_session_binding(const bluekey_private_link *link, ui
     return ok;
 }
 
-extern size_t __real_bluekey_fido_cbor_request(const uint8_t *, size_t, uint8_t [CTAP_LIMIT], const ctap_ui *);
-size_t __wrap_bluekey_fido_cbor_request(const uint8_t *request, size_t length, uint8_t response[CTAP_LIMIT], const ctap_ui *ui)
+extern size_t __real_steadkey_fido_cbor_request(const uint8_t *, size_t, uint8_t [CTAP_LIMIT], const ctap_ui *);
+size_t __wrap_steadkey_fido_cbor_request(const uint8_t *request, size_t length, uint8_t response[CTAP_LIMIT], const ctap_ui *ui)
 {
     const bool owner = board_trace_enter(ui && ui->usb_fido ? "usb.ctap" : "ble.ctap", length);
-    size_t result = __real_bluekey_fido_cbor_request(request, length, response, ui);
+    size_t result = __real_steadkey_fido_cbor_request(request, length, response, ui);
     if (business_trace_active()) {
         business_value_event event = {.kind = BUSINESS_VALUE_CTAP, .input_length = length,
             .output_length = result, .success = result != 0};

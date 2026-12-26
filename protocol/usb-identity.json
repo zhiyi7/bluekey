@@ -4,9 +4,9 @@
   "pid_fido_ccid": "0x0002",
   "pid_otp_fido_ccid": "0x0003",
   "bcd_device": "0x0100",
-  "manufacturer": "BlueKey",
-  "product_fido": "BlueKey FIDO Security Key",
-  "product_fido_ccid": "BlueKey FIDO+CCID",
-  "product_otp_fido_ccid": "BlueKey OTP+FIDO+CCID",
-  "ccid_fixture_name": "BlueKey CCID Fixture"
+  "manufacturer": "SteadKey",
+  "product_fido": "SteadKey FIDO Security Key",
+  "product_fido_ccid": "SteadKey FIDO+CCID",
+  "product_otp_fido_ccid": "SteadKey OTP+FIDO+CCID",
+  "ccid_fixture_name": "SteadKey CCID Fixture"
 }

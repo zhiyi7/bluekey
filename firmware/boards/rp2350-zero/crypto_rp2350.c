@@ -10,7 +10,7 @@ static int ecp_psa_rng(void *context, unsigned char *output, size_t length)
     return psa_generate_random(output, length) == PSA_SUCCESS ? 0 : -1;
 }
 
-psa_status_t bluekey_backend_p256_public(const uint8_t *scalar, size_t scalar_length, uint8_t public_key[65])
+psa_status_t steadkey_backend_p256_public(const uint8_t *scalar, size_t scalar_length, uint8_t public_key[65])
 {
     static mbedtls_ecp_group p256_group;
     static bool p256_group_loaded;

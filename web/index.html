@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
-  <title>BlueKey · 硬件安全密钥</title>
+  <title>SteadKey · 硬件安全密钥</title>
   <link rel="icon" type="image/png" href="logo.png">
   <link rel="stylesheet" href="style.css">
   <script src="app.js" type="module"></script>
@@ -49,7 +49,7 @@
     <div class="brand">
       <span class="brand-mark"><img src="logo.png" alt=""></span>
       <span class="brand-text">
-        <span class="brand-name">BlueKey</span>
+        <span class="brand-name">SteadKey</span>
         <span class="brand-sub" data-i18n="brand.sub.home">硬件安全密钥</span>
       </span>
     </div>
@@ -109,7 +109,7 @@
       <article class="feature">
         <svg class="icon" aria-hidden="true"><use href="#icon-clock"/></svg>
         <h3 data-i18n="welcome.f2.title">本地验证码</h3>
-        <p data-i18n="welcome.f2.desc">TOTP 在设备内计算，种子不会离开 BlueKey，网页只显示当前验证码。</p>
+        <p data-i18n="welcome.f2.desc">TOTP 在设备内计算，种子不会离开 SteadKey，网页只显示当前验证码。</p>
       </article>
       <article class="feature">
         <svg class="icon" aria-hidden="true"><use href="#icon-keyboard"/></svg>
@@ -139,7 +139,7 @@
       <span class="lock-icon"><svg class="icon" aria-hidden="true"><use href="#icon-lock"/></svg></span>
       <span class="eyebrow" id="lock-eyebrow" data-i18n="lock.eyebrow">设备已连接</span>
       <h1 id="pin-title" data-i18n="lock.title">输入设备 PIN</h1>
-      <p id="pin-description" class="lead" data-i18n="lock.desc">解锁这次管理会话。PIN 只在这台电脑和 BlueKey 之间使用。</p>
+      <p id="pin-description" class="lead" data-i18n="lock.desc">解锁这次管理会话。PIN 只在这台电脑和 SteadKey 之间使用。</p>
       <ol id="setup-steps" class="lock-steps" hidden aria-label="设置流程" data-i18n-aria-label="lock.steps.aria">
         <li class="is-current" data-step="1"><span>1</span><span data-i18n="lock.step1">设置 PIN</span></li>
         <li data-step="2"><span>2</span><span data-i18n="lock.step2">短按确认</span></li>
@@ -149,7 +149,7 @@
         <div class="field">
           <label class="field-label" for="unlock-pin" data-i18n="lock.unlock.label">设备 PIN</label>
           <span class="input-wrap">
-            <input id="unlock-pin" name="pin" type="password" autocomplete="off" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" data-protonpass-ignore="true" data-form-type="other" required data-secret placeholder="输入 BlueKey 上的 PIN" data-i18n-placeholder="lock.unlock.placeholder">
+            <input id="unlock-pin" name="pin" type="password" autocomplete="off" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" data-protonpass-ignore="true" data-form-type="other" required data-secret placeholder="输入 SteadKey 上的 PIN" data-i18n-placeholder="lock.unlock.placeholder">
             <button class="reveal" type="button" aria-label="显示 PIN" data-i18n-aria-label="lock.unlock.reveal" aria-pressed="false">
               <svg class="icon icon-eye" aria-hidden="true"><use href="#icon-eye"/></svg>
               <svg class="icon icon-eye-off" aria-hidden="true"><use href="#icon-eye-off"/></svg>
@@ -191,7 +191,7 @@
       <p id="pin-entry-time" class="fineprint" hidden></p>
       <div class="lock-meta">
         <svg class="icon" aria-hidden="true"><use href="#icon-device"/></svg>
-        <span id="lock-device-name">BlueKey</span>
+        <span id="lock-device-name">SteadKey</span>
       </div>
     </div>
   </section>
@@ -238,7 +238,7 @@
               <div class="form-grid">
                 <label class="field span-2">
                   <span data-i18n="device.name.label">设备名称</span>
-                  <input name="name" maxlength="24" required placeholder="例如：我的 BlueKey" data-i18n-placeholder="device.name.placeholder">
+                  <input name="name" maxlength="24" required placeholder="例如：我的 SteadKey" data-i18n-placeholder="device.name.placeholder">
                   <small data-i18n="device.name.hint">最多 24 个 UTF-8 字节。</small>
                 </label>
                 <label class="field">
@@ -267,7 +267,7 @@
         <div class="card">
           <div class="card-head">
             <h2 data-i18n="device.info.title">设备信息</h2>
-            <p data-i18n="device.info.desc">只读信息，来自 BlueKey 当前运行状态。</p>
+            <p data-i18n="device.info.desc">只读信息，来自 SteadKey 当前运行状态。</p>
           </div>
           <div class="card-body">
             <dl id="device-info" class="info-grid"></dl>
@@ -531,7 +531,7 @@
               <span data-i18n="item.search.label">在已授权目录中搜索</span>
               <input type="search" data-item-search autocomplete="off">
             </label>
-            <p class="item-status" role="status" aria-live="polite" data-item-status>短按 BlueKey 授权查看当前分类。</p>
+            <p class="item-status" role="status" aria-live="polite" data-item-status>短按 SteadKey 授权查看当前分类。</p>
           </div>
           <div class="item-browser">
             <div class="item-list-panel">
@@ -576,7 +576,7 @@
             <span id="bind-state" class="pill" data-i18n="shortcut.bind.none">未绑定</span>
           </div>
           <div class="card-body inline-row">
-            <p class="muted" data-i18n="shortcut.receiver.help">绑定后，BlueKey 会以蓝牙键盘身份连接这台电脑。退出网页管理后，在文本编辑器里测试。</p>
+            <p class="muted" data-i18n="shortcut.receiver.help">绑定后，SteadKey 会以蓝牙键盘身份连接这台电脑。退出网页管理后，在文本编辑器里测试。</p>
             <button id="bind" class="btn btn-secondary" type="button">
               <svg class="icon" aria-hidden="true"><use href="#icon-keyboard"/></svg>
               <span data-i18n="shortcut.bind.btn">绑定此电脑</span>
@@ -631,7 +631,7 @@
             <div class="card-body split">
               <div class="subcard">
                 <h3 data-i18n="backup.config.export.title">导出配置</h3>
-                <p data-i18n="backup.config.export.desc">下载 JSON 文件，方便在另一台 BlueKey 或重装后复制外观与按键设置。</p>
+                <p data-i18n="backup.config.export.desc">下载 JSON 文件，方便在另一台 SteadKey 或重装后复制外观与按键设置。</p>
                 <button id="export-settings" class="btn btn-secondary" type="button">
                   <svg class="icon" aria-hidden="true"><use href="#icon-download"/></svg>
                   <span data-i18n="backup.config.export.btn">导出配置</span>
@@ -701,7 +701,7 @@
             <div class="card">
               <div class="card-head">
                 <h2 data-i18n="backup.restore.title">从备份恢复</h2>
-                <p data-i18n="backup.restore.desc">只能恢复到用户数据为空的 BlueKey。不会覆盖已有条目，原 PIN、设置和蓝牙配对都会保留。</p>
+                <p data-i18n="backup.restore.desc">只能恢复到用户数据为空的 SteadKey。不会覆盖已有条目，原 PIN、设置和蓝牙配对都会保留。</p>
               </div>
               <div class="card-body">
                 <form id="restore" class="stack-sm" autocomplete="off">
@@ -709,8 +709,8 @@
                     <span class="field-label" data-i18n="backup.restore.file.label">加密备份文件</span>
                     <label class="file-field">
                       <svg class="icon" aria-hidden="true"><use href="#icon-upload"/></svg>
-                      <span class="file-name" data-i18n="backup.restore.file.pick">选择 .bluekey 文件</span>
-                      <input name="file" type="file" accept=".bluekey" required>
+                      <span class="file-name" data-i18n="backup.restore.file.pick">选择 .steadkey 文件</span>
+                      <input name="file" type="file" accept=".steadkey" required>
                     </label>
                   </div>
                   <label class="field">
@@ -774,7 +774,7 @@
 
         <div class="note warn">
           <svg class="icon" aria-hidden="true"><use href="#icon-alert"/></svg>
-          <span data-i18n="reset.note">所有清除操作均需两步确认：先输入指定确认文字，再短按 BlueKey 上的确认键。按下设备确认键前可随时取消，不会改动任何数据。</span>
+          <span data-i18n="reset.note">所有清除操作均需两步确认：先输入指定确认文字，再短按 SteadKey 上的确认键。按下设备确认键前可随时取消，不会改动任何数据。</span>
         </div>
       </section>
     </div>
@@ -786,7 +786,7 @@
     <div class="modal-head">
       <div>
         <h2 data-i18n="manage.title">进入管理模式</h2>
-        <p class="modal-desc" data-i18n="manage.desc">先打开 BlueKey 的管理入口，再通过浏览器连接。连接后即可管理这台设备。</p>
+        <p class="modal-desc" data-i18n="manage.desc">先打开 SteadKey 的管理入口，再通过浏览器连接。连接后即可管理这台设备。</p>
       </div>
       <button class="icon-btn" id="manage-dialog-x" type="button" aria-label="关闭" data-i18n-aria-label="dialog.close">
         <svg class="icon" aria-hidden="true"><use href="#icon-x"/></svg>
@@ -810,7 +810,7 @@
       </li>
       <li>
         <span class="step-num">3</span>
-        <div><strong data-i18n="manage.s3.title">在弹窗里选择 BlueKey</strong><p data-i18n="manage.s3.desc">USB 请选择 BlueKey Management。已授权的蓝牙设备可能直接连接。</p></div>
+        <div><strong data-i18n="manage.s3.title">在弹窗里选择 SteadKey</strong><p data-i18n="manage.s3.desc">USB 请选择 SteadKey Management。已授权的蓝牙设备可能直接连接。</p></div>
       </li>
       <li>
         <span class="step-num">4</span>
@@ -941,7 +941,7 @@
       </div>
       <label class="field">
         <span data-i18n="shortcut.dialog.text">要发送的文本</span>
-        <input name="text" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="例如：BlueKey Works" data-i18n-placeholder="shortcut.dialog.text.placeholder">
+        <input name="text" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="例如：SteadKey Works" data-i18n-placeholder="shortcut.dialog.text.placeholder">
         <small class="field-footer"><span data-i18n="shortcut.dialog.text.hint">仅支持可打印 ASCII 字符</span><span id="new-shortcut-count">0 / 64</span></small>
       </label>
     </div>

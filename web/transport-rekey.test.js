@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Board, fields } from "./transport.js";
-import { BLUEKEY_PRIVATE_SESSION_MAX_SECONDS, BLUEKEY_STATUS_CODE, BlueKeyOp } from "./bluekey_protocol.generated.js";
+import { STEADKEY_PRIVATE_SESSION_MAX_SECONDS, STEADKEY_STATUS_CODE, SteadKeyOp } from "./steadkey_protocol.generated.js";
 
 function setup(renewFrom) {
     const board = new Board();
@@ -14,7 +14,7 @@ function setup(renewFrom) {
         sessionId: new Uint8Array(16).fill(9), txIv: new Uint8Array(12).fill(10), rxIv: new Uint8Array(12).fill(11),
         txSequence: 0n, rxSequence: 0n, establishedAt: performance.now(), needsRekey: false,
     };
-    if (renewFrom === "expiry") oldSession.establishedAt -= BLUEKEY_PRIVATE_SESSION_MAX_SECONDS * 1000;
+    if (renewFrom === "expiry") oldSession.establishedAt -= STEADKEY_PRIVATE_SESSION_MAX_SECONDS * 1000;
     else oldSession.needsRekey = true;
     board.privateSession = oldSession;
     return { board, oldSession, identity: board.managementIdentityToken, oldTicket: board.pinEntry };
@@ -34,10 +34,10 @@ for (const reason of ["expiry", "failed exchange"]) {
             };
         };
         board.sealPrivate = () => { assert.fail("An old management or confirmation proof was encoded"); };
-        const mgmt = board.send(BlueKeyOp.settings_read, fields([97, identity], [99, new Uint8Array(32)]));
-        const confirmation = board.send(BlueKeyOp.pin_confirm_continue, fields(
+        const mgmt = board.send(SteadKeyOp.settings_read, fields([97, identity], [99, new Uint8Array(32)]));
+        const confirmation = board.send(SteadKeyOp.pin_confirm_continue, fields(
             ["confirmationId", oldTicket], ["identityToken", identity], ["managementToken", new Uint8Array(32)]));
-        const denied = error => error.code === BLUEKEY_STATUS_CODE.pinRequired && error.source === "client";
+        const denied = error => error.code === STEADKEY_STATUS_CODE.pinRequired && error.source === "client";
         await Promise.all([assert.rejects(mgmt, denied), assert.rejects(confirmation, denied)]);
         assert.equal(cutovers, 1);
         assert.equal(board.managementIdentityToken, undefined);

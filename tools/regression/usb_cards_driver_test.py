@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-import bluekey_usb_cards_regression as cards
+import steadkey_usb_cards_regression as cards
 
 
 class CardDriverTest(unittest.TestCase):

@@ -7,9 +7,9 @@
 #include "esp_mac.h"
 #include "mbedtls/platform_util.h"
 
-bluekey_result platform_device_id(uint8_t mac[6])
+steadkey_result platform_device_id(uint8_t mac[6])
 {
-    return esp_efuse_mac_get_default(mac) == ESP_OK ? BLUEKEY_OK : BLUEKEY_ERR_IO_FAILURE;
+    return esp_efuse_mac_get_default(mac) == ESP_OK ? STEADKEY_OK : STEADKEY_ERR_IO_FAILURE;
 }
 
 static const esp_efuse_desc_t **const read_protect[] = {
@@ -26,30 +26,30 @@ bool platform_root_available(uint8_t index)
            esp_efuse_read_field_bit(read_protect[index]);
 }
 
-static bluekey_result root_probe(uint8_t block)
+static steadkey_result root_probe(uint8_t block)
 {
-    static const uint8_t label[] = "BlueKey vault root probe v1";
+    static const uint8_t label[] = "SteadKey vault root probe v1";
     uint8_t actual[32];
-    bluekey_result rc = platform_root_hmac(block, label, sizeof(label) - 1, actual);
+    steadkey_result rc = platform_root_hmac(block, label, sizeof(label) - 1, actual);
     mbedtls_platform_zeroize(actual, sizeof(actual));
     return rc;
 }
 
 bool platform_root_usable(uint8_t block)
 {
-    return root_probe(block) == BLUEKEY_OK;
+    return root_probe(block) == STEADKEY_OK;
 }
 
-bluekey_result platform_root_candidates(platform_root_candidate *list, size_t capacity, size_t *count)
+steadkey_result platform_root_candidates(platform_root_candidate *list, size_t capacity, size_t *count)
 {
-    if (!list || !count) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (!list || !count) return STEADKEY_ERR_INVALID_ARGUMENT;
     *count = 0;
     for (uint8_t i = 0; i < sizeof(read_protect) / sizeof(read_protect[0]); ++i) {
         if (!platform_root_available(i)) continue;
-        bluekey_result rc = root_probe(i);
-        if (rc != BLUEKEY_OK) return rc;
-        if (*count == capacity) return BLUEKEY_ERR_BUFFER_TOO_SMALL;
+        steadkey_result rc = root_probe(i);
+        if (rc != STEADKEY_OK) return rc;
+        if (*count == capacity) return STEADKEY_ERR_BUFFER_TOO_SMALL;
         list[(*count)++].slot = i;
     }
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }

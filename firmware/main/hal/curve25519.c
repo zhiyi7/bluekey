@@ -6,18 +6,18 @@
 #include "optional/monocypher-ed25519.h"
 #include <string.h>
 
-bluekey_result bluekey_x25519_public_key(const uint8_t scalar[32], uint8_t public_key[32])
+steadkey_result steadkey_x25519_public_key(const uint8_t scalar[32], uint8_t public_key[32])
 {
-    if (!scalar || !public_key) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (!scalar || !public_key) return STEADKEY_ERR_INVALID_ARGUMENT;
     crypto_x25519_public_key(public_key, scalar);
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
-bluekey_result bluekey_x25519_generate(uint8_t scalar[32], uint8_t public_key[32])
+steadkey_result steadkey_x25519_generate(uint8_t scalar[32], uint8_t public_key[32])
 {
-    if (!scalar || !public_key) return BLUEKEY_ERR_INVALID_ARGUMENT;
-    const bluekey_result rc = random_bytes(scalar, 32);
-    if (rc != BLUEKEY_OK) {
+    if (!scalar || !public_key) return STEADKEY_ERR_INVALID_ARGUMENT;
+    const steadkey_result rc = random_bytes(scalar, 32);
+    if (rc != STEADKEY_OK) {
         mbedtls_platform_zeroize(scalar, 32);
         mbedtls_platform_zeroize(public_key, 32);
         return rc;
@@ -25,20 +25,20 @@ bluekey_result bluekey_x25519_generate(uint8_t scalar[32], uint8_t public_key[32
     /* Preserve the clamped scalar representation used in stored records. */
     scalar[0] &= 248;
     scalar[31] = (uint8_t)((scalar[31] & 127) | 64);
-    return bluekey_x25519_public_key(scalar, public_key);
+    return steadkey_x25519_public_key(scalar, public_key);
 }
 
-bluekey_result bluekey_x25519_agree(const uint8_t scalar[32], const uint8_t peer[32],
+steadkey_result steadkey_x25519_agree(const uint8_t scalar[32], const uint8_t peer[32],
                                     uint8_t shared[32])
 {
-    if (!scalar || !peer || !shared) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (!scalar || !peer || !shared) return STEADKEY_ERR_INVALID_ARGUMENT;
     crypto_x25519(shared, scalar, peer);
     static const uint8_t zero[32] = {0};
     if (mbedtls_ct_memcmp(shared, zero, 32) == 0) {
         mbedtls_platform_zeroize(shared, 32);
-        return BLUEKEY_ERR_CRYPTO_DATA_INVALID;
+        return STEADKEY_ERR_CRYPTO_DATA_INVALID;
     }
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
 /* Monocypher consumes and wipes the seed. Give it a copy, never the stored value.
@@ -50,34 +50,34 @@ static void ed25519_key_pair(const uint8_t seed[32], uint8_t signing_key[64], ui
     crypto_ed25519_key_pair(signing_key, public_key, copy);
 }
 
-bluekey_result bluekey_ed25519_public_key(const uint8_t seed[32], uint8_t public_key[32])
+steadkey_result steadkey_ed25519_public_key(const uint8_t seed[32], uint8_t public_key[32])
 {
-    if (!seed || !public_key) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (!seed || !public_key) return STEADKEY_ERR_INVALID_ARGUMENT;
     uint8_t signing_key[64];
     ed25519_key_pair(seed, signing_key, public_key);
     crypto_wipe(signing_key, sizeof(signing_key));
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
-bluekey_result bluekey_ed25519_generate(uint8_t seed[32], uint8_t public_key[32])
+steadkey_result steadkey_ed25519_generate(uint8_t seed[32], uint8_t public_key[32])
 {
-    if (!seed || !public_key) return BLUEKEY_ERR_INVALID_ARGUMENT;
-    bluekey_result rc = random_bytes(seed, 32);
-    if (rc == BLUEKEY_OK) rc = bluekey_ed25519_public_key(seed, public_key);
-    if (rc != BLUEKEY_OK) {
+    if (!seed || !public_key) return STEADKEY_ERR_INVALID_ARGUMENT;
+    steadkey_result rc = random_bytes(seed, 32);
+    if (rc == STEADKEY_OK) rc = steadkey_ed25519_public_key(seed, public_key);
+    if (rc != STEADKEY_OK) {
         mbedtls_platform_zeroize(seed, 32);
         mbedtls_platform_zeroize(public_key, 32);
     }
     return rc;
 }
 
-bluekey_result bluekey_ed25519_sign(const uint8_t seed[32], const uint8_t *message, size_t length,
+steadkey_result steadkey_ed25519_sign(const uint8_t seed[32], const uint8_t *message, size_t length,
                                     uint8_t signature[64])
 {
-    if (!seed || !signature || (length && !message)) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (!seed || !signature || (length && !message)) return STEADKEY_ERR_INVALID_ARGUMENT;
     uint8_t signing_key[64], public_key[32];
     ed25519_key_pair(seed, signing_key, public_key);
     crypto_ed25519_sign(signature, signing_key, message, length);
     crypto_wipe(signing_key, sizeof(signing_key));
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }

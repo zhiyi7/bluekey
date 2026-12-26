@@ -1,7 +1,7 @@
 #pragma once
-#include "bluekey_errors.h"
+#include "steadkey_errors.h"
 
-typedef bluekey_result usb_mgmt_wire_result;
+typedef steadkey_result usb_mgmt_wire_result;
 
 #include <stdbool.h>
 #include <stddef.h>

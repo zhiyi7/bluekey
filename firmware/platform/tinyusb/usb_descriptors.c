@@ -1,7 +1,7 @@
 #include "hal/usb_platform.h"
-#include "bluekey_usb_identity.generated.h"
+#include "steadkey_usb_identity.generated.h"
 #include "tusb.h"
-#ifdef BLUEKEY_USB_CCID
+#ifdef STEADKEY_USB_CCID
 #include "usb_ccid.h"
 #endif
 
@@ -10,25 +10,25 @@
 enum { OUT = 0x01, IN = 0x81, OTP_IN = 0x84 };
 
 // Card-enabled builds switch to the CCID USB profile from the active identity config.
-#if defined(BLUEKEY_USB_OATH) || defined(BLUEKEY_USB_PIV) || defined(BLUEKEY_USB_OPENPGP) || \
-    defined(BLUEKEY_OATH_FIXTURE) || defined(BLUEKEY_PIV_FIXTURE) || defined(BLUEKEY_OPENPGP_FIXTURE)
-#define BLUEKEY_USB_CCID_PROFILE 1
+#if defined(STEADKEY_USB_OATH) || defined(STEADKEY_USB_PIV) || defined(STEADKEY_USB_OPENPGP) || \
+    defined(STEADKEY_OATH_FIXTURE) || defined(STEADKEY_PIV_FIXTURE) || defined(STEADKEY_OPENPGP_FIXTURE)
+#define STEADKEY_USB_CCID_PROFILE 1
 #endif
 
 // The USB profile does not change the board serial or the CTAP AAGUID.
 static const tusb_desc_device_t device = {
     .bLength = sizeof(device), .bDescriptorType = TUSB_DESC_DEVICE, .bcdUSB = 0x0200,
-    .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE, .idVendor = BLUEKEY_USB_VID,
-#ifdef BLUEKEY_USB_CCID_PROFILE
-#ifdef BLUEKEY_USB_OTP
-    .idProduct = BLUEKEY_USB_PID_OTP_FIDO_CCID, // OTP + FIDO + CCID
+    .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE, .idVendor = STEADKEY_USB_VID,
+#ifdef STEADKEY_USB_CCID_PROFILE
+#ifdef STEADKEY_USB_OTP
+    .idProduct = STEADKEY_USB_PID_OTP_FIDO_CCID, // OTP + FIDO + CCID
 #else
-    .idProduct = BLUEKEY_USB_PID_FIDO_CCID, // FIDO + CCID
+    .idProduct = STEADKEY_USB_PID_FIDO_CCID, // FIDO + CCID
 #endif
 #else
-    .idProduct = BLUEKEY_USB_PID_FIDO, // FIDO-only identity used by non-card builds
+    .idProduct = STEADKEY_USB_PID_FIDO, // FIDO-only identity used by non-card builds
 #endif
-    .bcdDevice = BLUEKEY_USB_BCD_DEVICE, .iManufacturer = 1, .iProduct = 2, .iSerialNumber = 3,
+    .bcdDevice = STEADKEY_USB_BCD_DEVICE, .iManufacturer = 1, .iProduct = 2, .iSerialNumber = 3,
     .bNumConfigurations = 1
 };
 static const uint8_t reports[] = {
@@ -40,7 +40,7 @@ static const uint8_t reports[] = {
     0x09, 0x21, 0x91, 0x02,
     0xc0
 };
-#ifdef BLUEKEY_USB_OTP
+#ifdef STEADKEY_USB_OTP
 static const uint8_t otp_reports[] = {
     0x05, 0x01,         // Usage Page (Generic Desktop)
     0x09, 0x06,         // Usage (Keyboard)
@@ -55,7 +55,7 @@ static const uint8_t otp_reports[] = {
     0xc0
 };
 #endif
-#ifdef BLUEKEY_USB_WEB
+#ifdef STEADKEY_USB_WEB
 // A separate product keeps host driver and descriptor caches independent.
 static bool web_mode;
 static const tusb_desc_device_t web_device = {
@@ -84,16 +84,16 @@ void usb_platform_reconnect(bool web)
 #endif
 
 static const uint8_t configuration[] = {
-#if defined(BLUEKEY_USB_CCID) && defined(BLUEKEY_USB_OTP)
+#if defined(STEADKEY_USB_CCID) && defined(STEADKEY_USB_OTP)
     TUD_CONFIG_DESCRIPTOR(1, 3, 0, TUD_CONFIG_DESC_LEN + TUD_HID_INOUT_DESC_LEN + CCID_DESCRIPTOR_BYTES + TUD_HID_DESC_LEN, 0, 100),
     TUD_HID_INOUT_DESCRIPTOR(0, 0, HID_ITF_PROTOCOL_NONE, sizeof(reports), OUT, IN, 64, 1),
-    BLUEKEY_CCID_DESCRIPTOR,
+    STEADKEY_CCID_DESCRIPTOR,
     TUD_HID_DESCRIPTOR(2, 0, HID_ITF_PROTOCOL_KEYBOARD, sizeof(otp_reports), OTP_IN, 8, 10)
-#elif defined(BLUEKEY_USB_CCID)
+#elif defined(STEADKEY_USB_CCID)
     TUD_CONFIG_DESCRIPTOR(1, 2, 0, TUD_CONFIG_DESC_LEN + TUD_HID_INOUT_DESC_LEN + CCID_DESCRIPTOR_BYTES, 0, 100),
     TUD_HID_INOUT_DESCRIPTOR(0, 0, HID_ITF_PROTOCOL_NONE, sizeof(reports), OUT, IN, 64, 1),
-    BLUEKEY_CCID_DESCRIPTOR
-#elif defined(BLUEKEY_USB_OTP)
+    STEADKEY_CCID_DESCRIPTOR
+#elif defined(STEADKEY_USB_OTP)
     TUD_CONFIG_DESCRIPTOR(1, 2, 0, TUD_CONFIG_DESC_LEN + TUD_HID_INOUT_DESC_LEN + TUD_HID_DESC_LEN, 0, 100),
     TUD_HID_INOUT_DESCRIPTOR(0, 0, HID_ITF_PROTOCOL_NONE, sizeof(reports), OUT, IN, 64, 1),
     TUD_HID_DESCRIPTOR(1, 0, HID_ITF_PROTOCOL_KEYBOARD, sizeof(otp_reports), OTP_IN, 8, 10)
@@ -105,7 +105,7 @@ static const uint8_t configuration[] = {
 
 const uint8_t *tud_descriptor_device_cb(void)
 {
-#ifdef BLUEKEY_USB_WEB
+#ifdef STEADKEY_USB_WEB
     if (web_mode) return (const uint8_t *)&web_device;
 #endif
     return (const uint8_t *)&device;
@@ -113,18 +113,18 @@ const uint8_t *tud_descriptor_device_cb(void)
 const uint8_t *tud_descriptor_configuration_cb(uint8_t index)
 {
     if (index) return NULL;
-#ifdef BLUEKEY_USB_WEB
+#ifdef STEADKEY_USB_WEB
     if (web_mode) return web_configuration;
 #endif
     return configuration;
 }
 const uint8_t *tud_hid_descriptor_report_cb(uint8_t instance)
 {
-#ifdef BLUEKEY_USB_WEB
+#ifdef STEADKEY_USB_WEB
     if (web_mode) return instance == 0 ? web_reports : NULL;
 #endif
     if (instance == 0) return reports;
-#ifdef BLUEKEY_USB_OTP
+#ifdef STEADKEY_USB_OTP
     if (instance == 1) return otp_reports;
 #endif
     return NULL;
@@ -141,27 +141,27 @@ const uint16_t *tud_descriptor_string_cb(uint8_t index, uint16_t langid)
     }
     const char *value;
     char serial[9];
-#ifdef BLUEKEY_USB_WEB
+#ifdef STEADKEY_USB_WEB
     if (web_mode && index != 3) {
         if (index != 1 && index != 2) return NULL;
-        value = index == 1 ? "BlueKey" : "BlueKey Management";
+        value = index == 1 ? "SteadKey" : "SteadKey Management";
     } else
 #endif
     switch (index) {
-#ifdef BLUEKEY_USB_CCID_PROFILE
-        case 1: value = BLUEKEY_USB_MANUFACTURER; break;
-#ifdef BLUEKEY_USB_OTP
-        case 2: value = BLUEKEY_USB_PRODUCT_OTP_FIDO_CCID; break;
-        case 4: value = BLUEKEY_USB_PRODUCT_OTP_FIDO_CCID; break;
+#ifdef STEADKEY_USB_CCID_PROFILE
+        case 1: value = STEADKEY_USB_MANUFACTURER; break;
+#ifdef STEADKEY_USB_OTP
+        case 2: value = STEADKEY_USB_PRODUCT_OTP_FIDO_CCID; break;
+        case 4: value = STEADKEY_USB_PRODUCT_OTP_FIDO_CCID; break;
 #else
-        case 2: value = BLUEKEY_USB_PRODUCT_FIDO_CCID; break;
-        case 4: value = BLUEKEY_USB_PRODUCT_FIDO_CCID; break;
+        case 2: value = STEADKEY_USB_PRODUCT_FIDO_CCID; break;
+        case 4: value = STEADKEY_USB_PRODUCT_FIDO_CCID; break;
 #endif
 #else
-        case 1: value = "BlueKey"; break;
-        case 2: value = BLUEKEY_USB_PRODUCT_FIDO; break;
-#ifdef BLUEKEY_USB_CCID
-        case 4: value = BLUEKEY_USB_CCID_FIXTURE_NAME; break;
+        case 1: value = "SteadKey"; break;
+        case 2: value = STEADKEY_USB_PRODUCT_FIDO; break;
+#ifdef STEADKEY_USB_CCID
+        case 4: value = STEADKEY_USB_CCID_FIXTURE_NAME; break;
 #endif
 #endif
         case 3: {

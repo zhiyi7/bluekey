@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { BLUEKEY_PRIVATE_VERSION, BlueKeyOp, BlueKeyItemMessageBudgets } from "./bluekey_protocol.generated.js";
+import { STEADKEY_PRIVATE_VERSION, SteadKeyOp, SteadKeyItemMessageBudgets } from "./steadkey_protocol.generated.js";
 import { ItemClient, decodeCbor, resultRecord, masked, canEditRecord, generatePassword, canonicalMap } from "./items.js";
 import { encodeCbor } from "./transport.js";
 
@@ -59,10 +59,10 @@ class MockBoard {
 
     async send(operation, args) {
         this.calls.push({ operation, args });
-        if (operation === BlueKeyOp.item_capabilities) {
+        if (operation === SteadKeyOp.item_capabilities) {
             return new Map([[5, this.kinds.map((kind) => new Map([[1, kind], [2, kind === 3 ? null : 20], [3, 1], [5, [new Map([[1, "title"], [2, 128]])]]]))]]);
         }
-        if (operation === BlueKeyOp.item_list) {
+        if (operation === SteadKeyOp.item_list) {
             this.requireGrant(args);
             const cursor = args.get(10);
             const kind = args.get(2);
@@ -70,26 +70,26 @@ class MockBoard {
             const row = first ? itemSummary(kind === 1 ? idA : idB, kind, "first") : itemSummary(idB, kind, "second", 2);
             return new Map([[1, row], [10, first ? 4 : END], [11, 42]]);
         }
-        if (operation === BlueKeyOp.item_read) {
+        if (operation === SteadKeyOp.item_read) {
             this.requireGrant(args);
             const kind = args.get(2);
             const id = args.get(3);
             const encoded = cbor(new Map([[1, id], [2, kind], [3, 1], [4, 1], [5, "Detail"], [10, "user"], [11, "secret"]]));
             return new Map([[1, id], [2, 1], [5, encoded.length], [6, [new Map([[1, 0], [2, encoded]])]]]);
         }
-        if (operation === BlueKeyOp.item_view_close) {
+        if (operation === SteadKeyOp.item_view_close) {
             this.requireGrant(args);
             this.grants.delete(args.get(2));
             return null;
         }
-        if (operation === BlueKeyOp.item_save || operation === BlueKeyOp.item_delete) {
+        if (operation === SteadKeyOp.item_save || operation === SteadKeyOp.item_delete) {
             if (this.unknownWrite) {
                 this.unknownWrite = false;
                 const failure = Error("mock response lost after send");
                 failure.outcomeUnknown = true;
                 throw failure;
             }
-            return this.nextWriteResult ?? new Map([[1, idA], [2, 2], [3, operation === BlueKeyOp.item_delete]]);
+            return this.nextWriteResult ?? new Map([[1, idA], [2, 2], [3, operation === SteadKeyOp.item_delete]]);
         }
         throw Error("unexpected operation " + operation);
     }
@@ -128,7 +128,7 @@ function createClient({ singleGrant = false, kinds } = {}) {
         getBoard: () => board,
         getToken: () => token,
         confirmOperation: async (operation, args, label, isActive) => {
-            assert.equal(operation, BlueKeyOp.item_view_open);
+            assert.equal(operation, SteadKeyOp.item_view_open);
             assert.equal(args.get(99), token);
             assert.deepEqual(board.managementArguments(args).get(97), identityToken);
             assert.equal(typeof label, "string");
@@ -160,7 +160,7 @@ test("each category keeps its own token and paging stays in that category", asyn
     assert.deepEqual(confirmations, [1, 2, 3]);
     assert.equal(client.grants.get(1), issuedGrants[0].grant);
     assert.equal(client.grants.get(2), issuedGrants[1].grant);
-    const pages = board.calls.filter((call) => call.operation === BlueKeyOp.item_list);
+    const pages = board.calls.filter((call) => call.operation === SteadKeyOp.item_list);
     assert.equal(pages[0].args.get(98), issuedGrants[0].grant);
     assert.deepEqual(pages[0].args.get(97), identityToken);
     assert.equal(pages[0].args.get(2), 1);
@@ -208,7 +208,7 @@ test("a full native Login opens and fits an authenticated update at maximum revi
     const fields = new Map([[1, idA], [2, 1], [3, 1], [4, 1], [5, label], [10, value], [11, value],
         [12, Array(8).fill(target)], [13, value], [15, Array(16).fill(label)], [16, Array(16).fill(extra)]]);
     const encoded = cbor(fields);
-    const budget = BlueKeyItemMessageBudgets.login;
+    const budget = SteadKeyItemMessageBudgets.login;
     assert.ok(encoded.length > 8256 && encoded.length <= budget.detailMaxBytes);
     const result = new Map([[1, idA], [2, 1], [5, encoded.length], [6, [new Map([[1, 0], [2, encoded]])]]]);
     assert.deepEqual(resultRecord(result, 1, idA, 1).fields, fields);
@@ -220,8 +220,8 @@ test("a full native Login opens and fits an authenticated update at maximum revi
     await client.list(1);
     const business = new Map([...fields].filter(([key]) => key >= 5));
     await client.save(1, business, itemSummary(idA, 1, label, 0xfffffffe));
-    const { args } = board.calls.find(call => call.operation === BlueKeyOp.item_save);
-    const envelope = new Map([["version", BLUEKEY_PRIVATE_VERSION], ["requestId", 0xffffffffffffffffn], ["args", args]]);
+    const { args } = board.calls.find(call => call.operation === SteadKeyOp.item_save);
+    const envelope = new Map([["version", STEADKEY_PRIVATE_VERSION], ["requestId", 0xffffffffffffffffn], ["args", args]]);
     assert.ok(encodeCbor(envelope).length <= budget.saveRequestMaxBytes);
 });
 
@@ -254,7 +254,7 @@ test("a lost response does not lock out the next save or submit a business opera
     await assert.rejects(client.save(3, fields), error => error.outcomeUnknown === true);
     board.unknownWrite = false;
     await client.save(3, fields);
-    const saves = board.calls.filter(call => call.operation === BlueKeyOp.item_save);
+    const saves = board.calls.filter(call => call.operation === SteadKeyOp.item_save);
     assert.equal(saves.length, 2);
     assert.ok(saves.every(call => !call.args.has(8) && !call.args.has(98)));
 });
@@ -264,7 +264,7 @@ test("oversized save requests are rejected against the generated item budget bef
     await client.getCapabilities();
     const targets = Array.from({ length: 8 }, () => new Map([[1, 0], [2, "x".repeat(2048)], [4, 1]]));
     await assert.rejects(client.save(1, new Map([[11, "p"], [12, targets], [15, []], [16, []]])), /超过设备/);
-    assert.equal(board.calls.some((call) => call.operation === BlueKeyOp.item_save), false);
+    assert.equal(board.calls.some((call) => call.operation === SteadKeyOp.item_save), false);
 });
 
 test("Login arrays of websites, tags and custom fields encode in one save request", async () => {
@@ -273,7 +273,7 @@ test("Login arrays of websites, tags and custom fields encode in one save reques
     const tags = ["work", "email"];
     const extras = [new Map([[1, 1], [2, "Recovery code"], [3, "secret"]])];
     await client.save(1, new Map([[11, "pw"], [12, targets], [15, tags], [16, extras]]));
-    const save = board.calls.find((call) => call.operation === BlueKeyOp.item_save);
+    const save = board.calls.find((call) => call.operation === SteadKeyOp.item_save);
     assert.deepEqual(save.args.get(5).get(12), targets);
     assert.deepEqual(save.args.get(5).get(15), tags);
     assert.deepEqual(save.args.get(5).get(16), extras);
@@ -290,7 +290,7 @@ test("editing and deleting require the matching category grant and revision", as
     await client.list(1);
     const entry = itemSummary(idA, 1, "first");
     await client.save(1, new Map([[11, "updated"]]), entry);
-    const edit = board.calls.find((call) => call.operation === BlueKeyOp.item_save);
+    const edit = board.calls.find((call) => call.operation === SteadKeyOp.item_save);
     assert.deepEqual(edit.args.get(97), identityToken);
     assert.deepEqual(edit.args.get(98), new Uint8Array(16).fill(0xa1));
     assert.equal(edit.args.get(3), idA);
@@ -298,7 +298,7 @@ test("editing and deleting require the matching category grant and revision", as
     assert.equal(edit.args.has(8), false);
 
     await client.remove(1, entry);
-    const deletion = board.calls.find((call) => call.operation === BlueKeyOp.item_delete);
+    const deletion = board.calls.find((call) => call.operation === SteadKeyOp.item_delete);
     assert.deepEqual(deletion.args.get(97), identityToken);
     assert.deepEqual(deletion.args.get(98), new Uint8Array(16).fill(0xa1));
     assert.equal(deletion.args.get(3), idA);
@@ -317,9 +317,9 @@ test("closing one category leaves other grants alone and session replacement cle
 });
 
 test("generated kind values remain the source for client categories", () => {
-    assert.equal(BlueKeyItemMessageBudgets.login.kind, 1);
-    assert.equal(BlueKeyItemMessageBudgets.creditCard.kind, 2);
-    assert.equal(BlueKeyItemMessageBudgets.secureNote.kind, 3);
+    assert.equal(SteadKeyItemMessageBudgets.login.kind, 1);
+    assert.equal(SteadKeyItemMessageBudgets.creditCard.kind, 2);
+    assert.equal(SteadKeyItemMessageBudgets.secureNote.kind, 3);
 });
 
 test("CVV masking never reveals digits and unsupported fields block destructive edits", () => {

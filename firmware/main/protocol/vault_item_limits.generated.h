@@ -1,8 +1,8 @@
-/* Generated from protocol/bluekey-vault-items.json; do not edit. */
+/* Generated from protocol/steadkey-vault-items.json; do not edit. */
 #pragma once
 #include <stdint.h>
-typedef struct { uint8_t kind, mask; const char *name; uint32_t limits[7]; } bluekey_item_field_limit;
-static const bluekey_item_field_limit bluekey_item_field_limits[] = {
+typedef struct { uint8_t kind, mask; const char *name; uint32_t limits[7]; } steadkey_item_field_limit;
+static const steadkey_item_field_limit steadkey_item_field_limits[] = {
     {0, 16, "id", {0, 0, 0, 0, 16, 0, 0}},
     {0, 64, "schemaVersion", {0, 0, 0, 0, 0, 0, 1}},
     {0, 12, "revision", {0, 0, 1, 4294967295, 0, 0, 0}},

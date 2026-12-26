@@ -11,7 +11,7 @@ enum { P256 = 0x11, AES128 = 0x08, SLOT_AUTH = 0x9a, SLOT_MANAGE = 0x9b, SLOT_SI
        MAX_ATTEMPTS = 3, SLOT_COUNT = 24 };
 
 typedef struct {
-    bluekey_p256_key key;
+    steadkey_p256_key key;
     uint8_t certificate[800];
     size_t certificate_size;
 } piv_slot;
@@ -59,14 +59,14 @@ static bool key_management_slot(uint8_t slot)
     return slot == SLOT_KEY || (slot >= RETIRED_FIRST && slot <= RETIRED_LAST);
 }
 
-static bool new_key(uint8_t slot, bluekey_p256_key *key)
+static bool new_key(uint8_t slot, steadkey_p256_key *key)
 {
-    return !bluekey_p256_key_generate(key, key_management_slot(slot) ? BK_P256_DERIVE : BK_P256_SIGN_HASH);
+    return !steadkey_p256_key_generate(key, key_management_slot(slot) ? BK_P256_DERIVE : BK_P256_SIGN_HASH);
 }
 
 static bool initialize_key(piv_slot *slot, uint8_t reference)
 {
-    return bluekey_p256_key_ready(&slot->key) ||
+    return steadkey_p256_key_ready(&slot->key) ||
            (reference >= SLOT_AUTH && new_key(reference, &slot->key));
 }
 
@@ -81,11 +81,11 @@ static uint16_t metadata(const smartcard_apdu *request, uint8_t *output, size_t 
         return 0x9000;
     }
     piv_slot *slot = lookup(request->p2);
-    if (!slot || (request->p2 <= RETIRED_LAST && !bluekey_p256_key_ready(&slot->key))) return 0x6a88;
+    if (!slot || (request->p2 <= RETIRED_LAST && !steadkey_p256_key_ready(&slot->key))) return 0x6a88;
     const uint8_t prefix[] = {1, 1, P256, 2, 2, request->p2 == SLOT_SIGN ? 3 : request->p2 == SLOT_CARD ? 1 : 2, 1,
                               3, 1, 1, 4, 67, 0x86, 65};
     if (capacity < sizeof(prefix) + 65) return 0x6700;
-    if (!initialize_key(slot, request->p2) || bluekey_p256_key_public(&slot->key, output + sizeof(prefix)))
+    if (!initialize_key(slot, request->p2) || steadkey_p256_key_public(&slot->key, output + sizeof(prefix)))
         return 0x6581;
     memcpy(output, prefix, sizeof(prefix));
     *written = sizeof(prefix) + 65;
@@ -115,7 +115,7 @@ static uint16_t sign(const smartcard_apdu *request, uint8_t *output, size_t capa
     if (capacity < 76) return 0x6700;
     uint8_t raw[64];
     bool ok = initialize_key(slot, request->p2) &&
-        !bluekey_p256_key_sign_hash(&slot->key, request->data + sizeof(template), raw);
+        !steadkey_p256_key_sign_hash(&slot->key, request->data + sizeof(template), raw);
     if (ok) {
         size_t der = der_integer(output + 6, raw);
         der += der_integer(output + 6 + der, raw + 32);
@@ -140,7 +140,7 @@ static uint16_t derive(const smartcard_apdu *request, uint8_t *output, size_t ca
     if (request->length != sizeof(template) + 65 || memcmp(request->data, template, sizeof(template))) return 0x6a80;
     if (capacity < 36) return 0x6700;
     if (!initialize_key(slot, request->p2)) return 0x6a88;
-    if (bluekey_p256_key_agree(&slot->key, request->data + sizeof(template), output + 4)) return 0x6a80;
+    if (steadkey_p256_key_agree(&slot->key, request->data + sizeof(template), output + 4)) return 0x6a80;
     memcpy(output, "\x7c\x22\x82\x20", 4);
     *written = 36;
     return 0x9000;
@@ -155,12 +155,12 @@ static uint16_t generate(const smartcard_apdu *request, uint8_t *output, size_t 
     if (!slot || request->p2 < SLOT_AUTH || request->p1) return 0x6a86;
     if (request->length != sizeof(parameters) || memcmp(request->data, parameters, sizeof(parameters))) return 0x6a80;
     if (capacity < sizeof(prefix) + 65) return 0x6700;
-    bluekey_p256_key key = {0};
-    if (!new_key(request->p2, &key) || bluekey_p256_key_public(&key, output + sizeof(prefix))) {
-        bluekey_p256_key_clear(&key);
+    steadkey_p256_key key = {0};
+    if (!new_key(request->p2, &key) || steadkey_p256_key_public(&key, output + sizeof(prefix))) {
+        steadkey_p256_key_clear(&key);
         return 0x6581;
     }
-    bluekey_p256_key_clear(&slot->key);
+    steadkey_p256_key_clear(&slot->key);
     mbedtls_platform_zeroize(slot, sizeof(*slot));
     slot->key = key;
     memcpy(output, prefix, sizeof(prefix));
@@ -174,8 +174,8 @@ static uint16_t move_key(const smartcard_apdu *request)
     piv_slot *source = lookup(request->p2), *target = lookup(request->p1);
     if (request->length || !source || !target || source == target || !key_management_slot(request->p2) ||
         request->p1 < RETIRED_FIRST || request->p1 > RETIRED_LAST) return 0x6a86;
-    if (!bluekey_p256_key_ready(&source->key)) return 0x6a88;
-    if (bluekey_p256_key_ready(&target->key) || target->certificate_size) return 0x6985;
+    if (!steadkey_p256_key_ready(&source->key)) return 0x6a88;
+    if (steadkey_p256_key_ready(&target->key) || target->certificate_size) return 0x6985;
     *target = *source;
     mbedtls_platform_zeroize(source, sizeof(*source));
     return 0x9000;
@@ -183,8 +183,8 @@ static uint16_t move_key(const smartcard_apdu *request)
 
 static bool management_encrypt(const uint8_t input[16], uint8_t output[16])
 {
-    static const uint8_t fixture_key[] = "BlueKeyTestKey16";
-    return !bluekey_aes_block(fixture_key, sizeof(fixture_key) - 1, input, output);
+    static const uint8_t fixture_key[] = "SteadKeyTestKey16";
+    return !steadkey_aes_block(fixture_key, sizeof(fixture_key) - 1, input, output);
 }
 
 static uint16_t management_auth(const smartcard_apdu *request, uint8_t *output, size_t capacity, size_t *written)
@@ -195,7 +195,7 @@ static uint16_t management_auth(const smartcard_apdu *request, uint8_t *output, 
     admin = false;
     const uint8_t *data = request->data;
     if (request->length == sizeof(begin) && !memcmp(data, begin, sizeof(begin))) {
-        witness_issued = random_bytes(witness, sizeof(witness)) == BLUEKEY_OK && management_encrypt(witness, output + 4);
+        witness_issued = random_bytes(witness, sizeof(witness)) == STEADKEY_OK && management_encrypt(witness, output + 4);
         if (!witness_issued) return 0x6581;
         output[2] = 0x80;
     } else {

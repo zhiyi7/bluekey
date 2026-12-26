@@ -1,4 +1,4 @@
-#include "bluekey_record_namespace.h"
+#include "steadkey_record_namespace.h"
 #include "usb_otp_record.h"
 #include "record_utils.h"
 #include "mbedtls/platform_util.h"
@@ -8,7 +8,7 @@ enum { SLOTS = 2, HEADER = 2, SCAN_AT = 5, SCAN_MAX = 38, KEY_AT = SCAN_AT + SCA
        SLOT_SIZE = KEY_AT + 20, V1_SIZE = HEADER + SLOTS * SLOT_SIZE,
        CODE_SIZE = sizeof(((usb_otp_slot_config *)0)->access_code),
        WIRE_SIZE = V1_SIZE + SLOTS * CODE_SIZE };
-static const char path[] = BLUEKEY_RECORD_NS_STATE "/otp_slots";
+static const char path[] = STEADKEY_RECORD_NS_STATE "/otp_slots";
 
 static uint8_t *select_slot(uint8_t wire[WIRE_SIZE], uint8_t slot)
 {
@@ -28,37 +28,37 @@ static void encode_slot(uint8_t wire[SLOT_SIZE], const usb_otp_slot_config *slot
     memcpy(wire + KEY_AT, slot->hmac_key, sizeof(slot->hmac_key));
 }
 
-static bluekey_result load(const vault_item_key *key, uint8_t wire[WIRE_SIZE])
+static steadkey_result load(const vault_item_key *key, uint8_t wire[WIRE_SIZE])
 {
     size_t length = 0;
-    bluekey_result rc = vault_read_item(path, key, wire, WIRE_SIZE, &length);
-    if (rc == BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND) return BLUEKEY_ERR_USB_OTP_SLOTS_RECORD_NOT_FOUND;
-    if (rc == BLUEKEY_ERR_BUFFER_TOO_SMALL) return BLUEKEY_ERR_RECORD_FORMAT_INVALID;
-    if (rc != BLUEKEY_OK) return rc;
+    steadkey_result rc = vault_read_item(path, key, wire, WIRE_SIZE, &length);
+    if (rc == STEADKEY_ERR_VAULT_ITEM_NOT_FOUND) return STEADKEY_ERR_USB_OTP_SLOTS_RECORD_NOT_FOUND;
+    if (rc == STEADKEY_ERR_BUFFER_TOO_SMALL) return STEADKEY_ERR_RECORD_FORMAT_INVALID;
+    if (rc != STEADKEY_OK) return rc;
     /* V2 appends both codes. V1 never retained codes supplied by the host. */
     if (length == V1_SIZE && wire[0] == 1)
         memset(wire + V1_SIZE, 0, WIRE_SIZE - V1_SIZE);
     else if (length != WIRE_SIZE || wire[0] != 2)
-        return BLUEKEY_ERR_RECORD_FORMAT_INVALID;
-    if (!wire[1]) return BLUEKEY_ERR_RECORD_FORMAT_INVALID;
+        return STEADKEY_ERR_RECORD_FORMAT_INVALID;
+    if (!wire[1]) return STEADKEY_ERR_RECORD_FORMAT_INVALID;
     static const uint8_t zero[SLOT_SIZE];
     for (uint8_t i = 0; i < SLOTS; ++i) {
         const uint8_t *slot = select_slot(wire, i);
         if (slot[4] > SCAN_MAX || (!slot[0] && (memcmp(slot, zero, sizeof(zero)) ||
             memcmp(wire + V1_SIZE + i * CODE_SIZE, zero, CODE_SIZE))))
-            return BLUEKEY_ERR_RECORD_FORMAT_INVALID;
+            return STEADKEY_ERR_RECORD_FORMAT_INVALID;
     }
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
-bluekey_result usb_otp_slots_load(usb_otp_slots_state *out)
+steadkey_result usb_otp_slots_load(usb_otp_slots_state *out)
 {
-    if (!out) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (!out) return STEADKEY_ERR_INVALID_ARGUMENT;
     uint8_t wire[WIRE_SIZE];
     vault_item_key key = {0};
-    bluekey_result rc = record_prepare_root_key(BK_SCOPE_USB_OTP, NULL, &key);
-    if (rc == BLUEKEY_OK) rc = load(&key, wire);
-    if (rc == BLUEKEY_OK) {
+    steadkey_result rc = record_prepare_root_key(BK_SCOPE_USB_OTP, NULL, &key);
+    if (rc == STEADKEY_OK) rc = load(&key, wire);
+    if (rc == STEADKEY_OK) {
         *out = (usb_otp_slots_state){.programming_sequence = wire[1]};
         for (size_t i = 0; i < SLOTS; ++i) {
             const uint8_t *p = select_slot(wire, i);
@@ -78,11 +78,11 @@ bluekey_result usb_otp_slots_load(usb_otp_slots_state *out)
     return rc;
 }
 
-bluekey_result usb_otp_slots_store(const usb_otp_slots_state *state)
+steadkey_result usb_otp_slots_store(const usb_otp_slots_state *state)
 {
-    if (!state || !state->programming_sequence) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (!state || !state->programming_sequence) return STEADKEY_ERR_INVALID_ARGUMENT;
     for (size_t i = 0; i < SLOTS; ++i) {
-        if (state->slots[i].scan_length > SCAN_MAX) return BLUEKEY_ERR_INVALID_ARGUMENT;
+        if (state->slots[i].scan_length > SCAN_MAX) return STEADKEY_ERR_INVALID_ARGUMENT;
     }
     uint8_t wire[WIRE_SIZE] = {2, state->programming_sequence};
     for (size_t i = 0; i < SLOTS; ++i) {
@@ -91,15 +91,15 @@ bluekey_result usb_otp_slots_store(const usb_otp_slots_state *state)
             memcpy(wire + V1_SIZE + i * CODE_SIZE, state->slots[i].access_code, CODE_SIZE);
     }
     vault_item_key key = {0};
-    bluekey_result rc = record_prepare_root_key(BK_SCOPE_USB_OTP, NULL, &key);
-    if (rc == BLUEKEY_OK) rc = vault_write_item(path, &key, wire, sizeof(wire));
+    steadkey_result rc = record_prepare_root_key(BK_SCOPE_USB_OTP, NULL, &key);
+    if (rc == STEADKEY_OK) rc = vault_write_item(path, &key, wire, sizeof(wire));
     mbedtls_platform_zeroize(wire, sizeof(wire));
     mbedtls_platform_zeroize(&key, sizeof(key));
     return rc;
 }
 
-bluekey_result usb_otp_slots_reset(void)
+steadkey_result usb_otp_slots_reset(void)
 {
-    const bluekey_result rc = vault_delete_item(path);
-    return rc == BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND ? BLUEKEY_OK : rc;
+    const steadkey_result rc = vault_delete_item(path);
+    return rc == STEADKEY_ERR_VAULT_ITEM_NOT_FOUND ? STEADKEY_OK : rc;
 }

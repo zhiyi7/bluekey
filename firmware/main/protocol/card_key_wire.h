@@ -1,10 +1,10 @@
 #pragma once
 #include "common/card_key.h"
-#include "bluekey_errors.h"
+#include "steadkey_errors.h"
 #include "protocol/smartcard_apdu.h"
 
-enum { BLUEKEY_PIV_WITNESS_REQUEST_BEGIN = 1, BLUEKEY_PIV_WITNESS_REQUEST_FINISH = 2 };
-typedef bluekey_result piv_wire_witness;
+enum { STEADKEY_PIV_WITNESS_REQUEST_BEGIN = 1, STEADKEY_PIV_WITNESS_REQUEST_FINISH = 2 };
+typedef steadkey_result piv_wire_witness;
 
 enum { CARD_P256_POINT_BYTES = 65, CARD_KEY25519_BYTES = 32, CARD_PUBLIC_KEY_PREFIX_BYTES = 5,
        CARD_P256_REPLY_BYTES = CARD_PUBLIC_KEY_PREFIX_BYTES + CARD_P256_POINT_BYTES,

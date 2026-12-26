@@ -12,6 +12,6 @@ typedef enum {
     BK_MAC_PIN_PREKEY,
     BK_MAC_FIDO_PREFLIGHT, BK_MAC_FIDO_UV_PREFLIGHT, BK_MAC_ENTROPY_FALLBACK, BK_MAC_COUNT
 } bk_mac_purpose;
-bluekey_result root_service_mac(bk_mac_purpose purpose, const void *data, size_t length, uint8_t out[KEY_SIZE]);
-bluekey_result root_service_named_record_key(bk_scope scope, const char *name, uint8_t out[KEY_SIZE]);
-bluekey_result root_service_scope_enc_key(bk_scope scope, uint8_t out[KEY_SIZE]);
+steadkey_result root_service_mac(bk_mac_purpose purpose, const void *data, size_t length, uint8_t out[KEY_SIZE]);
+steadkey_result root_service_named_record_key(bk_scope scope, const char *name, uint8_t out[KEY_SIZE]);
+steadkey_result root_service_scope_enc_key(bk_scope scope, uint8_t out[KEY_SIZE]);

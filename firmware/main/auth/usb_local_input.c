@@ -1,12 +1,12 @@
 #include "usecase/shortcut.h"
 /* USB input arbitration and cross-link event handoff; application logic stays in its owner. */
 #include "auth/usb_local_input.h"
-#ifdef BLUEKEY_USB_WEB
+#ifdef STEADKEY_USB_WEB
 #include "protocol/private_confirmation.h"
 #endif
 #include "usecase/device_reset.h"
 #include "input/local_buttons.h"
-#ifdef BLUEKEY_APP_BLE
+#ifdef STEADKEY_APP_BLE
 #include "hal/ble_platform.h"
 #endif
 #include "state_machine/light_state.h"
@@ -15,13 +15,13 @@
 #include "hal/platform_runtime.h"
 #include <stdatomic.h>
 #include "transport/usb.h"
-#ifdef BLUEKEY_USB_OTP
+#ifdef STEADKEY_USB_OTP
 #include "usecase/local_input_policy.h"
 #include "usecase/otp_slot.h"
 #include "protocol/usb_otp.h"
 #include "usecase/settings.h"
 #endif
-#ifdef BLUEKEY_USB_U2F
+#ifdef STEADKEY_USB_U2F
 #include "auth/u2f_presence.h"
 #endif
 
@@ -34,11 +34,11 @@ static bool usb_link_reset_pending(void)
 
 static usb_touch_target usb_touch_pending(int64_t now)
 {
-#ifdef BLUEKEY_USB_OTP
+#ifdef STEADKEY_USB_OTP
     if (usb_otp_waiting_touch(now)) return USB_TOUCH_OTP;
 #endif
-#ifdef BLUEKEY_USB_U2F
-    if (bluekey_u2f_presence_waiting(now)) return USB_TOUCH_U2F;
+#ifdef STEADKEY_USB_U2F
+    if (steadkey_u2f_presence_waiting(now)) return USB_TOUCH_U2F;
 #endif
     (void)now;
     return USB_TOUCH_NONE;
@@ -47,11 +47,11 @@ static usb_touch_target usb_touch_pending(int64_t now)
 static void usb_touch_deliver(usb_touch_target target, int64_t now, int64_t press_started)
 {
     bool touched = false;
-#ifdef BLUEKEY_USB_OTP
+#ifdef STEADKEY_USB_OTP
     if (target == USB_TOUCH_OTP) touched = usb_otp_notify_touch(now, press_started);
 #endif
-#ifdef BLUEKEY_USB_U2F
-    if (target == USB_TOUCH_U2F) touched = bluekey_u2f_presence_note_touch(now, press_started);
+#ifdef STEADKEY_USB_U2F
+    if (target == USB_TOUCH_U2F) touched = steadkey_u2f_presence_note_touch(now, press_started);
 #endif
     (void)target; (void)now; (void)press_started;
     if (touched) board_success();
@@ -59,11 +59,11 @@ static void usb_touch_deliver(usb_touch_target target, int64_t now, int64_t pres
 
 static int64_t usb_touch_started(usb_touch_target target, int64_t now)
 {
-#ifdef BLUEKEY_USB_OTP
+#ifdef STEADKEY_USB_OTP
     if (target == USB_TOUCH_OTP) return usb_otp_waiting_started(now);
 #endif
-#ifdef BLUEKEY_USB_U2F
-    if (target == USB_TOUCH_U2F) return bluekey_u2f_presence_started(now);
+#ifdef STEADKEY_USB_U2F
+    if (target == USB_TOUCH_U2F) return steadkey_u2f_presence_started(now);
 #endif
     (void)target;
     (void)now;
@@ -76,7 +76,7 @@ static struct {
     unsigned epoch;
     int64_t press_started, request_started;
 } routed_touch;
-#ifdef BLUEKEY_USB_OTP
+#ifdef STEADKEY_USB_OTP
 static atomic_int queued_otp_slot = -1;
 #endif
 
@@ -89,7 +89,7 @@ static void post_link_end(int64_t now)
 void usb_local_input_link_ended(void)
 {
     post_link_end(platform_time_us());
-#ifdef BLUEKEY_APP_BLE
+#ifdef STEADKEY_APP_BLE
     ble_platform_notify_input();
 #endif
 }
@@ -147,9 +147,9 @@ bool usb_local_input_link_present(void)
 
 bool usb_local_input_queue_otp(unsigned slot)
 {
-#ifdef BLUEKEY_USB_OTP
+#ifdef STEADKEY_USB_OTP
     if (!usb_platform_shares_application()) return false;
-#ifdef BLUEKEY_USB_WEB
+#ifdef STEADKEY_USB_WEB
     if (usb_web_requested() || usb_web_grant()->generation) return false;
 #endif
     if (!usb_platform_attached() || usb_link_reset_pending() || slot >= 2) return false;
@@ -165,12 +165,12 @@ bool usb_local_input_queue_otp(unsigned slot)
 
 static void poll_peer_shortcuts(int64_t now)
 {
-#ifdef BLUEKEY_USB_OTP
+#ifdef STEADKEY_USB_OTP
     const int queued = atomic_exchange(&queued_otp_slot, -1);
     if (queued >= 0) {
         const unsigned slot = (unsigned)queued;
         if (usb_platform_attached() && !usb_link_reset_pending() && usb_bus_mounted() &&
-            !bluekey_usb_interaction_busy() && bluekey_otp_slot_queue_output(slot)) board_success();
+            !steadkey_usb_interaction_busy() && steadkey_otp_slot_queue_output(slot)) board_success();
     }
 #endif
     if (atomic_load(&routed_touch_pending)) {
@@ -190,14 +190,14 @@ static void poll_local_buttons(int64_t now)
     const int64_t started = usb_touch_started(target, now);
     local_buttons_set_usb_output(usb_local_input_link_present());
     local_buttons_expire(now);
-#ifdef BLUEKEY_USB_WEB
-    const int64_t waiting = bluekey_private_confirmation_waiting_since();
-    board_lights(now, false, usb_web_window_until() > now, bluekey_private_confirmation_pin_active());
+#ifdef STEADKEY_USB_WEB
+    const int64_t waiting = steadkey_private_confirmation_waiting_since();
+    board_lights(now, false, usb_web_window_until() > now, steadkey_private_confirmation_pin_active());
     if (waiting && local_buttons_owns(LOCAL_BUTTONS_MANAGEMENT, waiting)) {
         local_button_event press;
         if (attached && local_buttons_take(&press) && press.gesture == BUTTON_CLICK_1 &&
             press.started_us > waiting && finish_confirmation(LOCAL_BUTTONS_MANAGEMENT, waiting))
-            bluekey_private_confirmation_note_touch(platform_time_us());
+            steadkey_private_confirmation_note_touch(platform_time_us());
         return;
     }
     const bool single_only = false;
@@ -220,19 +220,19 @@ static void poll_local_buttons(int64_t now)
         }
         return;
     }
-#ifdef BLUEKEY_USB_OTP
-    const bluekey_input_action action = bluekey_input_route_idle(
-        &event, NULL, false, usb_local_input_link_present(), bluekey_device_reset_pending());
-#ifdef BLUEKEY_USB_WEB
-    if (action.kind == BLUEKEY_INPUT_OPEN_MANAGEMENT && attached) usb_web_open_window();
+#ifdef STEADKEY_USB_OTP
+    const steadkey_input_action action = steadkey_input_route_idle(
+        &event, NULL, false, usb_local_input_link_present(), steadkey_device_reset_pending());
+#ifdef STEADKEY_USB_WEB
+    if (action.kind == STEADKEY_INPUT_OPEN_MANAGEMENT && attached) usb_web_open_window();
     if (usb_platform_web_mode()) return;
 #endif
-    if ((action.kind == BLUEKEY_INPUT_USB_OTP || action.kind == BLUEKEY_INPUT_USB_OTP_OR_SHORTCUT) &&
+    if ((action.kind == STEADKEY_INPUT_USB_OTP || action.kind == STEADKEY_INPUT_USB_OTP_OR_SHORTCUT) &&
         usb_platform_attached() && !usb_link_reset_pending() && usb_bus_mounted() &&
-        !bluekey_usb_interaction_busy()) {
-        if (bluekey_otp_slot_queue_output(action.slot) ||
-            (action.kind == BLUEKEY_INPUT_USB_OTP_OR_SHORTCUT &&
-             bluekey_otp_slot_queue_shortcut_output(0, bluekey_shortcut_grant(), bluekey_config.key_ms)))
+        !steadkey_usb_interaction_busy()) {
+        if (steadkey_otp_slot_queue_output(action.slot) ||
+            (action.kind == STEADKEY_INPUT_USB_OTP_OR_SHORTCUT &&
+             steadkey_otp_slot_queue_shortcut_output(0, steadkey_shortcut_grant(), steadkey_config.key_ms)))
             board_success();
     }
 #endif
@@ -241,7 +241,7 @@ static void poll_local_buttons(int64_t now)
 void usb_local_input_reset_queue(void)
 {
     atomic_store(&routed_touch_pending, false);
-#ifdef BLUEKEY_USB_OTP
+#ifdef STEADKEY_USB_OTP
     if (usb_platform_shares_application()) atomic_store(&queued_otp_slot, -1);
 #endif
 }
@@ -253,7 +253,7 @@ static bool continue_polling;
 bool usb_local_input_needs_service(void)
 {
     bool pending = continue_polling;
-#ifdef BLUEKEY_USB_OTP
+#ifdef STEADKEY_USB_OTP
     pending |= usb_platform_shares_application() && (atomic_load(&queued_otp_slot) >= 0);
 #endif
     pending |= usb_platform_shares_application() && atomic_load(&routed_touch_pending);
@@ -263,22 +263,22 @@ bool usb_local_input_needs_service(void)
 static bool input_in_progress(void)
 {
     bool pending = false;
-#ifdef BLUEKEY_USB_OTP
-    pending |= usb_otp_waiting_touch(platform_time_us()) || bluekey_otp_slot_output_busy();
+#ifdef STEADKEY_USB_OTP
+    pending |= usb_otp_waiting_touch(platform_time_us()) || steadkey_otp_slot_output_busy();
 #endif
-#ifdef BLUEKEY_USB_U2F
-    pending |= bluekey_u2f_presence_waiting(platform_time_us());
+#ifdef STEADKEY_USB_U2F
+    pending |= steadkey_u2f_presence_waiting(platform_time_us());
 #endif
     return pending;
 }
 
 void usb_local_input_service(int64_t now)
 {
-#ifdef BLUEKEY_USB_OTP
+#ifdef STEADKEY_USB_OTP
     usb_otp_poll(now);
 #endif
     if (usb_platform_shares_application()) {
-#ifdef BLUEKEY_APP_BLE
+#ifdef STEADKEY_APP_BLE
         static bool notified_waiting;
         const bool waiting_now = usb_local_input_waiting_touch(now) || local_buttons_waiting_confirmation();
         if (waiting_now && !notified_waiting) ble_platform_notify_input();

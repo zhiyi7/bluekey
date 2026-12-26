@@ -1,12 +1,12 @@
 import { hexBytes } from "./byte-format.mjs";
-import { BLUEKEY_PRIVATE_VERSION, BlueKeyItemMessageBudgets, BlueKeyOp } from "./bluekey_protocol.generated.js";
+import { STEADKEY_PRIVATE_VERSION, SteadKeyItemMessageBudgets, SteadKeyOp } from "./steadkey_protocol.generated.js";
 import { encodeCbor } from "./transport.js";
 import { getLocale, isEnglish, t } from "./i18n.js";
 
 const itemKinds = [
-    { key: "login", label: "登录信息", labelEn: "Logins", plural: "登录信息", icon: "key", kind: BlueKeyItemMessageBudgets.login.kind },
-    { key: "creditCard", label: "支付卡", labelEn: "Cards", plural: "支付卡", icon: "shield", kind: BlueKeyItemMessageBudgets.creditCard.kind },
-    { key: "secureNote", label: "安全笔记", labelEn: "Secure Notes", plural: "安全笔记", icon: "database", kind: BlueKeyItemMessageBudgets.secureNote.kind },
+    { key: "login", label: "登录信息", labelEn: "Logins", plural: "登录信息", icon: "key", kind: SteadKeyItemMessageBudgets.login.kind },
+    { key: "creditCard", label: "支付卡", labelEn: "Cards", plural: "支付卡", icon: "shield", kind: SteadKeyItemMessageBudgets.creditCard.kind },
+    { key: "secureNote", label: "安全笔记", labelEn: "Secure Notes", plural: "安全笔记", icon: "database", kind: SteadKeyItemMessageBudgets.secureNote.kind },
 ];
 
 function kindLabel(kind) {
@@ -187,7 +187,7 @@ function resultRecord(value, expectedKind, expectedId, expectedRevision) {
     if (itemIdKey(id) !== itemIdKey(expectedId) || revision !== expectedRevision) {
         throw Error("设备返回的条目版本与列表不一致");
     }
-    if (total < 1 || total > BlueKeyItemMessageBudgets[kindByValue.get(expectedKind).key].detailMaxBytes) {
+    if (total < 1 || total > SteadKeyItemMessageBudgets[kindByValue.get(expectedKind).key].detailMaxBytes) {
         throw Error("设备返回的条目详情长度无效");
     }
     const data = new Uint8Array(total);
@@ -268,9 +268,9 @@ export class ItemClient {
 
     async getCapabilities() {
         const token = this.getToken();
-        if (!token) throw Error(t("请先解锁 BlueKey 管理会话", "Unlock the BlueKey management session first"));
+        if (!token) throw Error(t("请先解锁 SteadKey 管理会话", "Unlock the SteadKey management session first"));
         if (this.capabilities && this.capabilitiesToken === token) return this.capabilities;
-        const result = await this.getBoard().sendManagement(BlueKeyOp.item_capabilities, mapFields([99, token]));
+        const result = await this.getBoard().sendManagement(SteadKeyOp.item_capabilities, mapFields([99, token]));
         const kinds = result?.get(5);
         if (!Array.isArray(kinds)) throw Error(t("设备返回了无效的条目容量信息", "Device returned invalid item capacity info"));
         const parsed = new Map();
@@ -296,9 +296,9 @@ export class ItemClient {
         const current = this.grants.get(kind);
         if (current) return current;
         const token = this.getToken();
-        if (!token) throw Error(t("请先解锁 BlueKey 管理会话", "Unlock the BlueKey management session first"));
+        if (!token) throw Error(t("请先解锁 SteadKey 管理会话", "Unlock the SteadKey management session first"));
         const actionLabel = isEnglish() ? `View ${kindLabel(kind)}` : `查看${kindLabel(kind)}`;
-        const result = await this.confirmOperation(BlueKeyOp.item_view_open,
+        const result = await this.confirmOperation(SteadKeyOp.item_view_open,
             mapFields([99, token], [2, kind]), actionLabel, isActive);
         const grant = result?.get(1);
         if (!isActive()) {
@@ -318,7 +318,7 @@ export class ItemClient {
         const token = this.getToken();
         if (!grant || !token) return;
         try {
-            await this.getBoard().sendManagement(BlueKeyOp.item_view_close,
+            await this.getBoard().sendManagement(SteadKeyOp.item_view_close,
                 mapFields([99, token], [98, grant], [2, kind]));
             if (this.grants.get(kind) === grant) this.clearGrant(kind);
         } catch (error) {
@@ -341,7 +341,7 @@ export class ItemClient {
                     if (!isActive() || board !== this.getBoard() || token !== this.getToken()) return [];
                     const args = mapFields([99, token], [98, grant], [2, kind], [10, cursor]);
                     if (revision !== undefined) args.set(11, revision);
-                    const page = await board.sendManagement(BlueKeyOp.item_list, args);
+                    const page = await board.sendManagement(SteadKeyOp.item_list, args);
                     if (!isActive() || board !== this.getBoard() || token !== this.getToken()) return [];
                     const nextRevision = page.get(11);
                     if (!Number.isInteger(nextRevision) || nextRevision < 0) throw Error("设备返回了无效的目录版本");
@@ -390,7 +390,7 @@ export class ItemClient {
         for (let attempt = 0; attempt < 2; attempt++) {
             if (!isActive() || board !== this.getBoard() || token !== this.getToken()) return undefined;
             try {
-                const value = await board.sendManagement(BlueKeyOp.item_read,
+                const value = await board.sendManagement(SteadKeyOp.item_read,
                     mapFields([99, token], [98, grant], [2, kind], [3, item.get(1)], [4, item.get(2)]));
                 if (!isActive() || board !== this.getBoard() || token !== this.getToken()) return undefined;
                 return resultRecord(value, kind, item.get(1), item.get(2));
@@ -419,7 +419,7 @@ export class ItemClient {
     async mutate(operation, kind, values, item) {
         if (!kindByValue.has(kind)) throw Error("未知的条目分类");
         const token = this.getToken();
-        if (!token) throw Error("请先解锁 BlueKey 管理会话");
+        if (!token) throw Error("请先解锁 SteadKey 管理会话");
         const grant = item ? this.grants.get(kind) : undefined;
         if (item && !grant) throw Error(operation === "save" ? "编辑现有条目需要此分类的查看授权" : "删除现有条目需要此分类的查看授权");
         const args = mapFields([99, token], [2, kind]);
@@ -440,13 +440,13 @@ export class ItemClient {
             args.set(4, item.get(2));
             expectedResult = true;
         }
-        const budget = BlueKeyItemMessageBudgets[kindByValue.get(kind).key].saveRequestMaxBytes;
-        const requestBytes = encodeCbor(new Map([["version", BLUEKEY_PRIVATE_VERSION], ["requestId", 0xffffffffffffffffn],
+        const budget = SteadKeyItemMessageBudgets[kindByValue.get(kind).key].saveRequestMaxBytes;
+        const requestBytes = encodeCbor(new Map([["version", STEADKEY_PRIVATE_VERSION], ["requestId", 0xffffffffffffffffn],
             ["args", this.getBoard().managementArguments(args)]])).length;
         if (requestBytes > budget) throw Error("这些字段编码后超过设备对此类记录的请求上限");
         try {
             const response = await this.getBoard().sendManagement(
-                operation === "save" ? BlueKeyOp.item_save : BlueKeyOp.item_delete, args);
+                operation === "save" ? SteadKeyOp.item_save : SteadKeyOp.item_delete, args);
             try { return committedResult(response, expectedResult); }
             catch (error) {
                 error.outcomeUnknown = true;
@@ -628,8 +628,8 @@ function safeWebUrl(value) {
 
 function supportedRecordFields(kind) {
     const common = [1, 2, 3, 4, 5];
-    const fields = kind === BlueKeyItemMessageBudgets.login.kind ? [10, 11, 12, 13, 14, 15, 16]
-        : kind === BlueKeyItemMessageBudgets.creditCard.kind ? [20, 21, 22, 23, 24, 25, 26]
+    const fields = kind === SteadKeyItemMessageBudgets.login.kind ? [10, 11, 12, 13, 14, 15, 16]
+        : kind === SteadKeyItemMessageBudgets.creditCard.kind ? [20, 21, 22, 23, 24, 25, 26]
             : [30, 31];
     return new Set([...common, ...fields]);
 }
@@ -640,7 +640,7 @@ function canEditRecord(kind, fields) {
     if (!Array.from(fields.keys()).every((key) => supported.has(key))) return false;
     if (fields.get(2) !== kind || fields.get(3) !== 1 || !Number.isInteger(fields.get(4))) return false;
     if (fields.has(5) && typeof fields.get(5) !== "string") return false;
-    if (kind === BlueKeyItemMessageBudgets.login.kind) {
+    if (kind === SteadKeyItemMessageBudgets.login.kind) {
         if (typeof fields.get(11) !== "string" || !Array.isArray(fields.get(12)) ||
             !Array.isArray(fields.get(15)) || !fields.get(15).every((tag) => typeof tag === "string") ||
             !Array.isArray(fields.get(16))) return false;
@@ -652,7 +652,7 @@ function canEditRecord(kind, fields) {
             (!target.has(3) || typeof target.get(3) === "string"))) return false;
         if (!fields.get(16).every((extra) => extra instanceof Map && [0, 1, 2, 3, 4, 5].includes(extra.get(1)) &&
             typeof extra.get(2) === "string" && typeof extra.get(3) === "string")) return false;
-    } else if (kind === BlueKeyItemMessageBudgets.creditCard.kind) {
+    } else if (kind === SteadKeyItemMessageBudgets.creditCard.kind) {
         if (typeof fields.get(22) !== "string" || !/^\d{1,24}$/.test(fields.get(22))) return false;
         for (const key of [20, 21, 25, 26]) if (fields.has(key) && typeof fields.get(key) !== "string") return false;
         if (fields.has(23)) {
@@ -693,7 +693,7 @@ function validateFields(kind, values, capability) {
     const minimum = (name, fallback) => fieldLimit(capability, name, 4, fallback);
     const minBytes = (name, fallback) => fieldLimit(capability, name, 7, fallback);
     if (values.has(5)) validateText(values.get(5), t("标题", "Title"), maxBytes("title", 128));
-    if (kind === BlueKeyItemMessageBudgets.login.kind) {
+    if (kind === SteadKeyItemMessageBudgets.login.kind) {
         if (values.has(10)) validateText(values.get(10), t("账号", "Username"), maxBytes("username", 1024));
         validateText(values.get(11), t("密码", "Password"), maxBytes("password", 1024));
         const targets = values.get(12);
@@ -728,7 +728,7 @@ function validateFields(kind, values, capability) {
             validateText(extra.get(2), t("自定义字段名称", "Custom field name"), maxBytes("extra.item.label", 64));
             validateText(extra.get(3), t("自定义字段值", "Custom field value"), maxBytes("extra.item.value", 1024));
         }
-    } else if (kind === BlueKeyItemMessageBudgets.creditCard.kind) {
+    } else if (kind === SteadKeyItemMessageBudgets.creditCard.kind) {
         for (const [key, label, name, limit] of [
             [20, t("持卡人", "Cardholder"), "cardholder", 128],
             [21, t("卡组织", "Network"), "network", 32],
@@ -860,7 +860,7 @@ export class ItemManager {
         this.form.replaceChildren();
         this.renderList();
         this.renderDetailEmpty();
-        this.statusLine.textContent = t("短按 BlueKey 授权查看当前分类。", "Short-press BlueKey to authorize viewing this category.");
+        this.statusLine.textContent = t("短按 SteadKey 授权查看当前分类。", "Short-press SteadKey to authorize viewing this category.");
         this.root.querySelector("[data-item-count]").textContent = t("未读取", "Not loaded");
         this.updateRevokeButton();
     }
@@ -882,8 +882,8 @@ export class ItemManager {
         }
         if (!catalog.loaded && !catalog.loading) {
             this.statusLine.textContent = isEnglish()
-                ? `Short-press BlueKey to view ${kindLabel(this.kind)}.`
-                : `短按 BlueKey，查看${kindLabel(this.kind)}。`;
+                ? `Short-press SteadKey to view ${kindLabel(this.kind)}.`
+                : `短按 SteadKey，查看${kindLabel(this.kind)}。`;
         } else if (catalog.complete && !catalog.loading) {
             this.statusLine.textContent = isEnglish()
                 ? `Loaded ${catalog.entries.length}${catalog.limitText ?? ""}`
@@ -934,8 +934,8 @@ export class ItemManager {
             this.renderList();
             this.renderDetailEmpty();
             this.statusLine.textContent = isEnglish()
-                ? `Short-press BlueKey to view ${kindLabel(kind)}.`
-                : `短按 BlueKey，查看${kindLabel(kind)}。`;
+                ? `Short-press SteadKey to view ${kindLabel(kind)}.`
+                : `短按 SteadKey，查看${kindLabel(kind)}。`;
             this.root.querySelector("[data-item-count]").textContent = t("未读取", "Not loaded") + (catalog.limitText ?? "");
         }
         this.updateCategories();
@@ -993,7 +993,7 @@ export class ItemManager {
             this.createButton.disabled = limit !== null && used >= limit;
             this.statusLine.textContent = this.client.grants.has(kind)
                 ? t("正在读取完整目录…", "Loading full directory…")
-                : (isEnglish() ? `Short-press BlueKey to view ${kindLabel(kind)}.` : "短按 BlueKey，查看" + kindLabel(kind) + "。");
+                : (isEnglish() ? `Short-press SteadKey to view ${kindLabel(kind)}.` : "短按 SteadKey，查看" + kindLabel(kind) + "。");
             const entries = await this.client.list(kind, {
                 isActive: active,
                 onPage: (partial) => {
@@ -1090,16 +1090,16 @@ export class ItemManager {
             const declaredTitle = summary instanceof Map ? summary.get(5) : "";
             const primary = summary instanceof Map ? summary.get(6) : "";
             const secondary = summary instanceof Map ? summary.get(7) : "";
-            const fallback = this.kind === BlueKeyItemMessageBudgets.login.kind
+            const fallback = this.kind === SteadKeyItemMessageBudgets.login.kind
                 ? (typeof primary === "string" && primary ? primary : typeof secondary === "string" ? secondary : t("登录信息", "Login"))
-                : this.kind === BlueKeyItemMessageBudgets.creditCard.kind
+                : this.kind === SteadKeyItemMessageBudgets.creditCard.kind
                     ? (typeof primary === "string" && primary ? primary : t("支付卡", "Card")) : t("安全笔记", "Secure Note");
             buttonNode.append(textNode("strong", "item-row-title", typeof declaredTitle === "string" && declaredTitle ? declaredTitle : fallback));
             if (entry.get(90) !== undefined || (summary instanceof Map && summary.has(90))) {
                 buttonNode.append(textNode("span", "item-row-warning", t("记录无法读取", "Unreadable record")));
             }
             else {
-                const cardTail = this.kind === BlueKeyItemMessageBudgets.creditCard.kind && typeof secondary === "string" && secondary
+                const cardTail = this.kind === SteadKeyItemMessageBudgets.creditCard.kind && typeof secondary === "string" && secondary
                     ? "••••" + secondary : secondary;
                 const detail = typeof primary === "number" ? (isEnglish() ? `${primary} bytes` : primary + " 字节")
                     : [primary, cardTail].filter((value) => typeof value === "string" && value).join(" · ");
@@ -1196,7 +1196,7 @@ export class ItemManager {
         const body = document.createElement("div");
         body.className = "item-detail-fields";
         const matchModes = getMatchModeLabels();
-        if (this.kind === BlueKeyItemMessageBudgets.login.kind) {
+        if (this.kind === SteadKeyItemMessageBudgets.login.kind) {
             this.appendValue(body, t("账号", "Username"), info.get(10) ?? "");
             this.appendValue(body, t("密码", "Password"), info.get(11) ?? "", { secret: true });
             const targets = info.get(12) ?? [];
@@ -1226,7 +1226,7 @@ export class ItemManager {
                     this.appendValue(body, label, extra.get(3) ?? "", { secret: kind === 1 || !knownKind, suffix: knownKind ? 4 : 0 });
                 }
             }
-        } else if (this.kind === BlueKeyItemMessageBudgets.creditCard.kind) {
+        } else if (this.kind === SteadKeyItemMessageBudgets.creditCard.kind) {
             this.appendValue(body, t("持卡人", "Cardholder"), info.get(20) ?? "");
             this.appendValue(body, t("卡组织", "Network"), info.get(21) ?? "");
             this.appendValue(body, t("卡号", "Card number"), info.get(22) ?? "", { secret: true, suffix: 4 });
@@ -1480,11 +1480,11 @@ export class ItemManager {
         }
         const desc = this.root.querySelector("[data-item-dialog-desc]");
         if (desc) desc.textContent = record
-            ? t("修改后将加密保存到 BlueKey，保存前会检查字段长度。", "Changes are encrypted and saved to BlueKey after validating field limits.")
-            : t("填写后将加密保存到 BlueKey，保存前会检查字段长度。", "Entries are encrypted and saved to BlueKey after validating field limits.");
+            ? t("修改后将加密保存到 SteadKey，保存前会检查字段长度。", "Changes are encrypted and saved to SteadKey after validating field limits.")
+            : t("填写后将加密保存到 SteadKey，保存前会检查字段长度。", "Entries are encrypted and saved to SteadKey after validating field limits.");
         const body = document.createElement("div");
         body.className = "item-modal-scroll stack";
-        if (kind === BlueKeyItemMessageBudgets.login.kind) {
+        if (kind === SteadKeyItemMessageBudgets.login.kind) {
             const topGrid = document.createElement("div");
             topGrid.className = "form-grid";
             topGrid.append(
@@ -1550,7 +1550,7 @@ export class ItemManager {
             }, "btn btn-secondary btn-sm", "plus"));
             extras.append(extrasEmpty, extrasList);
             body.append(extras);
-        } else if (kind === BlueKeyItemMessageBudgets.creditCard.kind) {
+        } else if (kind === SteadKeyItemMessageBudgets.creditCard.kind) {
             const currentNetwork = fields?.get(21) ?? "";
             const baseNetworks = getCardNetworkOptions();
             const networkOptions = currentNetwork && !baseNetworks.some(([value]) => value === currentNetwork)
@@ -1652,7 +1652,7 @@ export class ItemManager {
         const values = new Map();
         const title = inputValue(form, "title");
         if (title || existing?.has(5)) values.set(5, title);
-        if (kind === BlueKeyItemMessageBudgets.login.kind) {
+        if (kind === SteadKeyItemMessageBudgets.login.kind) {
             const username = inputValue(form, "username");
             optionalText(values, 10, { value: username }, existing?.has(10));
             values.set(11, inputValue(form, "password"));
@@ -1699,7 +1699,7 @@ export class ItemManager {
                 return extra;
             }).filter(Boolean);
             values.set(16, extras);
-        } else if (kind === BlueKeyItemMessageBudgets.creditCard.kind) {
+        } else if (kind === SteadKeyItemMessageBudgets.creditCard.kind) {
             optionalText(values, 20, { value: inputValue(form, "cardholder") }, existing?.has(20));
             optionalText(values, 21, { value: inputValue(form, "network") }, existing?.has(21));
             const number = inputValue(form, "number").replace(/[ -]/g, "");

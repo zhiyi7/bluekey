@@ -2,7 +2,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
-#include "bluekey_errors.h"
+#include "steadkey_errors.h"
 
 /* Stable board identifier used in management capabilities, not the chip model. */
 const char *platform_board_name(void);
@@ -25,18 +25,18 @@ typedef struct {
 void platform_read_device_info(platform_device_info *info);
 
 typedef enum {
-    BLUEKEY_STARTUP_CRYPTO_FAILED,
-    BLUEKEY_STARTUP_ENTROPY_REQUIRED,
-    BLUEKEY_STARTUP_ENTROPY_DEGRADED,
-    BLUEKEY_STARTUP_ROOT_FAILED,
-    BLUEKEY_STARTUP_RESET_STATE_FAILED,
-    BLUEKEY_STARTUP_PIN_MIGRATION_PENDING,
-    BLUEKEY_STARTUP_OATH_MIGRATION_PENDING,
-    BLUEKEY_STARTUP_BONDS_FAILED
-} bluekey_startup_event;
+    STEADKEY_STARTUP_CRYPTO_FAILED,
+    STEADKEY_STARTUP_ENTROPY_REQUIRED,
+    STEADKEY_STARTUP_ENTROPY_DEGRADED,
+    STEADKEY_STARTUP_ROOT_FAILED,
+    STEADKEY_STARTUP_RESET_STATE_FAILED,
+    STEADKEY_STARTUP_PIN_MIGRATION_PENDING,
+    STEADKEY_STARTUP_OATH_MIGRATION_PENDING,
+    STEADKEY_STARTUP_BONDS_FAILED
+} steadkey_startup_event;
 
-void platform_report_startup(bluekey_startup_event event, long detail);
+void platform_report_startup(steadkey_startup_event event, long detail);
 
-void platform_report_reset_failure(uint8_t stage, bluekey_result result);
+void platform_report_reset_failure(uint8_t stage, steadkey_result result);
 bool platform_secure_notes_supported(void);
 unsigned platform_credential_capacity(void);

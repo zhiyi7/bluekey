@@ -2,11 +2,11 @@
 
 #include <stdbool.h>
 #include <stdint.h>
-#include "bluekey_errors.h"
+#include "steadkey_errors.h"
 
-bluekey_result protection_bonds_initialize(void);
-bluekey_result protection_bonds_prepare_reset(bool preserve, bool erase_root);
-bluekey_result protection_bonds_reset(bool erase_root, bool preserve_bonds);
+steadkey_result protection_bonds_initialize(void);
+steadkey_result protection_bonds_prepare_reset(bool preserve, bool erase_root);
+steadkey_result protection_bonds_reset(bool erase_root, bool preserve_bonds);
 
 int protection_bonds_count(void);
 int protection_bonds_capacity(void);

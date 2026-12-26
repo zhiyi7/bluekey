@@ -80,14 +80,14 @@ bool platform_root_available(uint8_t block)
     return ok;
 }
 
-bluekey_result platform_root_hmac(uint8_t block, const void *input, size_t length, uint8_t output[32])
+steadkey_result platform_root_hmac(uint8_t block, const void *input, size_t length, uint8_t output[32])
 {
-    if ((!input && length) || !output) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if ((!input && length) || !output) return STEADKEY_ERR_INVALID_ARGUMENT;
     uint8_t key[32];
-    if (!read_root_key(block, key)) return BLUEKEY_ERR_ROOT_BINDING_HARDWARE_SLOT_UNAVAILABLE;
-    bluekey_result status = bluekey_hmac(BK_HASH_SHA256, key, sizeof(key), input, length, output);
+    if (!read_root_key(block, key)) return STEADKEY_ERR_ROOT_BINDING_HARDWARE_SLOT_UNAVAILABLE;
+    steadkey_result status = steadkey_hmac(BK_HASH_SHA256, key, sizeof(key), input, length, output);
     mbedtls_platform_zeroize(key, sizeof(key));
-    return status == BLUEKEY_OK ? BLUEKEY_OK : BLUEKEY_ERR_IO_FAILURE;
+    return status == STEADKEY_OK ? STEADKEY_OK : STEADKEY_ERR_IO_FAILURE;
 }
 
 
@@ -108,20 +108,20 @@ bool platform_root_usable(uint8_t block)
     return hardware_root_policy_enabled() && platform_root_available(block);
 }
 
-bluekey_result platform_root_candidates(platform_root_candidate *list, size_t capacity, size_t *count)
+steadkey_result platform_root_candidates(platform_root_candidate *list, size_t capacity, size_t *count)
 {
-    if (!list || !count) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (!list || !count) return STEADKEY_ERR_INVALID_ARGUMENT;
     *count = 0;
-    if (!hardware_root_policy_enabled()) return BLUEKEY_OK;
+    if (!hardware_root_policy_enabled()) return STEADKEY_OK;
     for (uint8_t i = 0; i < RP2350_ROOT_BLOCK_COUNT; ++i) {
         if (!platform_root_available(i)) continue;
-        static const uint8_t label[] = "BlueKey vault root probe v1";
+        static const uint8_t label[] = "SteadKey vault root probe v1";
         uint8_t actual[32];
-        bluekey_result rc = platform_root_hmac(i, label, sizeof(label) - 1, actual);
+        steadkey_result rc = platform_root_hmac(i, label, sizeof(label) - 1, actual);
         mbedtls_platform_zeroize(actual, sizeof(actual));
-        if (rc != BLUEKEY_OK) return rc;
-        if (*count == capacity) return BLUEKEY_ERR_BUFFER_TOO_SMALL;
+        if (rc != STEADKEY_OK) return rc;
+        if (*count == capacity) return STEADKEY_ERR_BUFFER_TOO_SMALL;
         list[(*count)++].slot = i;
     }
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }

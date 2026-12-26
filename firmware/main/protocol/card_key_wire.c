@@ -1,7 +1,7 @@
 #include "common/card_identity.h"
 #include "common/card_key.h"
-#include "bluekey_errors.h"
-#include "protocol/bluekey_status.h"
+#include "steadkey_errors.h"
+#include "protocol/steadkey_status.h"
 #include "protocol/card_key_wire.h"
 #include "common/es256_der.h"
 
@@ -105,7 +105,7 @@ const uint8_t *piv_wire_decode_sign_any(const smartcard_apdu *apdu, size_t *leng
 
 const uint8_t *piv_wire_decode_agree(const smartcard_apdu *apdu)
 {
-    return piv_decode_dynamic_auth(apdu, 0x85, apdu->p1 == BLUEKEY_PIV_P384 ? 97 : CARD_P256_POINT_BYTES, NULL);
+    return piv_decode_dynamic_auth(apdu, 0x85, apdu->p1 == STEADKEY_PIV_P384 ? 97 : CARD_P256_POINT_BYTES, NULL);
 }
 
 const uint8_t *piv_wire_decode_agree_x25519(const smartcard_apdu *apdu)
@@ -118,14 +118,14 @@ piv_wire_witness piv_wire_decode_witness(const smartcard_apdu *apdu,
 {
     *witness = *challenge = NULL;
     static const uint8_t begin[] = {0x7c, 2, 0x80, 0};
-    if (exact_body(apdu, begin, sizeof(begin), 0)) return BLUEKEY_PIV_WITNESS_REQUEST_BEGIN;
+    if (exact_body(apdu, begin, sizeof(begin), 0)) return STEADKEY_PIV_WITNESS_REQUEST_BEGIN;
     const uint8_t *data = apdu->data;
     if (apdu->length != 38 || data[0] != 0x7c || data[1] != 36 ||
         data[2] != 0x80 || data[3] != 16 || data[20] != 0x81 || data[21] != 16)
-        return BLUEKEY_ERR_PIV_WITNESS_REQUEST_FORMAT;
+        return STEADKEY_ERR_PIV_WITNESS_REQUEST_FORMAT;
     *witness = data + 4;
     *challenge = data + 22;
-    return BLUEKEY_PIV_WITNESS_REQUEST_FINISH;
+    return STEADKEY_PIV_WITNESS_REQUEST_FINISH;
 }
 
 bool piv_wire_decode_management_key(const smartcard_apdu *apdu,
@@ -165,7 +165,7 @@ bool piv_wire_decode_generate(const smartcard_apdu *apdu, uint8_t *algorithm,
 
 size_t piv_wire_p384_signature(uint8_t *out, const uint8_t raw[96])
 {
-    const size_t der = bluekey_ecdsa_encode_der(out + 4, raw, 48);
+    const size_t der = steadkey_ecdsa_encode_der(out + 4, raw, 48);
     out[0] = 0x7c;
     out[1] = der + 2;
     out[2] = 0x82;
@@ -189,7 +189,7 @@ size_t card_wire_rsa_public(uint8_t *out, const uint8_t *modulus, size_t bytes, 
 
 size_t piv_wire_write_signature(uint8_t *out, const uint8_t raw[64])
 {
-    const size_t der = bluekey_es256_encode_der(out + 4, raw);
+    const size_t der = steadkey_es256_encode_der(out + 4, raw);
     out[0] = 0x7c;
     out[1] = (uint8_t)(der + 2);
     out[2] = 0x82;
@@ -237,16 +237,16 @@ size_t card_wire_write_key25519_header(uint8_t *out)
 
 uint16_t pgp_wire_decode_key_request(const smartcard_apdu *apdu, pgp_wire_role *role, bool *generate)
 {
-    if ((apdu->p1 != 0x80 && apdu->p1 != 0x81) || apdu->p2) return BLUEKEY_APDU_SW_INCORRECT_P1_P2;
-    if (apdu->length < 2 || apdu->data[1]) return BLUEKEY_APDU_SW_WRONG_DATA;
+    if ((apdu->p1 != 0x80 && apdu->p1 != 0x81) || apdu->p2) return STEADKEY_APDU_SW_INCORRECT_P1_P2;
+    if (apdu->length < 2 || apdu->data[1]) return STEADKEY_APDU_SW_WRONG_DATA;
     switch (apdu->data[0]) {
         case 0xb6: *role = CARD_PGP_SIGNATURE; break;
         case 0xb8: *role = CARD_PGP_DECRYPTION; break;
         case 0xa4: *role = CARD_PGP_AUTHENTICATION; break;
-        default: return BLUEKEY_APDU_SW_REFERENCED_DATA_NOT_FOUND;
+        default: return STEADKEY_APDU_SW_REFERENCED_DATA_NOT_FOUND;
     }
     *generate = apdu->p1 == 0x80;
-    return BLUEKEY_APDU_SW_OK;
+    return STEADKEY_APDU_SW_OK;
 }
 
 const uint8_t *pgp_wire_decode_agree(const smartcard_apdu *apdu, size_t *length)
@@ -270,36 +270,36 @@ const uint8_t *pgp_wire_decode_agree(const smartcard_apdu *apdu, size_t *length)
 uint16_t pgp_wire_decode_import_key(const smartcard_apdu *apdu, pgp_wire_role *role,
     const uint8_t **scalar, size_t *length)
 {
-    if (apdu->p1 != 0x3f || apdu->p2 != 0xff) return BLUEKEY_APDU_SW_INCORRECT_P1_P2;
-    if (!apdu->data || apdu->length < 6) return BLUEKEY_APDU_SW_WRONG_DATA;
+    if (apdu->p1 != 0x3f || apdu->p2 != 0xff) return STEADKEY_APDU_SW_INCORRECT_P1_P2;
+    if (!apdu->data || apdu->length < 6) return STEADKEY_APDU_SW_WRONG_DATA;
     size_t pos = 0, outer_len = 0;
     uint16_t tag = 0;
     if (!ber_read_tag(apdu->data, apdu->length, &pos, &tag) || tag != 0x4d ||
         !ber_read_len(apdu->data, apdu->length, &pos, &outer_len) ||
         pos + outer_len != apdu->length)
-        return BLUEKEY_APDU_SW_WRONG_DATA;
+        return STEADKEY_APDU_SW_WRONG_DATA;
     const uint8_t *body = apdu->data + pos;
     const size_t body_len = outer_len;
     pos = 0;
     size_t dummy = 0;
     if (!ber_read_tag(body, body_len, &pos, &tag) ||
         !ber_read_len(body, body_len, &pos, &dummy) || dummy != 0)
-        return BLUEKEY_APDU_SW_WRONG_DATA;
+        return STEADKEY_APDU_SW_WRONG_DATA;
     switch (tag) {
         case 0xb6: *role = CARD_PGP_SIGNATURE; break;
         case 0xb8: *role = CARD_PGP_DECRYPTION; break;
         case 0xa4: *role = CARD_PGP_AUTHENTICATION; break;
-        default: return BLUEKEY_APDU_SW_WRONG_DATA;
+        default: return STEADKEY_APDU_SW_WRONG_DATA;
     }
     size_t tpl_len = 0, data_len = 0;
     if (!ber_read_tag(body, body_len, &pos, &tag) || tag != 0x7f48 ||
         !ber_read_len(body, body_len, &pos, &tpl_len) || pos + tpl_len > body_len)
-        return BLUEKEY_APDU_SW_WRONG_DATA;
+        return STEADKEY_APDU_SW_WRONG_DATA;
     const uint8_t *tpl = body + pos;
     pos += tpl_len;
     if (!ber_read_tag(body, body_len, &pos, &tag) || tag != 0x5f48 ||
         !ber_read_len(body, body_len, &pos, &data_len) || pos + data_len != body_len)
-        return BLUEKEY_APDU_SW_WRONG_DATA;
+        return STEADKEY_APDU_SW_WRONG_DATA;
     const uint8_t *key_data = body + pos;
     /* Standard RSA import template: exponent, then equal-width P and Q. */
     if (tpl_len && tpl[0] == 0x91) {
@@ -312,10 +312,10 @@ uint16_t pgp_wire_decode_import_key(const smartcard_apdu *apdu, pgp_wire_role *r
             !ber_read_len(tpl, tpl_len, &offset, &q) || offset != tpl_len ||
             p != q || (p != 128 && p != 192 && p != 256) || e + p + q != data_len ||
             memcmp(key_data, (const uint8_t[]){0, 1, 0, 1} + 4 - e, e))
-            return BLUEKEY_APDU_SW_WRONG_DATA;
+            return STEADKEY_APDU_SW_WRONG_DATA;
         *scalar = key_data + e;
         *length = p + q;
-        return BLUEKEY_APDU_SW_OK;
+        return STEADKEY_APDU_SW_OK;
     }
     size_t tpos = 0, dpos = 0;
     *scalar = NULL;
@@ -326,16 +326,16 @@ uint16_t pgp_wire_decode_import_key(const smartcard_apdu *apdu, pgp_wire_role *r
         if (!ber_read_tag(tpl, tpl_len, &tpos, &field_tag) ||
             !ber_read_len(tpl, tpl_len, &tpos, &field_len) ||
             field_len > data_len - dpos)
-            return BLUEKEY_APDU_SW_WRONG_DATA;
+            return STEADKEY_APDU_SW_WRONG_DATA;
         if (field_tag == 0x92) {
-            if (*scalar || field_len > 66) return BLUEKEY_APDU_SW_WRONG_DATA;
+            if (*scalar || field_len > 66) return STEADKEY_APDU_SW_WRONG_DATA;
             *scalar = key_data + dpos;
             *length = field_len;
         }
         dpos += field_len;
     }
-    if (dpos != data_len || !*scalar || !*length) return BLUEKEY_APDU_SW_WRONG_DATA;
-    return BLUEKEY_APDU_SW_OK;
+    if (dpos != data_len || !*scalar || !*length) return STEADKEY_APDU_SW_WRONG_DATA;
+    return STEADKEY_APDU_SW_OK;
 }
 
 static const uint8_t openpgp_aid_prefix[] = {0xd2, 0x76, 0, 1, 0x24, 1};
@@ -364,9 +364,9 @@ bool piv_wire_decode_import(const smartcard_apdu *apdu, uint8_t *scalar,
     const size_t rsa = piv_rsa_bytes(apdu->p1);
     const size_t width = rsa ? 5 * rsa / 2 : piv_private_bytes(apdu->p1);
     uint8_t components = 0;
-    const uint8_t key_tag = (apdu->p1 == BLUEKEY_PIV_P256 || apdu->p1 == BLUEKEY_PIV_P384) ? 0x06 :
-                            apdu->p1 == BLUEKEY_PIV_ED25519 ? 0x07 :
-                            apdu->p1 == BLUEKEY_PIV_X25519 ? 0x08 : 0;
+    const uint8_t key_tag = (apdu->p1 == STEADKEY_PIV_P256 || apdu->p1 == STEADKEY_PIV_P384) ? 0x06 :
+                            apdu->p1 == STEADKEY_PIV_ED25519 ? 0x07 :
+                            apdu->p1 == STEADKEY_PIV_X25519 ? 0x08 : 0;
     if ((!rsa && !key_tag) || !apdu->data) return false;
     bool has_scalar = false, has_pin = false, has_touch = false;
     uint8_t pin = 0, touch = 0;
@@ -426,10 +426,10 @@ size_t pgp_wire_write_tlv(uint8_t *out, uint8_t tag, const uint8_t *val, size_t 
 uint16_t piv_wire_decode_object(const smartcard_apdu *apdu, piv_wire_object *out)
 {
     const uint8_t *data = apdu->data;
-    if (apdu->p1 != 0x3f || apdu->p2 != 0xff) return BLUEKEY_APDU_SW_INCORRECT_P1_P2;
-    if (apdu->length < 3 || data[0] != 0x5c) return BLUEKEY_APDU_SW_FILE_OR_APP_NOT_FOUND;
+    if (apdu->p1 != 0x3f || apdu->p2 != 0xff) return STEADKEY_APDU_SW_INCORRECT_P1_P2;
+    if (apdu->length < 3 || data[0] != 0x5c) return STEADKEY_APDU_SW_FILE_OR_APP_NOT_FOUND;
     const size_t width = data[1], header = 2 + width;
-    if (apdu->length < header) return BLUEKEY_APDU_SW_FILE_OR_APP_NOT_FOUND;
+    if (apdu->length < header) return STEADKEY_APDU_SW_FILE_OR_APP_NOT_FOUND;
     *out = (piv_wire_object){.read = apdu->command == 0xcb, .body = data + header, .length = apdu->length - header};
     if (width == 1 && data[2] == 0x7e) {
         out->kind = PIV_WIRE_OBJECT_DISCOVERY;
@@ -437,7 +437,7 @@ uint16_t piv_wire_decode_object(const smartcard_apdu *apdu, piv_wire_object *out
         out->kind = PIV_WIRE_OBJECT_ADMIN;
     } else if (width == 3 && data[2] == 0x5f && data[3] == 0xff && data[4] == 1) {
         out->kind = PIV_WIRE_OBJECT_CERTIFICATE;
-        out->number = BLUEKEY_PIV_ATTESTATION;
+        out->number = STEADKEY_PIV_ATTESTATION;
     } else if (width == 3 && data[2] == 0x5f && data[3] == 0xc1) {
         const uint8_t tag = data[4];
         out->kind = PIV_WIRE_OBJECT_CERTIFICATE;
@@ -449,12 +449,12 @@ uint16_t piv_wire_decode_object(const smartcard_apdu *apdu, piv_wire_object *out
         case 0x02: case 0x07: case 0x09: case 0x0c:
             out->kind = PIV_WIRE_OBJECT_DATA; out->number = tag; break;
         default:
-            if (tag < 0x0d || tag > 0x20) return BLUEKEY_APDU_SW_FILE_OR_APP_NOT_FOUND;
+            if (tag < 0x0d || tag > 0x20) return STEADKEY_APDU_SW_FILE_OR_APP_NOT_FOUND;
             out->number = (uint8_t)(0x82 + tag - 0x0d);
             break;
         }
-    } else return BLUEKEY_APDU_SW_FILE_OR_APP_NOT_FOUND;
-    return BLUEKEY_APDU_SW_OK;
+    } else return STEADKEY_APDU_SW_FILE_OR_APP_NOT_FOUND;
+    return STEADKEY_APDU_SW_OK;
 }
 
 size_t piv_wire_write_discovery(uint8_t *out, size_t capacity)
@@ -555,55 +555,55 @@ uint16_t pgp_wire_encode_data(const smartcard_apdu *request, uint32_t serial,
     pgp_wire_write_aid(aid, serial);
     uint8_t pin_status[] = {0xc4, 7, view->pw1_valid_once, 64, 64, 64, view->pw1_retries, view->rc_retries, view->pw3_retries};
     uint8_t counter[] = {0x93, 3, (uint8_t)(view->signatures >> 16), (uint8_t)(view->signatures >> 8), (uint8_t)view->signatures};
-    if (request->length) return BLUEKEY_APDU_SW_WRONG_DATA;
+    if (request->length) return STEADKEY_APDU_SW_WRONG_DATA;
     uint16_t tag = pgp_wire_data_tag(request);
     switch (tag) {
         case 0x00c0:
-            if (capacity < sizeof(capabilities) - 2) return BLUEKEY_APDU_SW_WRONG_LENGTH;
+            if (capacity < sizeof(capabilities) - 2) return STEADKEY_APDU_SW_WRONG_LENGTH;
             *written = sizeof(capabilities) - 2;
             memcpy(output, capabilities + 2, *written);
-            return BLUEKEY_APDU_SW_OK;
+            return STEADKEY_APDU_SW_OK;
         case 0x00f9: {
             const uint8_t none[] = {0x81, 1, 0};
             *written = view->kdf_length ? view->kdf_length : sizeof(none);
-            if (capacity < *written) { *written = 0; return BLUEKEY_APDU_SW_WRONG_LENGTH; }
+            if (capacity < *written) { *written = 0; return STEADKEY_APDU_SW_WRONG_LENGTH; }
             memcpy(output, view->kdf_length ? view->kdf : none, *written);
-            return BLUEKEY_APDU_SW_OK;
+            return STEADKEY_APDU_SW_OK;
         }
         case 0x00c1: case 0x00c2: case 0x00c3: {
             uint8_t attr[16];
             unsigned role = tag - 0xc1;
             size_t n = write_pgp_alg_attr(attr, sizeof(attr), tag, role, view->algorithm[role]);
-            if (!n) return BLUEKEY_APDU_SW_WRONG_LENGTH;
+            if (!n) return STEADKEY_APDU_SW_WRONG_LENGTH;
             n -= 2;
-            if (capacity < n) return BLUEKEY_APDU_SW_WRONG_LENGTH;
+            if (capacity < n) return STEADKEY_APDU_SW_WRONG_LENGTH;
             memcpy(output, attr + 2, n);
             *written = n;
-            return BLUEKEY_APDU_SW_OK;
+            return STEADKEY_APDU_SW_OK;
         }
         case 0x004f:
-            if (capacity < sizeof(aid)) return BLUEKEY_APDU_SW_WRONG_LENGTH;
-            memcpy(output, aid, sizeof(aid)); *written = sizeof(aid); return BLUEKEY_APDU_SW_OK;
+            if (capacity < sizeof(aid)) return STEADKEY_APDU_SW_WRONG_LENGTH;
+            memcpy(output, aid, sizeof(aid)); *written = sizeof(aid); return STEADKEY_APDU_SW_OK;
         case 0x5f52:
-            if (capacity < sizeof(historical)) return BLUEKEY_APDU_SW_WRONG_LENGTH;
-            memcpy(output, historical, sizeof(historical)); *written = sizeof(historical); return BLUEKEY_APDU_SW_OK;
+            if (capacity < sizeof(historical)) return STEADKEY_APDU_SW_WRONG_LENGTH;
+            memcpy(output, historical, sizeof(historical)); *written = sizeof(historical); return STEADKEY_APDU_SW_OK;
         case 0x00c4:
-            if (capacity < 7) return BLUEKEY_APDU_SW_WRONG_LENGTH;
-            memcpy(output, pin_status + 2, 7); *written = 7; return BLUEKEY_APDU_SW_OK;
+            if (capacity < 7) return STEADKEY_APDU_SW_WRONG_LENGTH;
+            memcpy(output, pin_status + 2, 7); *written = 7; return STEADKEY_APDU_SW_OK;
         case 0x00d6: case 0x00d7: case 0x00d8:
-            if (capacity < 2) return BLUEKEY_APDU_SW_WRONG_LENGTH;
+            if (capacity < 2) return STEADKEY_APDU_SW_WRONG_LENGTH;
             output[0] = view->uif ? view->uif[tag - 0x00d6] : 0;
             output[1] = 0x20;
             *written = 2;
-            return BLUEKEY_APDU_SW_OK;
+            return STEADKEY_APDU_SW_OK;
         case 0x007a: {
-            if (capacity < 2 + sizeof(counter)) return BLUEKEY_APDU_SW_WRONG_LENGTH;
+            if (capacity < 2 + sizeof(counter)) return STEADKEY_APDU_SW_WRONG_LENGTH;
             *written = pgp_wire_write_tlv(output, 0x7a, counter, sizeof(counter));
-            return BLUEKEY_APDU_SW_OK;
+            return STEADKEY_APDU_SW_OK;
         }
         case 0x00f1:
-            if (capacity < 3) return BLUEKEY_APDU_SW_WRONG_LENGTH;
-            memcpy(output, (const uint8_t[]){BLUEKEY_CARD_VERSION_BYTES}, 3); *written = 3; return BLUEKEY_APDU_SW_OK;
+            if (capacity < 3) return STEADKEY_APDU_SW_WRONG_LENGTH;
+            memcpy(output, (const uint8_t[]){STEADKEY_CARD_VERSION_BYTES}, 3); *written = 3; return STEADKEY_APDU_SW_OK;
         case 0x00fa: {
             /* OpenPGP Card 3.4 §4.4.3.11 Algorithm Information. */
             uint8_t alg_info[256];
@@ -615,22 +615,22 @@ uint16_t pgp_wire_encode_data(const smartcard_apdu *request, uint32_t serial,
                     uint8_t alg = algorithms[i];
                     if (role == CARD_PGP_DECRYPTION && alg == PGP_ALG_ED25519) alg = PGP_ALG_X25519;
                     size_t len = write_pgp_alg_attr(alg_info + n, sizeof(alg_info) - n, 0xc1 + role, role, alg);
-                    if (!len) return BLUEKEY_APDU_SW_WRONG_LENGTH;
+                    if (!len) return STEADKEY_APDU_SW_WRONG_LENGTH;
                     n += len;
                 }
             }
-            if (capacity < n + (n < 128 ? 2 : n < 256 ? 3 : 4)) return BLUEKEY_APDU_SW_WRONG_LENGTH;
+            if (capacity < n + (n < 128 ? 2 : n < 256 ? 3 : 4)) return STEADKEY_APDU_SW_WRONG_LENGTH;
             *written = pgp_wire_write_tlv(output, 0xfa, alg_info, n);
-            return BLUEKEY_APDU_SW_OK;
+            return STEADKEY_APDU_SW_OK;
         }
         case 0x5f50:
-            if (capacity < view->url_length) return BLUEKEY_APDU_SW_WRONG_LENGTH;
+            if (capacity < view->url_length) return STEADKEY_APDU_SW_WRONG_LENGTH;
             if (view->url_length) memcpy(output, view->url, view->url_length);
-            *written = view->url_length; return BLUEKEY_APDU_SW_OK;
+            *written = view->url_length; return STEADKEY_APDU_SW_OK;
         case 0x005e:
-            if (capacity < view->login_length) return BLUEKEY_APDU_SW_WRONG_LENGTH;
+            if (capacity < view->login_length) return STEADKEY_APDU_SW_WRONG_LENGTH;
             if (view->login_length) memcpy(output, view->login, view->login_length);
-            *written = view->login_length; return BLUEKEY_APDU_SW_OK;
+            *written = view->login_length; return STEADKEY_APDU_SW_OK;
         case 0x0065: {
             uint8_t buf[64];
             size_t p = 0;
@@ -638,9 +638,9 @@ uint16_t pgp_wire_encode_data(const smartcard_apdu *request, uint32_t serial,
             buf[p++] = 0x5f; buf[p++] = 0x2d; buf[p++] = view->language_length;
             if (view->language_length) { memcpy(buf + p, view->language, view->language_length); p += view->language_length; }
             buf[p++] = 0x5f; buf[p++] = 0x35; buf[p++] = 1; buf[p++] = view->sex;
-            if (capacity < p + 3) return BLUEKEY_APDU_SW_WRONG_LENGTH;
+            if (capacity < p + 3) return STEADKEY_APDU_SW_WRONG_LENGTH;
             *written = pgp_wire_write_tlv(output, 0x65, buf, p);
-            return BLUEKEY_APDU_SW_OK;
+            return STEADKEY_APDU_SW_OK;
         }
         case 0x006e: {
             uint8_t disc[256], inner[300];
@@ -649,7 +649,7 @@ uint16_t pgp_wire_encode_data(const smartcard_apdu *request, uint32_t serial,
             for (unsigned role = 0; role < CARD_PGP_KEY_COUNT; role++) {
                 size_t len = write_pgp_alg_attr(disc + d, sizeof(disc) - d, 0xc1 + role, role,
                                                 view->algorithm ? view->algorithm[role] : 0);
-                if (!len) return BLUEKEY_APDU_SW_WRONG_LENGTH;
+                if (!len) return STEADKEY_APDU_SW_WRONG_LENGTH;
                 d += len;
             }
             memcpy(disc + d, pin_status, sizeof(pin_status)); d += sizeof(pin_status);
@@ -674,11 +674,11 @@ uint16_t pgp_wire_encode_data(const smartcard_apdu *request, uint32_t serial,
             inner[p++] = 0x5f; inner[p++] = 0x52; inner[p++] = sizeof(historical);
             memcpy(inner + p, historical, sizeof(historical)); p += sizeof(historical);
             p += pgp_wire_write_tlv(inner + p, 0x73, disc, d);
-            if (capacity < p + 3) return BLUEKEY_APDU_SW_WRONG_LENGTH;
+            if (capacity < p + 3) return STEADKEY_APDU_SW_WRONG_LENGTH;
             *written = pgp_wire_write_tlv(output, 0x6e, inner, p);
-            return BLUEKEY_APDU_SW_OK;
+            return STEADKEY_APDU_SW_OK;
         }
-        default: return BLUEKEY_APDU_SW_REFERENCED_DATA_NOT_FOUND;
+        default: return STEADKEY_APDU_SW_REFERENCED_DATA_NOT_FOUND;
     }
 }
 
@@ -738,34 +738,34 @@ uint16_t pgp_wire_decode_data_write(const smartcard_apdu *apdu, pgp_wire_write *
     *out = (pgp_wire_write){.data = apdu->data, .length = length};
     switch (tag) {
         case 0x00f9:
-            if (!decode_kdf(apdu->data, length, &out->kdf)) return BLUEKEY_APDU_SW_WRONG_DATA;
+            if (!decode_kdf(apdu->data, length, &out->kdf)) return STEADKEY_APDU_SW_WRONG_DATA;
             out->kind = PGP_WRITE_KDF; break;
         case 0x005b:
-            if (length > PGP_WIRE_NAME_MAX) return BLUEKEY_APDU_SW_WRONG_LENGTH;
+            if (length > PGP_WIRE_NAME_MAX) return STEADKEY_APDU_SW_WRONG_LENGTH;
             out->kind = PGP_WRITE_NAME; break;
         case 0x5f2d:
-            if (length > PGP_WIRE_LANGUAGE_MAX) return BLUEKEY_APDU_SW_WRONG_LENGTH;
+            if (length > PGP_WIRE_LANGUAGE_MAX) return STEADKEY_APDU_SW_WRONG_LENGTH;
             out->kind = PGP_WRITE_LANGUAGE; break;
         case 0x5f35:
-            if (length != 1) return BLUEKEY_APDU_SW_WRONG_LENGTH;
+            if (length != 1) return STEADKEY_APDU_SW_WRONG_LENGTH;
             out->kind = PGP_WRITE_SEX; break;
         case 0x5f50:
-            if (length > PGP_SPECIAL_DO_MAX) return BLUEKEY_APDU_SW_WRONG_LENGTH;
+            if (length > PGP_SPECIAL_DO_MAX) return STEADKEY_APDU_SW_WRONG_LENGTH;
             out->kind = PGP_WRITE_URL; break;
         case 0x005e:
-            if (length > PGP_SPECIAL_DO_MAX) return BLUEKEY_APDU_SW_WRONG_LENGTH;
+            if (length > PGP_SPECIAL_DO_MAX) return STEADKEY_APDU_SW_WRONG_LENGTH;
             out->kind = PGP_WRITE_LOGIN; break;
         case 0x00c4:
-            if (length != 1 || apdu->data[0] > 1) return BLUEKEY_APDU_SW_WRONG_DATA;
+            if (length != 1 || apdu->data[0] > 1) return STEADKEY_APDU_SW_WRONG_DATA;
             out->kind = PGP_WRITE_PIN_STATUS; break;
         case 0x00c7: case 0x00c8: case 0x00c9:
-            if (length != 20) return BLUEKEY_APDU_SW_WRONG_LENGTH;
+            if (length != 20) return STEADKEY_APDU_SW_WRONG_LENGTH;
             out->kind = PGP_WRITE_FINGERPRINT; out->role = tag - 0x00c7; break;
         case 0x00ce: case 0x00cf: case 0x00d0:
-            if (length != 4) return BLUEKEY_APDU_SW_WRONG_LENGTH;
+            if (length != 4) return STEADKEY_APDU_SW_WRONG_LENGTH;
             out->kind = PGP_WRITE_TIMESTAMP; out->role = tag - 0x00ce; break;
         case 0x00d3:
-            if (length && (length < 8 || length > PGP_WIRE_RESET_CODE_MAX)) return BLUEKEY_APDU_SW_WRONG_LENGTH;
+            if (length && (length < 8 || length > PGP_WIRE_RESET_CODE_MAX)) return STEADKEY_APDU_SW_WRONG_LENGTH;
             out->kind = PGP_WRITE_RESET_CODE; break;
         case 0x00c1: case 0x00c2: case 0x00c3: {
             const bool dec = tag == 0x00c2;
@@ -774,7 +774,7 @@ uint16_t pgp_wire_decode_data_write(const smartcard_apdu *apdu, pgp_wire_write *
             if (length == 6 && apdu->data[0] == 1 && !apdu->data[2] && !apdu->data[3] &&
                 (apdu->data[4] == 17 || apdu->data[4] == 32) && !apdu->data[5]) {
                 const uint8_t bits = apdu->data[1];
-                if (bits != 8 && bits != 12 && bits != 16) return BLUEKEY_APDU_SW_WRONG_DATA;
+                if (bits != 8 && bits != 12 && bits != 16) return STEADKEY_APDU_SW_WRONG_DATA;
                 out->alg = bits == 8 ? PGP_ALG_RSA2048 : bits == 12 ? PGP_ALG_RSA3072 : PGP_ALG_RSA4096;
             } else if (length == 1 + sizeof(pgp_p256_oid) && apdu->data[0] == (dec ? 0x12 : 0x13) &&
                 !memcmp(apdu->data + 1, pgp_p256_oid, sizeof(pgp_p256_oid))) {
@@ -792,19 +792,19 @@ uint16_t pgp_wire_decode_data_write(const smartcard_apdu *apdu, pgp_wire_write *
                        !memcmp(apdu->data + 1, pgp_x25519_oid, sizeof(pgp_x25519_oid))) {
                 out->alg = PGP_ALG_X25519;
             } else {
-                return BLUEKEY_APDU_SW_WRONG_DATA;
+                return STEADKEY_APDU_SW_WRONG_DATA;
             }
             break;
         }
         case 0x00d6: case 0x00d7: case 0x00d8:
-            if (length != 2) return BLUEKEY_APDU_SW_WRONG_LENGTH;
+            if (length != 2) return STEADKEY_APDU_SW_WRONG_LENGTH;
             if (apdu->data[0] > 4 || (apdu->data[1] != 0x20 && apdu->data[1] != 0x00))
-                return BLUEKEY_APDU_SW_WRONG_DATA;
+                return STEADKEY_APDU_SW_WRONG_DATA;
             out->kind = PGP_WRITE_UIF;
             out->role = tag - 0x00d6;
             out->alg = apdu->data[0];
             break;
-        default: return BLUEKEY_APDU_SW_REFERENCED_DATA_NOT_FOUND;
+        default: return STEADKEY_APDU_SW_REFERENCED_DATA_NOT_FOUND;
     }
-    return BLUEKEY_APDU_SW_OK;
+    return STEADKEY_APDU_SW_OK;
 }

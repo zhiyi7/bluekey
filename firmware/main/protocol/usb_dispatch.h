@@ -4,6 +4,6 @@
 #include <stdint.h>
 
 /* USB protocol and application-gate worker. */
-void bluekey_usb_worker_start(int64_t boot_time);
-void bluekey_usb_worker_poll(void);
-bool bluekey_usb_worker_needs_idle_tick(void);
+void steadkey_usb_worker_start(int64_t boot_time);
+void steadkey_usb_worker_poll(void);
+bool steadkey_usb_worker_needs_idle_tick(void);

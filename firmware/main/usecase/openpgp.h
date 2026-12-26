@@ -1,6 +1,6 @@
 #pragma once
 
-#include "bluekey_errors.h"
+#include "steadkey_errors.h"
 #include "common/card_key.h"
 #include <stdbool.h>
 #include <stddef.h>
@@ -77,6 +77,6 @@ typedef struct {
 /* Serialized by the card worker. Input is normalized by the protocol adapter.
  * Grants are read-only facts from authorization; the returned session action is applied there.
  * The response never contains a private scalar or PIN. */
-openpgp_outcome bluekey_openpgp_execute(const openpgp_request *request, openpgp_grant_snapshot grants, openpgp_response *out);
+openpgp_outcome steadkey_openpgp_execute(const openpgp_request *request, openpgp_grant_snapshot grants, openpgp_response *out);
 /* Clear only the OpenPGP record. The caller owns the session lifecycle. */
-bluekey_result bluekey_openpgp_clear_records(void);
+steadkey_result steadkey_openpgp_clear_records(void);

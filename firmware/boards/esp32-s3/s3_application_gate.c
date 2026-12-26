@@ -9,7 +9,7 @@ static SemaphoreHandle_t application;
 static atomic_bool touch_waiting;
 static atomic_bool touch_cancelled;
 
-bool bluekey_s3_application_init(void)
+bool steadkey_s3_application_init(void)
 {
     atomic_store(&touch_waiting, false);
     atomic_store(&touch_cancelled, false);
@@ -17,37 +17,37 @@ bool bluekey_s3_application_init(void)
     return application != NULL;
 }
 
-bool bluekey_s3_application_try_enter(void)
+bool steadkey_s3_application_try_enter(void)
 {
     return application && xSemaphoreTake(application, 0) == pdTRUE;
 }
 
-void bluekey_s3_application_leave(void)
+void steadkey_s3_application_leave(void)
 {
     xSemaphoreGive(application);
 }
 
-void bluekey_s3_application_set_touch_waiting(bool waiting)
+void steadkey_s3_application_set_touch_waiting(bool waiting)
 {
     atomic_store(&touch_waiting, waiting);
 }
 
-bool bluekey_s3_application_touch_waiting(void)
+bool steadkey_s3_application_touch_waiting(void)
 {
     return atomic_load(&touch_waiting);
 }
 
-void bluekey_s3_application_cancel_touch(void)
+void steadkey_s3_application_cancel_touch(void)
 {
     atomic_store(&touch_cancelled, true);
 }
 
-void bluekey_s3_application_clear_cancel(void)
+void steadkey_s3_application_clear_cancel(void)
 {
     atomic_store(&touch_cancelled, false);
 }
 
-bool bluekey_s3_application_touch_cancelled(void)
+bool steadkey_s3_application_touch_cancelled(void)
 {
     return atomic_load(&touch_cancelled);
 }

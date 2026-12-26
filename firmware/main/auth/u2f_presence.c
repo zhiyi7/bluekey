@@ -22,7 +22,7 @@ static void clear_pending(int64_t at)
     mbedtls_platform_zeroize(&touch_pending, sizeof(touch_pending));
 }
 
-bool bluekey_u2f_presence_waiting(int64_t now)
+bool steadkey_u2f_presence_waiting(int64_t now)
 {
     if (!touch_pending.active) return false;
     if ((now - touch_pending.at) >= INT64_C(1000000)) {
@@ -32,14 +32,14 @@ bool bluekey_u2f_presence_waiting(int64_t now)
     return true;
 }
 
-int64_t bluekey_u2f_presence_started(int64_t now)
+int64_t steadkey_u2f_presence_started(int64_t now)
 {
-    return bluekey_u2f_presence_waiting(now) ? touch_pending.started : 0;
+    return steadkey_u2f_presence_waiting(now) ? touch_pending.started : 0;
 }
 
-bool bluekey_u2f_presence_note_touch(int64_t now, int64_t press_started)
+bool steadkey_u2f_presence_note_touch(int64_t now, int64_t press_started)
 {
-    if (!bluekey_u2f_presence_waiting(now) || press_started <= touch_pending.started)
+    if (!steadkey_u2f_presence_waiting(now) || press_started <= touch_pending.started)
         return false;
     touch_granted = touch_pending;
     touch_granted.active = true;
@@ -48,7 +48,7 @@ bool bluekey_u2f_presence_note_touch(int64_t now, int64_t press_started)
     return true;
 }
 
-void bluekey_u2f_presence_cancel_channel(uint32_t cid)
+void steadkey_u2f_presence_cancel_channel(uint32_t cid)
 {
     if (touch_pending.active && touch_pending.cid == cid) {
         clear_pending(platform_time_us());
@@ -58,19 +58,19 @@ void bluekey_u2f_presence_cancel_channel(uint32_t cid)
     }
 }
 
-void bluekey_u2f_presence_reset(void)
+void steadkey_u2f_presence_reset(void)
 {
     clear_pending(platform_time_us());
     mbedtls_platform_zeroize(&touch_granted, sizeof(touch_granted));
 }
 
-bool bluekey_u2f_presence_waiting_for(uint32_t cid, const uint8_t digest[32], int64_t now)
+bool steadkey_u2f_presence_waiting_for(uint32_t cid, const uint8_t digest[32], int64_t now)
 {
-    return bluekey_u2f_presence_waiting(now) && touch_pending.cid == cid &&
+    return steadkey_u2f_presence_waiting(now) && touch_pending.cid == cid &&
            !memcmp(touch_pending.digest, digest, sizeof(touch_pending.digest));
 }
 
-bool bluekey_u2f_presence_take_or_wait(uint32_t cid, const uint8_t digest[32], int64_t now)
+bool steadkey_u2f_presence_take_or_wait(uint32_t cid, const uint8_t digest[32], int64_t now)
 {
     if (touch_granted.active && (now - touch_granted.at) >= INT64_C(2000000)) {
         mbedtls_platform_zeroize(&touch_granted, sizeof(touch_granted));
@@ -86,7 +86,7 @@ bool bluekey_u2f_presence_take_or_wait(uint32_t cid, const uint8_t digest[32], i
     }
     /* CTAP1 clients poll by repeating the same request. Refresh its timeout,
      * but keep the original start for that same request and channel only. */
-    const bool waiting = bluekey_u2f_presence_waiting(now);
+    const bool waiting = steadkey_u2f_presence_waiting(now);
     if (waiting && (touch_pending.cid != cid ||
         memcmp(touch_pending.digest, digest, sizeof(touch_pending.digest)))) return false;
     const int64_t started = waiting ? touch_pending.started : now;

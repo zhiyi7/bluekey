@@ -13,17 +13,17 @@ typedef struct {
 typedef struct { uint8_t failure_count; } pin_retry_state;
 
 /* Board-internal. The caller authorizes first setup and prepares the record. */
-bluekey_result pin_check_create(const pin_check_record *prepared_check);
+steadkey_result pin_check_create(const pin_check_record *prepared_check);
 
 /* Board-only operations. Caller holds the existing board business lock. */
-bluekey_result pin_check_update(const pin_check_record *data);
-bluekey_result pin_check_upsert(const pin_check_record *data);
-bluekey_result pin_retry_find_unique(pin_retry_state *out);
-bluekey_result pin_retry_create(const pin_retry_state *data);
-bluekey_result pin_retry_update(const pin_retry_state *data);
-bluekey_result pin_retry_upsert(const pin_retry_state *data);
+steadkey_result pin_check_update(const pin_check_record *data);
+steadkey_result pin_check_upsert(const pin_check_record *data);
+steadkey_result pin_retry_find_unique(pin_retry_state *out);
+steadkey_result pin_retry_create(const pin_retry_state *data);
+steadkey_result pin_retry_update(const pin_retry_state *data);
+steadkey_result pin_retry_upsert(const pin_retry_state *data);
 /* Explicit repair; normal upsert never treats damaged data as absent. */
-bluekey_result pin_retry_repair(const pin_retry_state *data);
+steadkey_result pin_retry_repair(const pin_retry_state *data);
 typedef enum { PIN_CHANGE_RECORD_OLD, PIN_CHANGE_RECORD_NEW } pin_change_record_role;
 typedef struct {
     vault_item_area source_area;
@@ -34,13 +34,13 @@ typedef struct {
 } pin_change_record;
 
 bool pin_check_record_valid(const pin_check_record *check);
-bluekey_result pin_check_record_binding(const pin_check_record *check, uint8_t digest[32]);
-bluekey_result pin_change_record_exists(pin_change_record_role role);
-bluekey_result pin_change_record_create(pin_change_record_role role, const pin_change_record *data);
-bluekey_result pin_check_find_unique(pin_check_record *out);
+steadkey_result pin_check_record_binding(const pin_check_record *check, uint8_t digest[32]);
+steadkey_result pin_change_record_exists(pin_change_record_role role);
+steadkey_result pin_change_record_create(pin_change_record_role role, const pin_change_record *data);
+steadkey_result pin_check_find_unique(pin_check_record *out);
 /* Caller must clear the operation-local key when finished. */
-bluekey_result pin_change_record_find_unique(pin_change_record_role role, pin_change_record *out);
-bluekey_result pin_change_record_delete(pin_change_record_role role);
-bluekey_result pin_check_delete(void);
-bluekey_result pin_retry_delete(void);
-bluekey_result pin_check_find_active_area(vault_item_area *out);
+steadkey_result pin_change_record_find_unique(pin_change_record_role role, pin_change_record *out);
+steadkey_result pin_change_record_delete(pin_change_record_role role);
+steadkey_result pin_check_delete(void);
+steadkey_result pin_retry_delete(void);
+steadkey_result pin_check_find_active_area(vault_item_area *out);

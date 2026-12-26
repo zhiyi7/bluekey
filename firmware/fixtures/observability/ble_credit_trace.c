@@ -21,7 +21,7 @@ typedef struct {
 static portMUX_TYPE trace_mux = portMUX_INITIALIZER_UNLOCKED;
 static credit_trace trace;
 
-void bluekey_ble_credit_trace_begin(uint16_t handle)
+void steadkey_ble_credit_trace_begin(uint16_t handle)
 {
     const int64_t now = esp_timer_get_time();
     portENTER_CRITICAL(&trace_mux);
@@ -29,7 +29,7 @@ void bluekey_ble_credit_trace_begin(uint16_t handle)
     portEXIT_CRITICAL(&trace_mux);
 }
 
-void bluekey_ble_credit_trace_finish(void)
+void steadkey_ble_credit_trace_finish(void)
 {
     const int64_t deadline = esp_timer_get_time() + DRAIN_US;
     portENTER_CRITICAL(&trace_mux);
@@ -37,7 +37,7 @@ void bluekey_ble_credit_trace_finish(void)
     portEXIT_CRITICAL(&trace_mux);
 }
 
-void bluekey_ble_credit_trace_poll(void)
+void steadkey_ble_credit_trace_poll(void)
 {
     const int64_t now = esp_timer_get_time();
     credit_trace summary = {0};
@@ -48,7 +48,7 @@ void bluekey_ble_credit_trace_poll(void)
     }
     portEXIT_CRITICAL(&trace_mux);
     if (summary.active) {
-        ESP_LOGI("bluekey", "BLE TX credits: %" PRIu32 " events, %" PRIu32 " ACL packets, "
+        ESP_LOGI("steadkey", "BLE TX credits: %" PRIu32 " events, %" PRIu32 " ACL packets, "
                  "%" PRIu32 " single, %" PRIu32 " multi, max %" PRIu32
                  ", gaps <10ms/10-20ms/>20ms=%" PRIu32 "/%" PRIu32 "/%" PRIu32
                  ", first %" PRIi64 " us, span %" PRIi64 " us; "

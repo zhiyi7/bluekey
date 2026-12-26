@@ -9,6 +9,6 @@ typedef struct {
     uint8_t peer[7];
     uint8_t carrier;
     size_t record_limit;
-} bluekey_private_link;
+} steadkey_private_link;
 
-enum { BLUEKEY_PRIVATE_CARRIER_BLE = 1, BLUEKEY_PRIVATE_CARRIER_USB = 2 };
+enum { STEADKEY_PRIVATE_CARRIER_BLE = 1, STEADKEY_PRIVATE_CARRIER_USB = 2 };

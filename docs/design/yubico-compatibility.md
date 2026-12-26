@@ -8,13 +8,13 @@
 
 ## Why a Separate Configuration Is Required
 
-The open-source repository defaults to the test identity in [protocol/usb-identity.json](../../protocol/usb-identity.json) (`0x1209` / `BlueKey`) and does not embed any third-party vendor USB identifiers in source code or default firmware builds.
+The open-source repository defaults to the test identity in [protocol/usb-identity.json](../../protocol/usb-identity.json) (`0x1209` / `SteadKey`) and does not embed any third-party vendor USB identifiers in source code or default firmware builds.
 
-Certain third-party clients (such as Yubico Authenticator / `ykman`) infer device capabilities from USB VID/PID, PC/SC reader names, and firmware version fields. To test interoperability with these clients on your **personal test board**, point the `BLUEKEY_USB_IDENTITY_CONFIG` environment variable to a **private JSON file kept outside the repository**.
+Certain third-party clients (such as Yubico Authenticator / `ykman`) infer device capabilities from USB VID/PID, PC/SC reader names, and firmware version fields. To test interoperability with these clients on your **personal test board**, point the `STEADKEY_USB_IDENTITY_CONFIG` environment variable to a **private JSON file kept outside the repository**.
 
 ## Personal Testing Example
 
-Save this file outside the repository, for example at `~/.config/bluekey/usb-identity.json`:
+Save this file outside the repository, for example at `~/.config/steadkey/usb-identity.json`:
 
 ```json
 {
@@ -24,10 +24,10 @@ Save this file outside the repository, for example at `~/.config/bluekey/usb-ide
   "pid_otp_fido_ccid": "0x0407",
   "bcd_device": "0x0580",
   "manufacturer": "Yubico",
-  "product_fido": "BlueKey FIDO Security Key",
+  "product_fido": "SteadKey FIDO Security Key",
   "product_fido_ccid": "YubiKey FIDO+CCID",
   "product_otp_fido_ccid": "YubiKey OTP+FIDO+CCID",
-  "ccid_fixture_name": "BlueKey CCID Fixture"
+  "ccid_fixture_name": "SteadKey CCID Fixture"
 }
 ```
 
@@ -36,13 +36,13 @@ Save this file outside the repository, for example at `~/.config/bluekey/usb-ide
 Both firmware builds (ESP32-S3 / RP2350) and Python tools/regression scripts read the same environment variable:
 
 ```bash
-export BLUEKEY_USB_IDENTITY_CONFIG="$HOME/.config/bluekey/usb-identity.json"
+export STEADKEY_USB_IDENTITY_CONFIG="$HOME/.config/steadkey/usb-identity.json"
 ```
 
 You can also pass it explicitly to CMake:
 
 ```bash
--DBLUEKEY_USB_IDENTITY_CONFIG="$HOME/.config/bluekey/usb-identity.json"
+-DSTEADKEY_USB_IDENTITY_CONFIG="$HOME/.config/steadkey/usb-identity.json"
 ```
 
 When this variable is unset, all firmware builds and scripts fall back to the repository's default open-source configuration in `protocol/usb-identity.json`.

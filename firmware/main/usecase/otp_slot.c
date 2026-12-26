@@ -32,33 +32,33 @@ static usb_otp_slots_state state;
 static bool state_loaded;
 
 /* Keyboard output uses the shared state machine and the USB transport adapter. */
-static uint8_t type_queue[BLUEKEY_MACRO_MAX];
+static uint8_t type_queue[STEADKEY_MACRO_MAX];
 static size_t type_len;
-static bluekey_keyboard_output output_state;
+static steadkey_keyboard_output output_state;
 static uint32_t type_vault_grant;
 static int64_t type_step_us = 6000;
 
 static bool load_state(void)
 {
-    if (bluekey_device_data_erase_pending()) return false;
+    if (steadkey_device_data_erase_pending()) return false;
     if (state_loaded) return true;
-    const bluekey_result rc = usb_otp_slots_load(&state);
-    if (rc == BLUEKEY_ERR_USB_OTP_SLOTS_RECORD_NOT_FOUND)
+    const steadkey_result rc = usb_otp_slots_load(&state);
+    if (rc == STEADKEY_ERR_USB_OTP_SLOTS_RECORD_NOT_FOUND)
         state = (usb_otp_slots_state){.programming_sequence = 1};
-    else if (rc != BLUEKEY_OK)
+    else if (rc != STEADKEY_OK)
         return false;
     state_loaded = true;
     return true;
 }
 
-bool bluekey_otp_slot_prepare(void) { return load_state(); }
+bool steadkey_otp_slot_prepare(void) { return load_state(); }
 bool usb_otp_is_loaded(void) { return state_loaded; }
-bool bluekey_otp_slot_output_busy(void) { return type_len || output_state.key_down; }
+bool steadkey_otp_slot_output_busy(void) { return type_len || output_state.key_down; }
 
-void bluekey_otp_slot_reset_output(void)
+void steadkey_otp_slot_reset_output(void)
 {
     type_len = 0;
-    output_state = (bluekey_keyboard_output){0};
+    output_state = (steadkey_keyboard_output){0};
     type_vault_grant = 0;
     mbedtls_platform_zeroize(type_queue, sizeof(type_queue));
 }
@@ -67,15 +67,15 @@ static bool commit_state(usb_otp_slots_state *next)
 {
     next->programming_sequence = state.programming_sequence + 1;
     if (!next->programming_sequence) next->programming_sequence = 1;
-    const bool stored = usb_otp_slots_store(next) == BLUEKEY_OK;
+    const bool stored = usb_otp_slots_store(next) == STEADKEY_OK;
     if (stored) state = *next;
     mbedtls_platform_zeroize(next, sizeof(*next));
     return stored;
 }
 
-bool bluekey_otp_slot_status(bool can_load, uint8_t *sequence, uint16_t *flags)
+bool steadkey_otp_slot_status(bool can_load, uint8_t *sequence, uint16_t *flags)
 {
-    if (!sequence || !flags || bluekey_device_data_erase_pending() ||
+    if (!sequence || !flags || steadkey_device_data_erase_pending() ||
         (can_load ? !load_state() : !state_loaded)) return false;
     *sequence = state.programming_sequence;
     *flags = 0;
@@ -94,7 +94,7 @@ static bool protected_slot(const usb_otp_slot_config *slot)
     return mbedtls_ct_memcmp(slot->access_code, unset, sizeof(unset)) != 0;
 }
 
-bool bluekey_otp_slot_program(unsigned index, const bluekey_otp_slot_programming *in, bool update)
+bool steadkey_otp_slot_program(unsigned index, const steadkey_otp_slot_programming *in, bool update)
 {
     if (index >= 2 || !in || !load_state()) return false;
     const usb_otp_slot_config *current = &state.slots[index];
@@ -141,7 +141,7 @@ bool bluekey_otp_slot_program(unsigned index, const bluekey_otp_slot_programming
     return commit_state(&next);
 }
 
-bool bluekey_otp_slot_swap(void)
+bool steadkey_otp_slot_swap(void)
 {
     if (!load_state() || protected_slot(&state.slots[0]) || protected_slot(&state.slots[1])) return false;
     usb_otp_slots_state next = state;
@@ -150,14 +150,14 @@ bool bluekey_otp_slot_swap(void)
     return commit_state(&next);
 }
 
-bool bluekey_otp_slot_note_device_config(void)
+bool steadkey_otp_slot_note_device_config(void)
 {
     if (!load_state()) return false;
     usb_otp_slots_state next = state;
     return commit_state(&next);
 }
 
-bool bluekey_otp_slot_challenge_policy(unsigned index, size_t short_length, size_t *length, bool *touch)
+bool steadkey_otp_slot_challenge_policy(unsigned index, size_t short_length, size_t *length, bool *touch)
 {
     if (index >= 2 || !length || !touch || short_length > 64 ||
         !load_state() || state.slots[index].mode != SLOT_MODE_HMAC) return false;
@@ -167,26 +167,26 @@ bool bluekey_otp_slot_challenge_policy(unsigned index, size_t short_length, size
     return true;
 }
 
-bool bluekey_otp_slot_compute_hmac(unsigned index, const uint8_t *data, size_t length, uint8_t digest[20])
+bool steadkey_otp_slot_compute_hmac(unsigned index, const uint8_t *data, size_t length, uint8_t digest[20])
 {
     if (index >= 2 || !data || !digest || length > 64 || !load_state() ||
         state.slots[index].mode != SLOT_MODE_HMAC) return false;
-    return bluekey_hmac(BK_HASH_SHA1, state.slots[index].hmac_key,
-        sizeof(state.slots[index].hmac_key), data, length, digest) == BLUEKEY_OK;
+    return steadkey_hmac(BK_HASH_SHA1, state.slots[index].hmac_key,
+        sizeof(state.slots[index].hmac_key), data, length, digest) == STEADKEY_OK;
 }
 
 static bool static_slot_ready(unsigned slot_index)
 {
-    if (bluekey_device_data_erase_pending() || !state_loaded || slot_index > 1 || bluekey_otp_slot_output_busy()) return false;
+    if (steadkey_device_data_erase_pending() || !state_loaded || slot_index > 1 || steadkey_otp_slot_output_busy()) return false;
     const usb_otp_slot_config *s = &state.slots[slot_index];
     return s->mode == SLOT_MODE_STATIC && !(s->ticket_flags & TKTFLAG_CHAL_RESP) &&
            (s->config_flags & ~CFGFLAG_KEYBOARD_UPDATE_MASK) == CFGFLAG_SHORT_TICKET &&
            (s->scan_length || (s->ticket_flags & (TKTFLAG_TAB_FIRST | TKTFLAG_APPEND_TAB1 | TKTFLAG_APPEND_CR)));
 }
 
-bool bluekey_otp_slot_queue_output(unsigned slot_index)
+bool steadkey_otp_slot_queue_output(unsigned slot_index)
 {
-    if (!bluekey_otp_slot_can_trigger(slot_index)) return false;
+    if (!steadkey_otp_slot_can_trigger(slot_index)) return false;
     const usb_otp_slot_config *s = &state.slots[slot_index];
     size_t p = 0;
     if (s->ticket_flags & TKTFLAG_TAB_FIRST) type_queue[p++] = 0x2b; // Tab
@@ -197,7 +197,7 @@ bool bluekey_otp_slot_queue_output(unsigned slot_index)
     if (s->ticket_flags & TKTFLAG_APPEND_CR) type_queue[p++] = 0x28;   // Enter
     if (!p) return false;
     type_len = p;
-    output_state = (bluekey_keyboard_output){0};
+    output_state = (steadkey_keyboard_output){0};
     type_vault_grant = 0;
     const uint8_t pacing = s->config_flags & CFGFLAG_KEYBOARD_UPDATE_MASK;
     type_step_us = pacing == 0x0c ? 40000 : pacing == 0x08 ? 20000 : pacing == 0x04 ? 10000 : 6000;
@@ -205,19 +205,19 @@ bool bluekey_otp_slot_queue_output(unsigned slot_index)
     return true;
 }
 
-bool bluekey_otp_slot_can_trigger(unsigned slot_index)
+bool steadkey_otp_slot_can_trigger(unsigned slot_index)
 {
-    return (bluekey_settings_usb_enabled_apps() & 0x0001) && load_state() && static_slot_ready(slot_index);
+    return (steadkey_settings_usb_enabled_apps() & 0x0001) && load_state() && static_slot_ready(slot_index);
 }
 
-bool bluekey_otp_slot_queue_shortcut_output(uint16_t slot, uint32_t vault_grant, uint16_t key_ms)
+bool steadkey_otp_slot_queue_shortcut_output(uint16_t slot, uint32_t vault_grant, uint16_t key_ms)
 {
-    if (bluekey_otp_slot_output_busy()) return false;
-    bluekey_macro macro = {0};
-    if (!bluekey_shortcut_output(slot, vault_grant, &macro)) return false;
+    if (steadkey_otp_slot_output_busy()) return false;
+    steadkey_macro macro = {0};
+    if (!steadkey_shortcut_output(slot, vault_grant, &macro)) return false;
     bool valid = true;
     for (size_t i = 0; i < macro.length; i++) {
-        if (!bluekey_ascii_scancode(macro.text[i], &type_queue[i])) {
+        if (!steadkey_ascii_scancode(macro.text[i], &type_queue[i])) {
             valid = false;
             break;
         }
@@ -229,7 +229,7 @@ bool bluekey_otp_slot_queue_shortcut_output(uint16_t slot, uint32_t vault_grant,
         return false;
     }
     type_len = length;
-    output_state = (bluekey_keyboard_output){0};
+    output_state = (steadkey_keyboard_output){0};
     type_vault_grant = vault_grant;
     type_step_us = (int64_t)(key_ms ? key_ms : 12) * 1000;
     output_state.next_at = platform_time_us();
@@ -238,59 +238,59 @@ bool bluekey_otp_slot_queue_shortcut_output(uint16_t slot, uint32_t vault_grant,
 
 static void forget_slots(void)
 {
-    bluekey_otp_slot_reset_output();
+    steadkey_otp_slot_reset_output();
     if (state_loaded) mbedtls_platform_zeroize(&state, sizeof(state));
     state_loaded = false;
 }
 
-bluekey_otp_output_event bluekey_otp_slot_next_output(int64_t now, bool connected, uint8_t *scancode)
+steadkey_otp_output_event steadkey_otp_slot_next_output(int64_t now, bool connected, uint8_t *scancode)
 {
-    if (bluekey_device_data_erase_pending()) {
+    if (steadkey_device_data_erase_pending()) {
         if (output_state.key_down && connected) {
             *scancode = 0;
-            return BLUEKEY_OTP_OUTPUT_KEY;
+            return STEADKEY_OTP_OUTPUT_KEY;
         }
         forget_slots();
-        return BLUEKEY_OTP_OUTPUT_RESET;
+        return STEADKEY_OTP_OUTPUT_RESET;
     }
     if (!connected) {
-        bluekey_otp_slot_reset_output();
-        return BLUEKEY_OTP_OUTPUT_RESET;
+        steadkey_otp_slot_reset_output();
+        return STEADKEY_OTP_OUTPUT_RESET;
     }
-    if (type_vault_grant && !bluekey_shortcut_valid(type_vault_grant)) {
+    if (type_vault_grant && !steadkey_shortcut_valid(type_vault_grant)) {
         mbedtls_platform_zeroize(type_queue, sizeof(type_queue));
         type_len = output_state.index = 0;
         type_vault_grant = 0;
     }
     if (!type_len) {
         /* Finish an already-sent key release, never keep or resume its text. */
-        if (!output_state.key_down) return BLUEKEY_OTP_OUTPUT_IDLE;
+        if (!output_state.key_down) return STEADKEY_OTP_OUTPUT_IDLE;
         *scancode = 0;
-        return BLUEKEY_OTP_OUTPUT_KEY;
+        return STEADKEY_OTP_OUTPUT_KEY;
     }
-    if (now < output_state.next_at) return BLUEKEY_OTP_OUTPUT_IDLE;
+    if (now < output_state.next_at) return STEADKEY_OTP_OUTPUT_IDLE;
     if (now - output_state.next_at > INT64_C(2000000)) {
         const bool release = output_state.key_down;
-        bluekey_otp_slot_reset_output();
+        steadkey_otp_slot_reset_output();
         if (release) {
             output_state.key_down = true;
             *scancode = 0;
-            return BLUEKEY_OTP_OUTPUT_KEY;
+            return STEADKEY_OTP_OUTPUT_KEY;
         }
-        return BLUEKEY_OTP_OUTPUT_RESET;
+        return STEADKEY_OTP_OUTPUT_RESET;
     }
     *scancode = output_state.key_down ? 0 : type_queue[output_state.index];
-    return BLUEKEY_OTP_OUTPUT_KEY;
+    return STEADKEY_OTP_OUTPUT_KEY;
 }
 
-bool bluekey_otp_slot_output_sent(int64_t now)
+bool steadkey_otp_slot_output_sent(int64_t now)
 {
-    if (bluekey_device_data_erase_pending()) {
+    if (steadkey_device_data_erase_pending()) {
         forget_slots();
         return true;
     }
     if (!type_len) output_state.key_down = false;
-    else if (bluekey_keyboard_output_sent(&output_state, type_len, now, type_step_us)) {
+    else if (steadkey_keyboard_output_sent(&output_state, type_len, now, type_step_us)) {
         type_len = output_state.index = 0;
         type_vault_grant = 0;
         mbedtls_platform_zeroize(type_queue, sizeof(type_queue));

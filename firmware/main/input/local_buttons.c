@@ -8,7 +8,7 @@
 #include "state_machine/light_state.h"
 #include "usecase/local_input_policy.h"
 
-enum { MAX_INPUT_PINS = BLUEKEY_CONFIRM_PIN_CAPACITY + 1, MAX_EVENTS = 16 };
+enum { MAX_INPUT_PINS = STEADKEY_CONFIRM_PIN_CAPACITY + 1, MAX_EVENTS = 16 };
 
 static uint8_t pins[MAX_INPUT_PINS], pin_count, active_confirm = UINT8_MAX;
 static uint32_t boot_hold_ms, output_hold_ms;
@@ -67,10 +67,10 @@ static void enqueue(const button_event *e)
 bool local_buttons_start(bool single_only, uint32_t boot_ms, uint32_t output_ms)
 {
     if (ready) return true;
-    if (board_buttons_start() != BLUEKEY_OK) return false;
+    if (board_buttons_start() != STEADKEY_OK) return false;
     pins[0] = board_hardware_boot_pin();
     const size_t n = board_hardware_confirm_pins(pins + 1);
-    if (n > BLUEKEY_CONFIRM_PIN_CAPACITY) return false;
+    if (n > STEADKEY_CONFIRM_PIN_CAPACITY) return false;
     pin_count = n + 1;
     boot_hold_ms = boot_ms;
     output_hold_ms = output_ms;
@@ -83,7 +83,7 @@ void local_buttons_set_usb_output(bool connected) { requested_usb_output = conne
 
 static uint8_t configured_confirm(void)
 {
-    const uint8_t pin = bluekey_config.confirm_pin;
+    const uint8_t pin = steadkey_config.confirm_pin;
     if (pin == UINT8_MAX) return pin;
     for (unsigned i = 1; i < pin_count; ++i)
         if (pins[i] == pin) return pin;
@@ -98,7 +98,7 @@ static bool bind_gpio(uint8_t gpio, button_gesture gesture, uint32_t hold_ms, bo
     button_binding *handle = &bindings[binding_count];
     const button_end_action end = route_owner
         ? (button_end_action){BUTTON_END_CALL, route_ended} : (button_end_action){0};
-    if (button_dispatch_register_at(spec, enqueue, route_boundary, end, handle) != BLUEKEY_OK)
+    if (button_dispatch_register_at(spec, enqueue, route_boundary, end, handle) != STEADKEY_OK)
         return false;
     ++binding_count;
     if (gesture == BUTTON_HOLD_REACHED)
@@ -150,7 +150,7 @@ static void install_route(input_route route, int64_t boundary)
     clear_route();
     button_dispatch_discard_through(route_boundary);
     board_buttons_set_single_only(owner != LOCAL_BUTTONS_IDLE || single_only);
-    board_buttons_set_click_ms(bluekey_config.click_ms);
+    board_buttons_set_click_ms(steadkey_config.click_ms);
     active_owner = owner;
     active_request = since;
     platform_private_link_lock();
@@ -173,14 +173,14 @@ static void install_route(input_route route, int64_t boundary)
     }
     board_confirmation_indicator(false, platform_time_us());
     if (owner == LOCAL_BUTTONS_SUPPRESSED) return;
-    const bluekey_input_idle_profile profile = {
+    const steadkey_input_idle_profile profile = {
         .single_only = single_only, .usb_output = active_usb_output,
         .main_is_boot = alias_gpio(LOCAL_BUTTON_BOOT) == alias_gpio(LOCAL_BUTTON_MAIN),
         .usb_otp_is_boot = alias_gpio(LOCAL_BUTTON_USB_OTP) == alias_gpio(LOCAL_BUTTON_BOOT),
         .boot_hold_ms = boot_hold_ms, .output_hold_ms = output_hold_ms,
     };
-    bluekey_input_idle_binding idle[BLUEKEY_INPUT_IDLE_BINDING_MAX];
-    const size_t idle_count = bluekey_input_idle_bindings(profile, idle);
+    steadkey_input_idle_binding idle[STEADKEY_INPUT_IDLE_BINDING_MAX];
+    const size_t idle_count = steadkey_input_idle_bindings(profile, idle);
     for (size_t i = 0; i < idle_count; ++i)
         if (!bind_alias(idle[i].key, idle[i].gesture, idle[i].hold_ms, false)) goto fail;
     return;
@@ -206,7 +206,7 @@ static bool select_at(local_button_owner owner, int64_t since, bool single_only,
     if (selected && owner == active_owner && since == active_request &&
         single_only == idle_single && (owner != LOCAL_BUTTONS_IDLE ||
             (active_confirm == configured_confirm() && active_usb_output == requested_usb_output))) {
-        board_buttons_set_click_ms(bluekey_config.click_ms);
+        board_buttons_set_click_ms(steadkey_config.click_ms);
         return true;
     }
     const input_route desired = {owner, since, single_only};
@@ -214,7 +214,7 @@ static bool select_at(local_button_owner owner, int64_t since, bool single_only,
     if (selected && active_owner != LOCAL_BUTTONS_IDLE && binding_count) {
         next_route = desired;
         transition_pending = true;
-        if (button_dispatch_finish(bindings[0]) != BLUEKEY_OK) {
+        if (button_dispatch_finish(bindings[0]) != STEADKEY_OK) {
             transition_pending = false;
             return false;
         }
@@ -269,7 +269,7 @@ bool finish_confirmation(local_button_owner owner, int64_t since)
 {
     if (!confirmation_owner(owner) || !local_buttons_owns(owner, since) || !binding_count) return false;
     next_boundary = platform_time_us();
-    if (button_dispatch_finish(bindings[0]) != BLUEKEY_OK || !selected) return false;
+    if (button_dispatch_finish(bindings[0]) != STEADKEY_OK || !selected) return false;
     text_quiet_until_us = next_boundary + INT64_C(1000000);
     return true;
 }

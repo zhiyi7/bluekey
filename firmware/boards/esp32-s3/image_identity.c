@@ -3,4 +3,4 @@
 
 const char *platform_board_name(void) { return "esp32-s3-supermini"; }
 
-BLUEKEY_DEFINE_ESP_IMAGE("esp32-s3-supermini-v1");
+STEADKEY_DEFINE_ESP_IMAGE("esp32-s3-supermini-v1");

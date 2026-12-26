@@ -6,23 +6,23 @@
 
 static uint32_t presence_epoch;
 
-void bluekey_oath_cancel_touch(void)
+void steadkey_oath_cancel_touch(void)
 {
     ++presence_epoch;
 }
 
-bool bluekey_oath_usb_usable(void)
+bool steadkey_oath_usb_usable(void)
 {
-    return usb_ccid_card_active() && bluekey_runtime_available() &&
-           !bluekey_device_data_erase_pending() && !bluekey_device_reset_restarting();
+    return usb_ccid_card_active() && steadkey_runtime_available() &&
+           !steadkey_device_data_erase_pending() && !steadkey_device_reset_restarting();
 }
 
 static bool touch_valid(uint32_t epoch)
 {
-    return epoch == presence_epoch && bluekey_oath_usb_usable();
+    return epoch == presence_epoch && steadkey_oath_usb_usable();
 }
 
-bool bluekey_oath_confirm_touch(void)
+bool steadkey_oath_confirm_touch(void)
 {
     return usb_card_confirm_touch(INT64_C(10000000), touch_valid, presence_epoch);
 }

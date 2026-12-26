@@ -12,11 +12,11 @@ bool usb_endpoint_transfer(uint8_t port, uint8_t endpoint, uint8_t *data, uint16
 
 
 /* Raw USB bus and HID report events delivered from TinyUSB to protocol dispatch. */
-void bluekey_usb_on_mount(void);
-void bluekey_usb_on_umount(void);
-void bluekey_usb_on_suspend(void);
-void bluekey_usb_on_resume(void);
-uint16_t bluekey_usb_on_hid_get_report(uint8_t instance, uint8_t report_id, bool is_feature,
+void steadkey_usb_on_mount(void);
+void steadkey_usb_on_umount(void);
+void steadkey_usb_on_suspend(void);
+void steadkey_usb_on_resume(void);
+uint16_t steadkey_usb_on_hid_get_report(uint8_t instance, uint8_t report_id, bool is_feature,
                                        uint8_t *buffer, uint16_t capacity);
-void bluekey_usb_on_hid_set_report(uint8_t instance, uint8_t report_id, bool is_feature,
+void steadkey_usb_on_hid_set_report(uint8_t instance, uint8_t report_id, bool is_feature,
                                    bool is_output, const uint8_t *buffer, uint16_t length);

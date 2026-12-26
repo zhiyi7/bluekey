@@ -29,15 +29,15 @@ static uint64_t now_ms(void)
     return us > 0 ? (uint64_t)us / 1000 : 0;
 }
 
-static bool retry_record_needs_repair(bluekey_result rc)
+static bool retry_record_needs_repair(steadkey_result rc)
 {
-    return rc == BLUEKEY_ERR_DATA_CORRUPT || rc == BLUEKEY_ERR_PIN_RETRY_RECORD_FORMAT_INVALID ||
-        rc == BLUEKEY_ERR_PIN_RETRY_CHECK_BINDING_MISMATCH;
+    return rc == STEADKEY_ERR_DATA_CORRUPT || rc == STEADKEY_ERR_PIN_RETRY_RECORD_FORMAT_INVALID ||
+        rc == STEADKEY_ERR_PIN_RETRY_CHECK_BINDING_MISMATCH;
 }
 
-static bluekey_result persist_retry(const pin_retry_state *retry)
+static steadkey_result persist_retry(const pin_retry_state *retry)
 {
-    const bluekey_result rc = pin_retry_upsert(retry);
+    const steadkey_result rc = pin_retry_upsert(retry);
     return retry_record_needs_repair(rc) ? pin_retry_repair(retry) : rc;
 }
 
@@ -46,39 +46,39 @@ static void update_retry(uint8_t count)
     retry_cache.failures = count;
     retry_cache.last_failure_ms = count ? now_ms() : 0;
     pin_retry_state retry = {.failure_count = count};
-    retry_cache.dirty = persist_retry(&retry) != BLUEKEY_OK;
+    retry_cache.dirty = persist_retry(&retry) != STEADKEY_OK;
 }
 
-static bluekey_result sync_retry(const pin_check_record *check)
+static steadkey_result sync_retry(const pin_check_record *check)
 {
     if (retry_cache.loaded && retry_cache.check.area == check->area &&
         retry_cache.check.envelope_length == check->envelope_length &&
         !mbedtls_ct_memcmp(retry_cache.check.encrypted_check, check->encrypted_check, check->envelope_length)) {
         if (retry_cache.dirty) {
             const pin_retry_state retry = {.failure_count = retry_cache.failures};
-            retry_cache.dirty = persist_retry(&retry) != BLUEKEY_OK;
+            retry_cache.dirty = persist_retry(&retry) != STEADKEY_OK;
         }
-        return BLUEKEY_OK;
+        return STEADKEY_OK;
     }
     retry_cache.check = *check;
     retry_cache.loaded = true;
     retry_cache.dirty = false;
     pin_retry_state retry = {0};
-    const bluekey_result rc = pin_retry_find_unique(&retry);
-    if (rc == BLUEKEY_ERR_PIN_RETRY_RECORD_NOT_FOUND) {
+    const steadkey_result rc = pin_retry_find_unique(&retry);
+    if (rc == STEADKEY_ERR_PIN_RETRY_RECORD_NOT_FOUND) {
         /* A freshly published check can have no retry record yet. */
         retry_cache.failures = 0;
         retry_cache.last_failure_ms = 0;
-    } else if (retry_record_needs_repair(rc) || (rc == BLUEKEY_OK && retry.failure_count > LONG_TIER)) {
+    } else if (retry_record_needs_repair(rc) || (rc == STEADKEY_OK && retry.failure_count > LONG_TIER)) {
         update_retry(SHORT_TIER);
-    } else if (rc == BLUEKEY_OK) {
+    } else if (rc == STEADKEY_OK) {
         retry_cache.failures = retry.failure_count;
         retry_cache.last_failure_ms = retry.failure_count ? now_ms() : 0;
     } else {
         retry_cache.loaded = false;
         return rc;
     }
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
 static uint32_t cooldown_ms(void)
@@ -97,45 +97,45 @@ static uint8_t retries_left(void)
     return retry_cache.failures >= RETRY_LIMIT ? 1 : (uint8_t)(RETRY_LIMIT - retry_cache.failures);
 }
 
-static bluekey_result pin_root_mac(const void *data, size_t length, uint8_t out[KEY_SIZE])
+static steadkey_result pin_root_mac(const void *data, size_t length, uint8_t out[KEY_SIZE])
 {
     return root_service_mac(BK_MAC_PIN_PREKEY, data, length, out);
 }
 
-static bluekey_result derive(const pin_input_material *material, vault_keys *keys)
+static steadkey_result derive(const pin_input_material *material, vault_keys *keys)
 {
-    const bluekey_result rc = vault_derive(pin_root_mac, material->bytes, keys);
-    return rc == BLUEKEY_ERR_CRYPTO_PROVIDER_STATE_INVALID ? BLUEKEY_ERR_PIN_ROOT_KEY_UNAVAILABLE : bluekey_crypto_result(rc);
+    const steadkey_result rc = vault_derive(pin_root_mac, material->bytes, keys);
+    return rc == STEADKEY_ERR_CRYPTO_PROVIDER_STATE_INVALID ? STEADKEY_ERR_PIN_ROOT_KEY_UNAVAILABLE : steadkey_crypto_result(rc);
 }
 
-static bluekey_result verify(const pin_check_record *check, const pin_input_material *material,
+static steadkey_result verify(const pin_check_record *check, const pin_input_material *material,
     pin_verify_result *out, vault_item_key *data_key)
 {
     uint8_t check_bytes[CHECK_SIZE];
-    bluekey_result rc = sync_retry(check);
-    if (rc != BLUEKEY_OK) return rc;
+    steadkey_result rc = sync_retry(check);
+    if (rc != STEADKEY_OK) return rc;
     const uint32_t remaining = cooldown_ms();
     if (remaining) {
         *out = (pin_verify_result){PIN_VERIFY_COOLDOWN, retries_left(), remaining};
-        return BLUEKEY_OK;
+        return STEADKEY_OK;
     }
     vault_keys keys = {0};
     rc = derive(material, &keys);
-    if (rc == BLUEKEY_OK) {
+    if (rc == STEADKEY_OK) {
         memcpy(check_bytes, check->encrypted_check, sizeof(check_bytes));
-        const bluekey_result valid = vault_pin_check(false, keys.check, check_bytes);
-        if (valid == BLUEKEY_ERR_CRYPTO_SIGNATURE_INVALID) {
+        const steadkey_result valid = vault_pin_check(false, keys.check, check_bytes);
+        if (valid == STEADKEY_ERR_CRYPTO_SIGNATURE_INVALID) {
             const uint8_t count = retry_cache.failures < LONG_TIER ?
                 (uint8_t)(retry_cache.failures + 1u) : LONG_TIER;
             update_retry(count);
             *out = (pin_verify_result){PIN_VERIFY_WRONG, retries_left(), cooldown_ms()};
-        } else if (valid == BLUEKEY_OK) {
+        } else if (valid == STEADKEY_OK) {
             if (retry_cache.failures || retry_cache.dirty) update_retry(0);
             if (data_key) memcpy(data_key->bytes, keys.data, sizeof(data_key->bytes));
             *out = (pin_verify_result){PIN_VERIFY_MATCH, RETRY_LIMIT, 0};
         } else {
-            rc = valid == BLUEKEY_ERR_CRYPTO_CORRUPTION_DETECTED || valid == BLUEKEY_ERR_CRYPTO_DATA_INVALID ?
-                BLUEKEY_ERR_PIN_CHECK_RECORD_INVALID : bluekey_crypto_result(valid);
+            rc = valid == STEADKEY_ERR_CRYPTO_CORRUPTION_DETECTED || valid == STEADKEY_ERR_CRYPTO_DATA_INVALID ?
+                STEADKEY_ERR_PIN_CHECK_RECORD_INVALID : steadkey_crypto_result(valid);
         }
     }
     mbedtls_platform_zeroize(check_bytes, sizeof(check_bytes));
@@ -143,31 +143,31 @@ static bluekey_result verify(const pin_check_record *check, const pin_input_mate
     return rc;
 }
 
-static bluekey_result prepare_change_records(vault_item_area source_area, const vault_operation_id *change_id,
+static steadkey_result prepare_change_records(vault_item_area source_area, const vault_operation_id *change_id,
     const vault_item_key *old_data_key, const vault_item_key *new_data_key, const pin_check_record *new_check)
 {
     if ((source_area != VAULT_AREA_PRIMARY && source_area != VAULT_AREA_SECONDARY) ||
         !change_id || !old_data_key || !new_data_key || !new_check)
-        return BLUEKEY_ERR_INVALID_ARGUMENT;
+        return STEADKEY_ERR_INVALID_ARGUMENT;
     const vault_item_area target = source_area == VAULT_AREA_PRIMARY ? VAULT_AREA_SECONDARY : VAULT_AREA_PRIMARY;
     if (!pin_check_record_valid(new_check) || new_check->area != target)
-        return BLUEKEY_ERR_INVALID_ARGUMENT;
+        return STEADKEY_ERR_INVALID_ARGUMENT;
 
     pin_check_record current;
-    bluekey_result rc = pin_check_find_unique(&current);
-    if (rc != BLUEKEY_OK) return rc;
-    if (current.area != source_area) return BLUEKEY_ERR_RECORD_BINDING_MISMATCH;
+    steadkey_result rc = pin_check_find_unique(&current);
+    if (rc != STEADKEY_OK) return rc;
+    if (current.area != source_area) return STEADKEY_ERR_RECORD_BINDING_MISMATCH;
 
-    const bluekey_result old = pin_change_record_exists(PIN_CHANGE_RECORD_OLD);
-    if (old != BLUEKEY_OK && old != BLUEKEY_ERR_PIN_CHANGE_ENVELOPE_NOT_FOUND) return old;
-    const bluekey_result new = pin_change_record_exists(PIN_CHANGE_RECORD_NEW);
-    if (new != BLUEKEY_OK && new != BLUEKEY_ERR_PIN_CHANGE_ENVELOPE_NOT_FOUND) return new;
-    if (old == BLUEKEY_OK || new == BLUEKEY_OK) return BLUEKEY_ERR_ALREADY_EXISTS;
+    const steadkey_result old = pin_change_record_exists(PIN_CHANGE_RECORD_OLD);
+    if (old != STEADKEY_OK && old != STEADKEY_ERR_PIN_CHANGE_ENVELOPE_NOT_FOUND) return old;
+    const steadkey_result new = pin_change_record_exists(PIN_CHANGE_RECORD_NEW);
+    if (new != STEADKEY_OK && new != STEADKEY_ERR_PIN_CHANGE_ENVELOPE_NOT_FOUND) return new;
+    if (old == STEADKEY_OK || new == STEADKEY_OK) return STEADKEY_ERR_ALREADY_EXISTS;
 
     pin_change_record record = {.source_area = source_area, .change_id = *change_id, .data_key = *old_data_key};
     rc = pin_check_record_binding(&current, record.check_binding);
-    if (rc == BLUEKEY_OK) rc = pin_change_record_create(PIN_CHANGE_RECORD_OLD, &record);
-    if (rc == BLUEKEY_OK) {
+    if (rc == STEADKEY_OK) rc = pin_change_record_create(PIN_CHANGE_RECORD_OLD, &record);
+    if (rc == STEADKEY_OK) {
         record.data_key = *new_data_key;
         record.prepared_check = *new_check;
         rc = pin_change_record_create(PIN_CHANGE_RECORD_NEW, &record);
@@ -176,7 +176,7 @@ static bluekey_result prepare_change_records(vault_item_area source_area, const 
     return rc;
 }
 
-static const uint8_t session_label[] = "BlueKey vault RAM data v1";
+static const uint8_t session_label[] = "SteadKey vault RAM data v1";
 static struct {
     bool open;
     vault_item_area area;
@@ -194,71 +194,71 @@ bool pin_vault_is_unlocked(void)
     return session.open;
 }
 
-bluekey_result pin_vault_copy_key(vault_item_key *out, vault_item_area *area)
+steadkey_result pin_vault_copy_key(vault_item_key *out, vault_item_area *area)
 {
-    if (!out) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (!out) return STEADKEY_ERR_INVALID_ARGUMENT;
     mbedtls_platform_zeroize(out, sizeof(*out));
-    if (!session.open) return BLUEKEY_ERR_ACCESS_DENIED;
-    const bluekey_result rc = bluekey_crypto_result(vault_unseal(session.transient_key,
+    if (!session.open) return STEADKEY_ERR_ACCESS_DENIED;
+    const steadkey_result rc = steadkey_crypto_result(vault_unseal(session.transient_key,
         session_label, sizeof(session_label) - 1, session.sealed_key,
         sizeof(session.sealed_key), out->bytes, sizeof(out->bytes)));
-    if (rc == BLUEKEY_OK && area) *area = session.area;
-    if (rc != BLUEKEY_OK) mbedtls_platform_zeroize(out, sizeof(*out));
+    if (rc == STEADKEY_OK && area) *area = session.area;
+    if (rc != STEADKEY_OK) mbedtls_platform_zeroize(out, sizeof(*out));
     return rc;
 }
 
-bluekey_result pin_vault_get_status(pin_vault_status *out)
+steadkey_result pin_vault_get_status(pin_vault_status *out)
 {
-    if (!out) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (!out) return STEADKEY_ERR_INVALID_ARGUMENT;
     pin_vault_status status = {.retries_remaining = RETRY_LIMIT};
-    const bluekey_result old = pin_change_record_exists(PIN_CHANGE_RECORD_OLD);
-    const bluekey_result next = pin_change_record_exists(PIN_CHANGE_RECORD_NEW);
-    if (old != BLUEKEY_OK && old != BLUEKEY_ERR_PIN_CHANGE_ENVELOPE_NOT_FOUND) return old;
-    if (next != BLUEKEY_OK && next != BLUEKEY_ERR_PIN_CHANGE_ENVELOPE_NOT_FOUND) return next;
-    status.change_pending = old == BLUEKEY_OK || next == BLUEKEY_OK;
+    const steadkey_result old = pin_change_record_exists(PIN_CHANGE_RECORD_OLD);
+    const steadkey_result next = pin_change_record_exists(PIN_CHANGE_RECORD_NEW);
+    if (old != STEADKEY_OK && old != STEADKEY_ERR_PIN_CHANGE_ENVELOPE_NOT_FOUND) return old;
+    if (next != STEADKEY_OK && next != STEADKEY_ERR_PIN_CHANGE_ENVELOPE_NOT_FOUND) return next;
+    status.change_pending = old == STEADKEY_OK || next == STEADKEY_OK;
 
     pin_check_record check;
-    bluekey_result rc = pin_check_find_unique(&check);
-    if (rc != BLUEKEY_OK && rc != BLUEKEY_ERR_PIN_CHECK_RECORD_NOT_FOUND) return rc;
-    status.configured = rc == BLUEKEY_OK;
+    steadkey_result rc = pin_check_find_unique(&check);
+    if (rc != STEADKEY_OK && rc != STEADKEY_ERR_PIN_CHECK_RECORD_NOT_FOUND) return rc;
+    status.configured = rc == STEADKEY_OK;
     if (status.configured && !status.change_pending) {
         rc = sync_retry(&check);
-        if (rc != BLUEKEY_OK) return rc;
+        if (rc != STEADKEY_OK) return rc;
         status.cooldown_remaining_ms = cooldown_ms();
         status.retries_remaining = retries_left();
     }
     *out = status;
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
 bool pin_vault_is_configured(void)
 {
     vault_item_area area;
-    return pin_check_find_active_area(&area) != BLUEKEY_ERR_PIN_CHECK_RECORD_NOT_FOUND;
+    return pin_check_find_active_area(&area) != STEADKEY_ERR_PIN_CHECK_RECORD_NOT_FOUND;
 }
 
-bluekey_result pin_vault_unlock(const pin_input_material *material, pin_verify_result *out)
+steadkey_result pin_vault_unlock(const pin_input_material *material, pin_verify_result *out)
 {
-    if (!material || !out) return BLUEKEY_ERR_INVALID_ARGUMENT;
-    bluekey_result rc = pin_vault_resume_change();
-    if (rc != BLUEKEY_OK) return BLUEKEY_ERR_PIN_CHANGE_IN_PROGRESS;
+    if (!material || !out) return STEADKEY_ERR_INVALID_ARGUMENT;
+    steadkey_result rc = pin_vault_resume_change();
+    if (rc != STEADKEY_OK) return STEADKEY_ERR_PIN_CHANGE_IN_PROGRESS;
     pin_check_record check;
     rc = pin_check_find_unique(&check);
-    if (rc == BLUEKEY_ERR_PIN_CHECK_RECORD_NOT_FOUND) {
+    if (rc == STEADKEY_ERR_PIN_CHECK_RECORD_NOT_FOUND) {
         *out = (pin_verify_result){PIN_VERIFY_UNSET, RETRY_LIMIT, 0};
-        return BLUEKEY_OK;
+        return STEADKEY_OK;
     }
     vault_item_key key = {0};
-    if (rc == BLUEKEY_OK) rc = verify(&check, material, out, &key);
-    if (rc == BLUEKEY_OK && out->state == PIN_VERIFY_WRONG) pin_vault_lock();
-    if (rc == BLUEKEY_OK && out->state == PIN_VERIFY_MATCH && !session.open) {
-        if (random_bytes(session.transient_key, sizeof(session.transient_key)) != BLUEKEY_OK)
-            rc = BLUEKEY_ERR_RANDOM_GENERATION_FAILED;
+    if (rc == STEADKEY_OK) rc = verify(&check, material, out, &key);
+    if (rc == STEADKEY_OK && out->state == PIN_VERIFY_WRONG) pin_vault_lock();
+    if (rc == STEADKEY_OK && out->state == PIN_VERIFY_MATCH && !session.open) {
+        if (random_bytes(session.transient_key, sizeof(session.transient_key)) != STEADKEY_OK)
+            rc = STEADKEY_ERR_RANDOM_GENERATION_FAILED;
         else
-            rc = bluekey_crypto_result(vault_seal(session.transient_key, session_label,
+            rc = steadkey_crypto_result(vault_seal(session.transient_key, session_label,
                 sizeof(session_label) - 1, key.bytes, sizeof(key.bytes), session.sealed_key,
                 sizeof(session.sealed_key)));
-        if (rc == BLUEKEY_OK) {
+        if (rc == STEADKEY_OK) {
             session.area = check.area;
             session.open = true;
         } else pin_vault_lock();
@@ -305,47 +305,47 @@ static bool pin_plaintext(const uint8_t plain[64], size_t *length, uint8_t *poin
     return true;
 }
 
-static bluekey_result prepare_check(const uint8_t padded_pin[64], vault_item_area area,
+static steadkey_result prepare_check(const uint8_t padded_pin[64], vault_item_area area,
     pin_check_record *check, vault_item_key *data_key)
 {
     fido_config_data config;
-    bluekey_result rc = fido_config_find_unique(&config);
-    if (rc == BLUEKEY_ERR_FIDO_CONFIG_NOT_FOUND) config = (fido_config_data){.min_pin_length = 4};
-    else if (rc != BLUEKEY_OK) return rc;
+    steadkey_result rc = fido_config_find_unique(&config);
+    if (rc == STEADKEY_ERR_FIDO_CONFIG_NOT_FOUND) config = (fido_config_data){.min_pin_length = 4};
+    else if (rc != STEADKEY_OK) return rc;
     if (config.min_pin_length < 4 || config.min_pin_length > 63)
-        return BLUEKEY_ERR_RECORD_FORMAT_INVALID;
+        return STEADKEY_ERR_RECORD_FORMAT_INVALID;
     size_t length = 0;
     uint8_t points;
     if (!pin_plaintext(padded_pin, &length, &points, config.min_pin_length))
-        return BLUEKEY_ERR_PIN_POLICY_VIOLATION;
+        return STEADKEY_ERR_PIN_POLICY_VIOLATION;
     uint8_t hash[32] = {0};
     pin_input_material material = {0};
     vault_keys keys = {0};
     *check = (pin_check_record){.area = area, .code_points = points, .envelope_length = CHECK_SIZE};
-    rc = bluekey_crypto_result(bluekey_sha256(padded_pin, length, hash));
-    if (rc == BLUEKEY_OK) {
+    rc = steadkey_crypto_result(steadkey_sha256(padded_pin, length, hash));
+    if (rc == STEADKEY_OK) {
         memcpy(material.bytes, hash, sizeof(material.bytes));
         rc = derive(&material, &keys);
     }
-    if (rc == BLUEKEY_OK)
-        rc = bluekey_crypto_result(vault_pin_check(true, keys.check, check->encrypted_check));
-    if (rc == BLUEKEY_OK && data_key) memcpy(data_key->bytes, keys.data, sizeof(data_key->bytes));
+    if (rc == STEADKEY_OK)
+        rc = steadkey_crypto_result(vault_pin_check(true, keys.check, check->encrypted_check));
+    if (rc == STEADKEY_OK && data_key) memcpy(data_key->bytes, keys.data, sizeof(data_key->bytes));
     mbedtls_platform_zeroize(hash, sizeof(hash));
     mbedtls_platform_zeroize(&material, sizeof(material));
     mbedtls_platform_zeroize(&keys, sizeof(keys));
     return rc;
 }
 
-bluekey_result pin_vault_set_initial(const uint8_t padded_pin[64])
+steadkey_result pin_vault_set_initial(const uint8_t padded_pin[64])
 {
-    if (!padded_pin) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (!padded_pin) return STEADKEY_ERR_INVALID_ARGUMENT;
     pin_check_record check;
-    bluekey_result rc = pin_check_find_unique(&check);
-    if (rc != BLUEKEY_ERR_PIN_CHECK_RECORD_NOT_FOUND)
-        return rc == BLUEKEY_OK ? BLUEKEY_ERR_ALREADY_EXISTS : rc;
+    steadkey_result rc = pin_check_find_unique(&check);
+    if (rc != STEADKEY_ERR_PIN_CHECK_RECORD_NOT_FOUND)
+        return rc == STEADKEY_OK ? STEADKEY_ERR_ALREADY_EXISTS : rc;
     rc = pin_vault_resume_change();
-    if (rc == BLUEKEY_OK) rc = prepare_check(padded_pin, VAULT_AREA_PRIMARY, &check, NULL);
-    if (rc == BLUEKEY_OK) rc = pin_check_create(&check);
+    if (rc == STEADKEY_OK) rc = prepare_check(padded_pin, VAULT_AREA_PRIMARY, &check, NULL);
+    if (rc == STEADKEY_OK) rc = pin_check_create(&check);
     return rc;
 }
 
@@ -360,29 +360,29 @@ static bool same_check(const pin_check_record *a, const pin_check_record *b)
         !mbedtls_ct_memcmp(a->encrypted_check, b->encrypted_check, a->envelope_length);
 }
 
-static bluekey_result finish_change(const pin_change_record *old, const pin_change_record *next)
+static steadkey_result finish_change(const pin_change_record *old, const pin_change_record *next)
 {
     if (old->source_area != next->source_area || next->source_area == next->prepared_check.area ||
         mbedtls_ct_memcmp(old->change_id.bytes, next->change_id.bytes, sizeof(old->change_id.bytes)) ||
         mbedtls_ct_memcmp(old->check_binding, next->check_binding, sizeof(old->check_binding)))
-        return BLUEKEY_ERR_PIN_CHANGE_STATE_INCOMPLETE;
+        return STEADKEY_ERR_PIN_CHANGE_STATE_INCOMPLETE;
     pin_check_record current;
-    bluekey_result rc = pin_check_find_unique(&current);
-    if (rc != BLUEKEY_OK) return rc;
+    steadkey_result rc = pin_check_find_unique(&current);
+    if (rc != STEADKEY_OK) return rc;
     if (!same_check(&current, &next->prepared_check)) {
         uint8_t binding[32];
         rc = pin_check_record_binding(&current, binding);
-        if (rc != BLUEKEY_OK) return rc;
+        if (rc != STEADKEY_OK) return rc;
         if (current.area != next->source_area || mbedtls_ct_memcmp(binding, next->check_binding, sizeof(binding)))
-            return BLUEKEY_ERR_PIN_CHANGE_STATE_INCOMPLETE;
+            return STEADKEY_ERR_PIN_CHANGE_STATE_INCOMPLETE;
 
         for (record_banked_group group = 0; group < RECORD_BANK_GROUP_COUNT; ++group) {
             rc = record_banked_move_all(group, bank_name(old->source_area),
                 bank_name(next->prepared_check.area), &old->data_key, &next->data_key);
-            if (rc != BLUEKEY_OK) return rc;
+            if (rc != STEADKEY_OK) return rc;
         }
         rc = pin_check_update(&next->prepared_check);
-        if (rc != BLUEKEY_OK) return rc;
+        if (rc != STEADKEY_OK) return rc;
     }
 
     /* A surviving retry record is bound to the old check, not the new PIN. */
@@ -390,89 +390,89 @@ static bluekey_result finish_change(const pin_change_record *old, const pin_chan
     mbedtls_platform_zeroize(&retry_cache, sizeof(retry_cache));
     fido_config_data config;
     rc = fido_config_find_unique(&config);
-    if (rc == BLUEKEY_OK && config.force_pin_change) {
+    if (rc == STEADKEY_OK && config.force_pin_change) {
         config.force_pin_change = false;
         rc = fido_config_upsert(&config);
     }
-    if (rc != BLUEKEY_OK && rc != BLUEKEY_ERR_FIDO_CONFIG_NOT_FOUND) return rc;
+    if (rc != STEADKEY_OK && rc != STEADKEY_ERR_FIDO_CONFIG_NOT_FOUND) return rc;
     /* The new envelope contains the published check and can prove that
      * cleanup is safe if only that envelope survives a restart. */
     rc = pin_change_record_delete(PIN_CHANGE_RECORD_OLD);
-    return rc == BLUEKEY_OK ? pin_change_record_delete(PIN_CHANGE_RECORD_NEW) : rc;
+    return rc == STEADKEY_OK ? pin_change_record_delete(PIN_CHANGE_RECORD_NEW) : rc;
 }
 
-bluekey_result pin_vault_resume_change(void)
+steadkey_result pin_vault_resume_change(void)
 {
     pin_change_record old = {0}, next = {0};
-    const bluekey_result a = pin_change_record_find_unique(PIN_CHANGE_RECORD_OLD, &old);
-    const bluekey_result b = pin_change_record_find_unique(PIN_CHANGE_RECORD_NEW, &next);
-    if (a != BLUEKEY_ERR_PIN_CHANGE_ENVELOPE_NOT_FOUND || b != BLUEKEY_ERR_PIN_CHANGE_ENVELOPE_NOT_FOUND)
+    const steadkey_result a = pin_change_record_find_unique(PIN_CHANGE_RECORD_OLD, &old);
+    const steadkey_result b = pin_change_record_find_unique(PIN_CHANGE_RECORD_NEW, &next);
+    if (a != STEADKEY_ERR_PIN_CHANGE_ENVELOPE_NOT_FOUND || b != STEADKEY_ERR_PIN_CHANGE_ENVELOPE_NOT_FOUND)
         pin_vault_lock();
-    bluekey_result rc;
-    if (a != BLUEKEY_OK && a != BLUEKEY_ERR_PIN_CHANGE_ENVELOPE_NOT_FOUND) rc = a;
-    else if (b != BLUEKEY_OK && b != BLUEKEY_ERR_PIN_CHANGE_ENVELOPE_NOT_FOUND) rc = b;
-    else if (a == BLUEKEY_OK && b == BLUEKEY_OK) {
+    steadkey_result rc;
+    if (a != STEADKEY_OK && a != STEADKEY_ERR_PIN_CHANGE_ENVELOPE_NOT_FOUND) rc = a;
+    else if (b != STEADKEY_OK && b != STEADKEY_ERR_PIN_CHANGE_ENVELOPE_NOT_FOUND) rc = b;
+    else if (a == STEADKEY_OK && b == STEADKEY_OK) {
         rc = finish_change(&old, &next);
-    } else if (a == BLUEKEY_OK || b == BLUEKEY_OK) {
+    } else if (a == STEADKEY_OK || b == STEADKEY_OK) {
         pin_check_record current;
         rc = pin_check_find_unique(&current);
-        if (rc == BLUEKEY_OK && a == BLUEKEY_OK) {
+        if (rc == STEADKEY_OK && a == STEADKEY_OK) {
             uint8_t binding[32];
             rc = pin_check_record_binding(&current, binding);
-            if (rc == BLUEKEY_OK && (current.area != old.source_area ||
+            if (rc == STEADKEY_OK && (current.area != old.source_area ||
                 mbedtls_ct_memcmp(binding, old.check_binding, sizeof(binding))))
-                rc = BLUEKEY_ERR_PIN_CHANGE_STATE_INCOMPLETE;
-            if (rc == BLUEKEY_OK) rc = pin_change_record_delete(PIN_CHANGE_RECORD_OLD);
-        } else if (rc == BLUEKEY_OK) {
+                rc = STEADKEY_ERR_PIN_CHANGE_STATE_INCOMPLETE;
+            if (rc == STEADKEY_OK) rc = pin_change_record_delete(PIN_CHANGE_RECORD_OLD);
+        } else if (rc == STEADKEY_OK) {
             rc = same_check(&current, &next.prepared_check) ? pin_change_record_delete(PIN_CHANGE_RECORD_NEW)
-                                                          : BLUEKEY_ERR_PIN_CHANGE_STATE_INCOMPLETE;
+                                                          : STEADKEY_ERR_PIN_CHANGE_STATE_INCOMPLETE;
         }
-    } else rc = BLUEKEY_OK;
+    } else rc = STEADKEY_OK;
     mbedtls_platform_zeroize(&old, sizeof(old));
     mbedtls_platform_zeroize(&next, sizeof(next));
     return rc;
 }
 
-bluekey_result pin_vault_change(const pin_input_material *old_pin, const uint8_t padded_new_pin[64])
+steadkey_result pin_vault_change(const pin_input_material *old_pin, const uint8_t padded_new_pin[64])
 {
-    if (!old_pin || !padded_new_pin) return BLUEKEY_ERR_INVALID_ARGUMENT;
-    bluekey_result rc = pin_vault_resume_change();
-    if (rc != BLUEKEY_OK) return BLUEKEY_ERR_PIN_CHANGE_IN_PROGRESS;
+    if (!old_pin || !padded_new_pin) return STEADKEY_ERR_INVALID_ARGUMENT;
+    steadkey_result rc = pin_vault_resume_change();
+    if (rc != STEADKEY_OK) return STEADKEY_ERR_PIN_CHANGE_IN_PROGRESS;
 
     pin_check_record current, next;
     rc = pin_check_find_unique(&current);
-    if (rc != BLUEKEY_OK) return rc;
+    if (rc != STEADKEY_OK) return rc;
     const vault_item_area target = current.area == VAULT_AREA_PRIMARY ? VAULT_AREA_SECONDARY : VAULT_AREA_PRIMARY;
     vault_item_key old_key = {0}, new_key = {0};
     pin_verify_result result;
     rc = verify(&current, old_pin, &result, &old_key);
-    if (rc == BLUEKEY_OK && result.state == PIN_VERIFY_WRONG) {
+    if (rc == STEADKEY_OK && result.state == PIN_VERIFY_WRONG) {
         pin_vault_lock();
-        rc = BLUEKEY_ERR_PIN_VERIFICATION_MISMATCH;
+        rc = STEADKEY_ERR_PIN_VERIFICATION_MISMATCH;
     }
-    if (rc == BLUEKEY_OK && result.state == PIN_VERIFY_COOLDOWN) rc = BLUEKEY_ERR_PIN_COOLDOWN_ACTIVE;
-    if (rc == BLUEKEY_OK) rc = prepare_check(padded_new_pin, target, &next, &new_key);
-    if (rc == BLUEKEY_OK && !mbedtls_ct_memcmp(old_key.bytes, new_key.bytes, sizeof(old_key.bytes)))
-        rc = BLUEKEY_ERR_PIN_NEW_EQUALS_CURRENT;
-    for (record_banked_group group = 0; rc == BLUEKEY_OK && group < RECORD_BANK_GROUP_COUNT; ++group) {
+    if (rc == STEADKEY_OK && result.state == PIN_VERIFY_COOLDOWN) rc = STEADKEY_ERR_PIN_COOLDOWN_ACTIVE;
+    if (rc == STEADKEY_OK) rc = prepare_check(padded_new_pin, target, &next, &new_key);
+    if (rc == STEADKEY_OK && !mbedtls_ct_memcmp(old_key.bytes, new_key.bytes, sizeof(old_key.bytes)))
+        rc = STEADKEY_ERR_PIN_NEW_EQUALS_CURRENT;
+    for (record_banked_group group = 0; rc == STEADKEY_OK && group < RECORD_BANK_GROUP_COUNT; ++group) {
         uint32_t count;
         rc = record_banked_count(group, bank_name(target), &count);
-        if (rc == BLUEKEY_OK && count) rc = BLUEKEY_ERR_NAMESPACE_NOT_EMPTY;
+        if (rc == STEADKEY_OK && count) rc = STEADKEY_ERR_NAMESPACE_NOT_EMPTY;
     }
     /* Earlier versions wrote unbounded index buckets. Reject incompatible
      * sizes before publishing either change record or moving any data. */
-    if (rc == BLUEKEY_OK) rc = login_check_index_sizes(bank_name(current.area));
-    if (rc == BLUEKEY_OK) {
+    if (rc == STEADKEY_OK) rc = login_check_index_sizes(bank_name(current.area));
+    if (rc == STEADKEY_OK) {
         vault_operation_id id;
-        if (random_bytes(id.bytes, sizeof(id.bytes)) != BLUEKEY_OK) rc = BLUEKEY_ERR_RANDOM_GENERATION_FAILED;
+        if (random_bytes(id.bytes, sizeof(id.bytes)) != STEADKEY_OK) rc = STEADKEY_ERR_RANDOM_GENERATION_FAILED;
         else {
             rc = prepare_change_records(current.area, &id, &old_key, &new_key, &next);
-            if (rc == BLUEKEY_OK) {
+            if (rc == STEADKEY_OK) {
                 pin_vault_lock();
-                if (pin_vault_resume_change() != BLUEKEY_OK) rc = BLUEKEY_ERR_PIN_CHANGE_IN_PROGRESS;
-            } else if (rc == BLUEKEY_ERR_COMMIT_UNCONFIRMED) {
+                if (pin_vault_resume_change() != STEADKEY_OK) rc = STEADKEY_ERR_PIN_CHANGE_IN_PROGRESS;
+            } else if (rc == STEADKEY_ERR_COMMIT_UNCONFIRMED) {
                 pin_vault_lock();
-                rc = BLUEKEY_ERR_PIN_CHANGE_IN_PROGRESS;
+                rc = STEADKEY_ERR_PIN_CHANGE_IN_PROGRESS;
             }
         }
     }
@@ -482,24 +482,24 @@ bluekey_result pin_vault_change(const pin_input_material *old_pin, const uint8_t
 }
 
 
-bluekey_result pin_vault_clear(void)
+steadkey_result pin_vault_clear(void)
 {
     for (record_banked_group group = 0; group < RECORD_BANK_GROUP_COUNT; ++group) {
         for (char area = 'a'; area <= 'b'; ++area) {
             uint32_t count;
-            const bluekey_result rc = record_banked_count(group, area, &count);
-            if (rc != BLUEKEY_OK) return rc;
-            if (count) return BLUEKEY_ERR_NAMESPACE_NOT_EMPTY;
+            const steadkey_result rc = record_banked_count(group, area, &count);
+            if (rc != STEADKEY_OK) return rc;
+            if (count) return STEADKEY_ERR_NAMESPACE_NOT_EMPTY;
         }
     }
     pin_vault_lock();
     mbedtls_platform_zeroize(&retry_cache, sizeof(retry_cache));
-    bluekey_result rc = pin_change_record_delete(PIN_CHANGE_RECORD_NEW);
-    if (rc != BLUEKEY_OK && rc != BLUEKEY_ERR_PIN_CHANGE_ENVELOPE_NOT_FOUND) return rc;
+    steadkey_result rc = pin_change_record_delete(PIN_CHANGE_RECORD_NEW);
+    if (rc != STEADKEY_OK && rc != STEADKEY_ERR_PIN_CHANGE_ENVELOPE_NOT_FOUND) return rc;
     rc = pin_change_record_delete(PIN_CHANGE_RECORD_OLD);
-    if (rc != BLUEKEY_OK && rc != BLUEKEY_ERR_PIN_CHANGE_ENVELOPE_NOT_FOUND) return rc;
+    if (rc != STEADKEY_OK && rc != STEADKEY_ERR_PIN_CHANGE_ENVELOPE_NOT_FOUND) return rc;
     rc = pin_retry_delete();
-    if (rc != BLUEKEY_OK && rc != BLUEKEY_ERR_PIN_RETRY_RECORD_NOT_FOUND) return rc;
+    if (rc != STEADKEY_OK && rc != STEADKEY_ERR_PIN_RETRY_RECORD_NOT_FOUND) return rc;
     rc = pin_check_delete();
-    return rc == BLUEKEY_ERR_PIN_CHECK_RECORD_NOT_FOUND ? BLUEKEY_OK : rc;
+    return rc == STEADKEY_ERR_PIN_CHECK_RECORD_NOT_FOUND ? STEADKEY_OK : rc;
 }

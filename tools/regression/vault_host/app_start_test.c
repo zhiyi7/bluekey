@@ -37,35 +37,35 @@ static void record(char event)
 
 int64_t platform_time_us(void) { return 42; }
 void board_hardware_init(void) { record('H'); }
-bluekey_result bluekey_crypto_init(void) { record('C'); return crypto ? BLUEKEY_OK : BLUEKEY_ERR_CRYPTO_OPERATION_FAILED; }
-bluekey_result random_init(void) { record('R'); return entropy ? BLUEKEY_OK : BLUEKEY_ERR_IO_FAILURE; }
+steadkey_result steadkey_crypto_init(void) { record('C'); return crypto ? STEADKEY_OK : STEADKEY_ERR_CRYPTO_OPERATION_FAILED; }
+steadkey_result random_init(void) { record('R'); return entropy ? STEADKEY_OK : STEADKEY_ERR_IO_FAILURE; }
 void root_service_close(void) {}
-bluekey_result root_service_start(void) { record('V'); return vault ? BLUEKEY_OK : BLUEKEY_ERR_IO_FAILURE; }
+steadkey_result root_service_start(void) { record('V'); return vault ? STEADKEY_OK : STEADKEY_ERR_IO_FAILURE; }
 void pin_vault_lock(void) {}
-bluekey_result pin_vault_resume_change(void) { return BLUEKEY_OK; }
-bluekey_result oath_bootstrap(void) { return BLUEKEY_OK; }
-bluekey_result bluekey_device_reset_initialize(void) { return BLUEKEY_OK; }
-bool bluekey_device_reset_pending(void) { return false; }
-bool bluekey_device_reset_step(int64_t now) { assert(now == 42); record('D'); return true; }
+steadkey_result pin_vault_resume_change(void) { return STEADKEY_OK; }
+steadkey_result oath_bootstrap(void) { return STEADKEY_OK; }
+steadkey_result steadkey_device_reset_initialize(void) { return STEADKEY_OK; }
+bool steadkey_device_reset_pending(void) { return false; }
+bool steadkey_device_reset_step(int64_t now) { assert(now == 42); record('D'); return true; }
 void platform_restart(void) { record('X'); }
-void bluekey_shortcut_revoke(void) {}
-void platform_report_startup(bluekey_startup_event event, long detail) { (void)event; (void)detail; }
-void bluekey_load_settings(void) { record('S'); }
+void steadkey_shortcut_revoke(void) {}
+void platform_report_startup(steadkey_startup_event event, long detail) { (void)event; (void)detail; }
+void steadkey_load_settings(void) { record('S'); }
 bool local_buttons_start(bool single, uint32_t hold_ms, uint32_t output_hold_ms) {
     assert(!single && hold_ms == 5000 && output_hold_ms == 3000); return true;
 }
 bool local_buttons_select(local_button_owner owner, int64_t since, bool single)
 { (void)owner; (void)since; (void)single; }
-bool bluekey_app_board_prepare(void) { record('G'); return prepare; }
-void bluekey_app_board_startup_failed(void) { record('F'); }
+bool steadkey_app_board_prepare(void) { record('G'); return prepare; }
+void steadkey_app_board_startup_failed(void) { record('F'); }
 void ctap_new_session(void) { record('N'); }
-bluekey_result protection_bonds_initialize(void) { record('B'); return BLUEKEY_OK; }
-void bluekey_app_board_start_ble(bool bonds_ready) { assert(bonds_ready == bluekey_runtime_available()); record('L'); }
-void bluekey_app_board_start_usb(int64_t boot_time) { assert(boot_time == 42); record('U'); }
+steadkey_result protection_bonds_initialize(void) { record('B'); return STEADKEY_OK; }
+void steadkey_app_board_start_ble(bool bonds_ready) { assert(bonds_ready == steadkey_runtime_available()); record('L'); }
+void steadkey_app_board_start_usb(int64_t boot_time) { assert(boot_time == 42); record('U'); }
 
 void board_buttons_attach_consumer(void) {}
-void bluekey_usb_worker_poll(void) { assert(0); }
-bool bluekey_usb_worker_needs_idle_tick(void) { return false; }
+void steadkey_usb_worker_poll(void) { assert(0); }
+bool steadkey_usb_worker_needs_idle_tick(void) { return false; }
 void usb_platform_wait_runtime(bool keep_polling) { (void)keep_polling; }
 static bool gate_ready = true, radio_pending;
 bool ble_platform_enter_application(void) { record('E'); return gate_ready; }
@@ -74,14 +74,14 @@ int64_t local_buttons_deadline(void) { return -1; }
 void ble_platform_wait_activity(int64_t until) { assert(until == -1); record('W'); }
 void ble_platform_service_busy(void) { record('B'); }
 bool ble_platform_take_radio_toggle(void) { return radio_pending; }
-void bluekey_ble_shortcut_cancel(void) {}
+void steadkey_ble_shortcut_cancel(void) {}
 void ble_platform_toggle_radio(void) { record('R'); }
-void bluekey_ble_auth_step(int64_t now) { assert(now == 42); record('A'); }
-void bluekey_ble_auth_expire_grants(int64_t now) { assert(now == 42); record('G'); }
+void steadkey_ble_auth_step(int64_t now) { assert(now == 42); record('A'); }
+void steadkey_ble_auth_expire_grants(int64_t now) { assert(now == 42); record('G'); }
 static bool fido_failed, auth_succeeded;
 void board_event(uint8_t event) { assert(event == LIGHT_AUTH_FAILURE); record('F'); }
 void board_success(void) { record('S'); }
-bool bluekey_ble_dispatch_poll(void (*succeeded)(void))
+bool steadkey_ble_dispatch_poll(void (*succeeded)(void))
 {
     record('I');
     if (auth_succeeded) succeeded();
@@ -92,21 +92,21 @@ static void expect_ble(const char *expected)
 {
     used = 0;
     calls[0] = 0;
-    bluekey_app_ble_step();
+    steadkey_app_ble_step();
     assert(!strcmp(calls, expected));
 }
 
-static void expect(bluekey_app_start_options options, const char *expected)
+static void expect(steadkey_app_start_options options, const char *expected)
 {
     used = 0;
     calls[0] = 0;
-    bluekey_app_run(options);
+    steadkey_app_run(options);
     assert(!strcmp(calls, expected));
 }
 
 int main(void)
 {
-    const bluekey_app_start_options normal = {.initialize_usb_session = true, .require_entropy = true};
+    const steadkey_app_start_options normal = {.initialize_usb_session = true, .require_entropy = true};
     expect(normal, "HCRVSGNBLU");
     vault = false;
     expect(normal, "HCRVSGNLU"); /* BLE starts without pairing storage; USB stays available. */
@@ -116,7 +116,7 @@ int main(void)
     prepare = true;
     entropy = false;
     expect(normal, "HCRF");
-    expect((bluekey_app_start_options){0}, "HCRVSGBLU");
+    expect((steadkey_app_start_options){0}, "HCRVSGBLU");
     entropy = true;
     crypto = false;
     expect(normal, "HCF");
@@ -124,10 +124,10 @@ int main(void)
     vault = false;
     expect(normal, "HCRVSGNLU");
     entropy = false;
-    expect((bluekey_app_start_options){.allow_crypto_failure = true, .initialize_usb_session = true},
+    expect((steadkey_app_start_options){.allow_crypto_failure = true, .initialize_usb_session = true},
            "HCRSGNLU");  /* No Vault boot when the USB-only board has no entropy. */
     entropy = true;
-    expect((bluekey_app_start_options){.skip_vault = true, .initialize_usb_session = true},
+    expect((steadkey_app_start_options){.skip_vault = true, .initialize_usb_session = true},
            "HCRGNLU");  /* Card-only fixture does not load Vault or settings. */
     expect_ble("EADXILW");
     fido_failed = true;

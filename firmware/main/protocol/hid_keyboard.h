@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <string.h>
 
-static inline bool bluekey_ascii_scancode(uint8_t character, uint8_t *scancode)
+static inline bool steadkey_ascii_scancode(uint8_t character, uint8_t *scancode)
 {
     static const char unshifted[] = "1234567890 -=[]\\;'`,./";
     static const char shifted[] = "!@#$%^&*() _+{}|:\"~<>?";

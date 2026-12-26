@@ -13,24 +13,24 @@ typedef struct {
 } pin_verify_result;
 /* Verification opens only the main-PIN data context, not all Vault records.
  * It grants no protocol permission. The worker holds the business lock. */
-bluekey_result pin_vault_unlock(const pin_input_material *material, pin_verify_result *out);
+steadkey_result pin_vault_unlock(const pin_input_material *material, pin_verify_result *out);
 typedef struct {
     bool configured;
     uint8_t retries_remaining;
     uint32_t cooldown_remaining_ms;
     bool change_pending;
 } pin_vault_status;
-bluekey_result pin_vault_get_status(pin_vault_status *out);
+steadkey_result pin_vault_get_status(pin_vault_status *out);
 bool pin_vault_is_configured(void);
-bluekey_result pin_vault_set_initial(const uint8_t padded_pin[64]);
+steadkey_result pin_vault_set_initial(const uint8_t padded_pin[64]);
 bool pin_vault_is_unlocked(void);
 void pin_vault_lock(void);
-bluekey_result pin_vault_copy_key(vault_item_key *out, vault_item_area *area);
+steadkey_result pin_vault_copy_key(vault_item_key *out, vault_item_area *area);
 
 /* Only main-PIN records move. Call on the serialized worker, or at startup
  * after the native storage and device root are ready. */
-bluekey_result pin_vault_change(const pin_input_material *old_pin, const uint8_t padded_new_pin[64]);
-bluekey_result pin_vault_resume_change(void);
+steadkey_result pin_vault_change(const pin_input_material *old_pin, const uint8_t padded_new_pin[64]);
+steadkey_result pin_vault_resume_change(void);
 /* PIN's part of an authorized reset. Refuses to discard the check while
  * either main-PIN area still contains records. Does not erase other domains. */
-bluekey_result pin_vault_clear(void);
+steadkey_result pin_vault_clear(void);

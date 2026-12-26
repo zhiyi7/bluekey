@@ -1,7 +1,7 @@
 #include "usb_s3.h"
 #include "sdkconfig.h"
 
-#if CONFIG_BLUEKEY_TRANSPORT_USB
+#if CONFIG_STEADKEY_TRANSPORT_USB
 #include <stdatomic.h>
 #include "hal/crypto_platform.h"
 #include "esp_private/usb_phy.h"
@@ -17,7 +17,7 @@
 #include "hal/platform_runtime.h"
 #include "s3_application_gate.h"
 
-#ifdef CONFIG_BLUEKEY_TRANSPORT_BLE
+#ifdef CONFIG_STEADKEY_TRANSPORT_BLE
 enum { USB_HAS_PEER = 1 };
 #else
 enum { USB_HAS_PEER = 0 };
@@ -103,47 +103,47 @@ void usb_platform_report_retry(void)
 }
 bool usb_platform_enter_transport(bool needs_application)
 {
-    return needs_application && bluekey_s3_application_try_enter();
+    return needs_application && steadkey_s3_application_try_enter();
 }
 
 bool usb_platform_enter_application(bool has_work)
 {
-    return (!USB_HAS_PEER || has_work) && bluekey_s3_application_try_enter();
+    return (!USB_HAS_PEER || has_work) && steadkey_s3_application_try_enter();
 }
 
-void usb_platform_leave_application(void) { bluekey_s3_application_leave(); }
+void usb_platform_leave_application(void) { steadkey_s3_application_leave(); }
 bool usb_platform_defer_feature_reports(void) { return true; }
 bool usb_platform_shares_application(void) { return USB_HAS_PEER; }
 bool usb_platform_reset_shared_session(void) { return false; }
 
 bool usb_platform_touch_waiting(void)
 {
-    return USB_HAS_PEER && bluekey_s3_application_touch_waiting();
+    return USB_HAS_PEER && steadkey_s3_application_touch_waiting();
 }
 
 bool usb_platform_touch_cancelled(void)
 {
-    return USB_HAS_PEER && bluekey_s3_application_touch_cancelled();
+    return USB_HAS_PEER && steadkey_s3_application_touch_cancelled();
 }
 
 void usb_platform_begin_touch(void)
 {
     if (USB_HAS_PEER) {
-        bluekey_s3_application_clear_cancel();
-        bluekey_s3_application_set_touch_waiting(true);
+        steadkey_s3_application_clear_cancel();
+        steadkey_s3_application_set_touch_waiting(true);
     }
 }
 
 void usb_platform_end_touch(void)
 {
-    if (USB_HAS_PEER) bluekey_s3_application_set_touch_waiting(false);
+    if (USB_HAS_PEER) steadkey_s3_application_set_touch_waiting(false);
 }
 
 uint32_t usb_platform_next_generation(uint32_t *generation)
 {
-    *generation = (*generation + 1) & BLUEKEY_S3_BLE_OWNER_MASK;
+    *generation = (*generation + 1) & STEADKEY_S3_BLE_OWNER_MASK;
     if (!*generation) *generation = 1;
-    return *generation | BLUEKEY_S3_USB_OWNER_BIT;
+    return *generation | STEADKEY_S3_USB_OWNER_BIT;
 }
 
 /* The worker owns its idle wait; this board does not implement BOOTSEL. */
@@ -189,20 +189,20 @@ static void usb_worker(void *arg)
         }
     }
     if (result == ESP_OK) {
-        bluekey_usb_worker_start(0); // esp_timer is relative to application boot.
+        steadkey_usb_worker_start(0); // esp_timer is relative to application boot.
     }
     atomic_store(&startup_result, result);
     (void)xTaskNotifyGive(request.app);
     if (result != ESP_OK) vTaskDelete(NULL);
-    bluekey_app_usb_loop();
+    steadkey_app_usb_loop();
 }
 
-esp_err_t bluekey_s3_usb_start(void)
+esp_err_t steadkey_s3_usb_start(void)
 {
     if (started) return ESP_ERR_INVALID_STATE;
     uint8_t mac[6];
-    if (platform_device_id(mac) != BLUEKEY_OK) return ESP_FAIL;
-    serial_number = bluekey_usb_serial_from_id(mac, sizeof(mac));
+    if (platform_device_id(mac) != STEADKEY_OK) return ESP_FAIL;
+    serial_number = steadkey_usb_serial_from_id(mac, sizeof(mac));
     task_request = (usb_task_request){.app = xTaskGetCurrentTaskHandle()};
     started = true;
 #if CONFIG_FREERTOS_UNICORE
@@ -210,7 +210,7 @@ esp_err_t bluekey_s3_usb_start(void)
 #else
     const BaseType_t core = 1;
 #endif
-    if (xTaskCreatePinnedToCore(usb_worker, "bluekey-usb", 28672, &task_request, 5, NULL, core) != pdPASS) {
+    if (xTaskCreatePinnedToCore(usb_worker, "steadkey-usb", 28672, &task_request, 5, NULL, core) != pdPASS) {
         started = false;
         return ESP_ERR_NO_MEM;
     }

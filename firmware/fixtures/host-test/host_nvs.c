@@ -148,7 +148,7 @@ static esp_err_t get(nvs_handle_t handle, const char *key, char type, void *outp
 {
     char file[96];
     path(file, handle, key);
-    const char *fail_read = getenv("BLUEKEY_TEST_FAIL_READ");
+    const char *fail_read = getenv("STEADKEY_TEST_FAIL_READ");
     if (fail_read && !strcmp(file, fail_read)) return ESP_FAIL;
     FILE *stream = fopen(file, "rb");
     if (!stream) return errno == ENOENT ? ESP_ERR_NVS_NOT_FOUND : ESP_FAIL;
@@ -159,7 +159,7 @@ static esp_err_t get(nvs_handle_t handle, const char *key, char type, void *outp
         if (output && *length < length_on_disk) rc = ESP_ERR_NVS_INVALID_LENGTH;
         else if (!output || fread(output, 1, length_on_disk, stream) == length_on_disk) rc = ESP_OK;
         *length = length_on_disk;
-        const char *mismatch = getenv("BLUEKEY_TEST_MISMATCH_READBACK");
+        const char *mismatch = getenv("STEADKEY_TEST_MISMATCH_READBACK");
         if (rc == ESP_OK && output && length_on_disk && mismatch_after_write && mismatch && !strcmp(file, mismatch)) {
             ((uint8_t *)output)[length_on_disk - 1] ^= 1;
         }
@@ -170,9 +170,9 @@ static esp_err_t get(nvs_handle_t handle, const char *key, char type, void *outp
 
 static void reject_fixture_plaintext(const void *data, size_t length)
 {
-    if (!getenv("BLUEKEY_TEST_DENY_PLAINTEXT")) return;
+    if (!getenv("STEADKEY_TEST_DENY_PLAINTEXT")) return;
     static const char *const canaries[] = {
-        "bluekey-regression.example", "12345678901234567890", "bluekey-regression-macro",
+        "steadkey-regression.example", "12345678901234567890", "steadkey-regression-macro",
         "0012345678901234", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     };
     for (size_t i = 0; i < sizeof(canaries) / sizeof(canaries[0]); i++) {
@@ -188,15 +188,15 @@ static esp_err_t set(nvs_handle_t handle, const char *key, char type, const void
     reject_fixture_plaintext(data, length);
     char file[96], temporary[128];
     path(file, handle, key);
-    const char *fail_write = getenv("BLUEKEY_TEST_FAIL_WRITE");
+    const char *fail_write = getenv("STEADKEY_TEST_FAIL_WRITE");
     if (fail_write && !strcmp(file, fail_write)) return ESP_FAIL;
-    int size = snprintf(temporary, sizeof(temporary), "%s.pending-bluekey-vault", file);
+    int size = snprintf(temporary, sizeof(temporary), "%s.pending-steadkey-vault", file);
     require(size > 0 && (size_t)size < sizeof(temporary), "invalid temporary storage path");
     FILE *stream = fopen(temporary, "wb");
     if (!stream) return ESP_FAIL;
     bool written = fputc(type, stream) != EOF && fwrite(data, 1, length, stream) == length;
     if (fclose(stream) || !written || rename(temporary, file)) { unlink(temporary); return ESP_FAIL; }
-    const char *mismatch = getenv("BLUEKEY_TEST_MISMATCH_READBACK");
+    const char *mismatch = getenv("STEADKEY_TEST_MISMATCH_READBACK");
     if (mismatch && !strcmp(file, mismatch)) mismatch_after_write = true;
     return ESP_OK;
 }
@@ -213,7 +213,7 @@ esp_err_t nvs_set_u8(nvs_handle_t h, const char *k, uint8_t value) { return set(
 
 esp_err_t nvs_erase_key(nvs_handle_t h, const char *key)
 {
-    const char *fail_erase = getenv("BLUEKEY_TEST_FAIL_ERASE");
+    const char *fail_erase = getenv("STEADKEY_TEST_FAIL_ERASE");
     if (fail_erase && !strcmp(key, fail_erase)) return ESP_FAIL;
     char file[96];
     path(file, h, key);
@@ -226,7 +226,7 @@ esp_err_t nvs_get_stats(const char *partition, nvs_stats_t *stats)
 {
     if (strcmp(partition, "vault")) return ESP_FAIL;
     *stats = (nvs_stats_t){.total_entries = 10000, .available_entries = 9000};
-    const char *entries=getenv("BLUEKEY_TEST_AVAILABLE_ENTRIES");
+    const char *entries=getenv("STEADKEY_TEST_AVAILABLE_ENTRIES");
     if (entries) stats->available_entries=strtoul(entries,NULL,10);
     return ESP_OK;
 }

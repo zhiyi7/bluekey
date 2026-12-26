@@ -12,8 +12,8 @@ firmware/sdkconfig.single-app
 # Local-only macOS client, operations guide and regression fixtures
 /mac/
 /docs/design/macos-client-operations.md
-/tools/regression/bluekey_mac_browser_regression.py
-/tools/regression/bluekey_password_fill_fixture.py
+/tools/regression/steadkey_mac_browser_regression.py
+/tools/regression/steadkey_password_fill_fixture.py
 
 # Local caches and dependencies
 __pycache__/

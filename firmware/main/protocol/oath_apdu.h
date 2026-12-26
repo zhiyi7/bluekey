@@ -40,7 +40,7 @@ typedef struct {
 } smartcard_oath_storage;
 
 typedef struct {
-    bluekey_oath_card_auth auth;
+    steadkey_oath_card_auth auth;
     uint8_t counter[OATH_CHALLENGE_BYTES];
     uint8_t operation, mode;
     vault_item_cursor cursor;

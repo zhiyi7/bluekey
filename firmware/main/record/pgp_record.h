@@ -21,6 +21,6 @@ typedef struct {
     uint8_t name[40], language[8], url[PGP_SPECIAL_DO_MAX], login[PGP_SPECIAL_DO_MAX];
 } pgp_storage_state;
 
-bluekey_result pgp_state_find_unique(pgp_storage_state *out);
-bluekey_result pgp_state_upsert(const pgp_storage_state *state);
-bluekey_result pgp_state_delete(void);
+steadkey_result pgp_state_find_unique(pgp_storage_state *out);
+steadkey_result pgp_state_upsert(const pgp_storage_state *state);
+steadkey_result pgp_state_delete(void);

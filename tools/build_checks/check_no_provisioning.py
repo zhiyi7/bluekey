@@ -64,7 +64,7 @@ UNSIGNED_FORBIDDEN = (
 
 
 def audit(build, unsigned=False):
-    app, boot = build / "bluekey.elf", build / "bootloader/bootloader.elf"
+    app, boot = build / "steadkey.elf", build / "bootloader/bootloader.elf"
     for path in (build / "config/sdkconfig.h", build / "bootloader/config/sdkconfig.h"):
         defines = set(re.findall(r"^#define CONFIG_(\w+) 1$", path.read_text(), re.M))
         if unsigned:
@@ -90,7 +90,7 @@ def audit(build, unsigned=False):
     return_only(app, APP_DOWNLOAD, 0)
     require(called(boot, "load_image", BOOT_ENABLE), "Bootloader did not route automatic provisioning to wrapper")
     return_only(boot, BOOT_ENABLE, 0)
-    require(called(boot, "image_load", BOOT_VERIFY), "Bootloader lost BlueKey's signed-image verification")
+    require(called(boot, "image_load", BOOT_VERIFY), "Bootloader lost SteadKey's signed-image verification")
     print(f"PASS {build.name}: SDK app and bootloader provisioning blocked; signature verification retained")
 
 

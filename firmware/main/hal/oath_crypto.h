@@ -1,6 +1,6 @@
 #pragma once
 
-#include "bluekey_errors.h"
+#include "steadkey_errors.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -17,8 +17,8 @@ enum {
 /* Only the cryptographic proof. The caller owns challenges and grants. */
 bool oath_make_proof(const uint8_t key[OATH_AUTH_KEY_BYTES],
                      const uint8_t challenge[OATH_CHALLENGE_BYTES], uint8_t proof[OATH_PROOF_BYTES]);
-/* BLUEKEY_OK, BLUEKEY_ERR_OATH_PROOF_MISMATCH, or BLUEKEY_ERR_OATH_PROOF_COMPUTATION_FAILED. */
-bluekey_result oath_verify_proof(const uint8_t key[OATH_AUTH_KEY_BYTES],
+/* STEADKEY_OK, STEADKEY_ERR_OATH_PROOF_MISMATCH, or STEADKEY_ERR_OATH_PROOF_COMPUTATION_FAILED. */
+steadkey_result oath_verify_proof(const uint8_t key[OATH_AUTH_KEY_BYTES],
                                    const uint8_t challenge[OATH_CHALLENGE_BYTES],
                                    const uint8_t proof[OATH_PROOF_BYTES]);
 

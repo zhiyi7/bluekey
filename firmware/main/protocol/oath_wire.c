@@ -40,7 +40,7 @@ bool oath_wire_match_aid(oath_wire_bytes data)
 
 bool oath_wire_write_select(oath_wire_writer *out, const uint8_t id[8], const uint8_t *challenge)
 {
-    static const uint8_t version[] = {BLUEKEY_CARD_VERSION_BYTES};
+    static const uint8_t version[] = {STEADKEY_CARD_VERSION_BYTES};
     static const uint8_t sha1 = 1;
     return oath_wire_write(out, OATH_WIRE_VERSION, version, sizeof(version)) && oath_wire_write(out, OATH_WIRE_NAME, id, 8) &&
         (!challenge || (oath_wire_write(out, OATH_WIRE_CHALLENGE, challenge, OATH_CHALLENGE_BYTES) &&
@@ -61,7 +61,7 @@ bool oath_wire_parameters_valid(const smartcard_apdu *apdu)
 static bool take_name(oath_wire_bytes *data, oath_wire_bytes *name, bool for_write)
 {
     return take_tlv(data, OATH_WIRE_NAME, name) && name->length && name->length <= OATH_NAME_MAX &&
-           (!for_write || bluekey_valid_printable_utf8(name->data, name->length));
+           (!for_write || steadkey_valid_printable_utf8(name->data, name->length));
 }
 
 static bool take_challenge(oath_wire_bytes *data, oath_wire_bytes *challenge)

@@ -15,18 +15,18 @@ typedef struct {
 
 /* Caller supplies the selected area, record key and holds the execution lock.
  * Read views refer to the caller workspace; a zero revision means current. */
-bluekey_result card_find_unique(const vault_record_context *storage, const vault_entry_id *id,
+steadkey_result card_find_unique(const vault_record_context *storage, const vault_entry_id *id,
     uint32_t expected_revision, card_item_data *out);
 /* NULL id generates a unique ID. A supplied ID must be unused. */
-bluekey_result card_create(const vault_record_context *storage, const vault_entry_id *id,
+steadkey_result card_create(const vault_record_context *storage, const vault_entry_id *id,
     const card_item_data *data, vault_item_write_result *result);
-bluekey_result card_update(const vault_record_context *storage, const vault_entry_id *id,
+steadkey_result card_update(const vault_record_context *storage, const vault_entry_id *id,
     const card_item_data *data, const vault_item_write_request *request, vault_item_write_result *result);
-bluekey_result card_upsert(const vault_record_context *storage, const vault_entry_id *id,
+steadkey_result card_upsert(const vault_record_context *storage, const vault_entry_id *id,
     const card_item_data *data, const vault_item_write_request *request, vault_item_write_result *result);
-bluekey_result card_delete(const vault_record_context *storage, const vault_entry_id *id,
+steadkey_result card_delete(const vault_record_context *storage, const vault_entry_id *id,
     const vault_item_write_request *request, vault_item_write_result *result);
-bluekey_result card_find_many(const vault_record_context *storage, vault_item_cursor *cursor, vault_entry_id *out);
+steadkey_result card_find_many(const vault_record_context *storage, vault_item_cursor *cursor, vault_entry_id *out);
 
 enum { CARD_WIRE_HEADER_BYTES = 12, CARD_HOLDER_MAX = 128, CARD_NUMBER_MAX = 24,
     CARD_CVV_MAX = 6, CARD_ISSUER_MAX = 128, CARD_NOTES_MAX = 1024, CARD_FIELD_COUNT = 7,

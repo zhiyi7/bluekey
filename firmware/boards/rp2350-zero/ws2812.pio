@@ -1,4 +1,4 @@
-.program bluekey_ws2812
+.program steadkey_ws2812
 .side_set 1
 .wrap_target
 next_bit:

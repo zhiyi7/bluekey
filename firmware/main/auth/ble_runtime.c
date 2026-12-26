@@ -17,7 +17,7 @@
 #include "usecase/shortcut.h"
 #include <string.h>
 
-#ifdef BLUEKEY_APP_USB
+#ifdef STEADKEY_APP_USB
 #include "auth/usb_fido_access.h"
 #include "auth/usb_local_input.h"
 #include "hal/usb_platform.h"
@@ -63,24 +63,24 @@ static ble_pin_cache_slot *ensure_pin_cache(uint16_t connection, uint32_t genera
     return NULL;
 }
 
-ctap_pin_cache bluekey_ble_auth_get_pin_cache(uint16_t connection, uint32_t generation)
+ctap_pin_cache steadkey_ble_auth_get_pin_cache(uint16_t connection, uint32_t generation)
 {
     const ble_pin_cache_slot *slot = find_pin_cache(connection, generation);
     return slot ? slot->cache : (ctap_pin_cache){.generation = generation};
 }
 
-void bluekey_ble_auth_save_pin_cache(uint16_t connection, uint32_t generation, const ctap_pin_cache *cache)
+void steadkey_ble_auth_save_pin_cache(uint16_t connection, uint32_t generation, const ctap_pin_cache *cache)
 {
     if (!cache) return;
     ble_pin_cache_slot *slot = ensure_pin_cache(connection, generation);
     if (slot) slot->cache = *cache;
 }
 
-void bluekey_ble_auth_expire_grants(int64_t now)
+void steadkey_ble_auth_expire_grants(int64_t now)
 {
     const size_t ble_cap = ble_platform_link_capacity();
     const size_t max_ble = ble_cap < BLE_PIN_CACHE_SLOTS ? ble_cap : BLE_PIN_CACHE_SLOTS;
-    bluekey_ble_link_info links[BLE_PIN_CACHE_SLOTS];
+    steadkey_ble_link_info links[BLE_PIN_CACHE_SLOTS];
     const size_t active_ble = ble_platform_active_links(links, max_ble);
 
     /* Drop stale caches for disconnected or regenerated links. */
@@ -98,7 +98,7 @@ void bluekey_ble_auth_expire_grants(int64_t now)
         if (!found) memset(&pin_caches[i], 0, sizeof(pin_caches[i]));
     }
 
-#ifdef BLUEKEY_APP_USB
+#ifdef STEADKEY_APP_USB
     const size_t total_cap = BLE_PIN_CACHE_SLOTS + usb_fido_pin_cache_capacity();
 #else
     const size_t total_cap = BLE_PIN_CACHE_SLOTS;
@@ -113,11 +113,11 @@ void bluekey_ble_auth_expire_grants(int64_t now)
             active[count++] = slot->cache;
         }
     }
-#ifdef BLUEKEY_APP_USB
+#ifdef STEADKEY_APP_USB
     count += usb_fido_pin_caches(active + count, total_cap - count);
 #endif
     ctap_expire_pin_grants(active, count, now);
-    if (!pin_vault_is_unlocked()) bluekey_ble_shortcut_forget();
+    if (!pin_vault_is_unlocked()) steadkey_ble_shortcut_forget();
 }
 
 typedef enum { BLE_WAKE_NONE, BLE_WAKE_PAIRING, BLE_WAKE_MANAGEMENT } ble_wake_action;
@@ -129,16 +129,16 @@ static void request_radio(ble_wake_action action)
     ble_platform_request_radio();
 }
 
-bool bluekey_ble_auth_commit_radio_state(bool enabled)
+bool steadkey_ble_auth_commit_radio_state(bool enabled)
 {
-    const bool saved = bluekey_settings_set_wireless(enabled);
-    const bool reseeded = random_reseed_from_hardware() == BLUEKEY_OK;
+    const bool saved = steadkey_settings_set_wireless(enabled);
+    const bool reseeded = random_reseed_from_hardware() == STEADKEY_OK;
     return saved && reseeded;
 }
 
 static void open_management_window(void)
 {
-#ifdef BLUEKEY_USB_WEB
+#ifdef STEADKEY_USB_WEB
     usb_web_open_window();
     if (usb_platform_attached()) usb_platform_note_event(false, false);
 #else
@@ -146,7 +146,7 @@ static void open_management_window(void)
 #endif
 }
 
-void bluekey_ble_auth_radio_finished(bool enabled, bool success, bool bond_ready, int64_t now)
+void steadkey_ble_auth_radio_finished(bool enabled, bool success, bool bond_ready, int64_t now)
 {
     if (!success) {
         wake_action = BLE_WAKE_NONE;
@@ -165,21 +165,21 @@ void bluekey_ble_auth_radio_finished(bool enabled, bool success, bool bond_ready
     }
 }
 
-bool bluekey_ble_auth_keyboard_peer(bool active, bool authenticated, bool subscribed, const uint8_t peer[7])
+bool steadkey_ble_auth_keyboard_peer(bool active, bool authenticated, bool subscribed, const uint8_t peer[7])
 {
-    return bluekey_input_keyboard_peer(active, authenticated, subscribed,
-                                       bluekey_config.keyboard_bound, peer, bluekey_config.keyboard_peer);
+    return steadkey_input_keyboard_peer(active, authenticated, subscribed,
+                                       steadkey_config.keyboard_bound, peer, steadkey_config.keyboard_peer);
 }
 
 static void input_lights(int64_t now, bool pairing)
 {
     board_lights(now, pairing, ble_platform_management_open(),
-                 bluekey_private_confirmation_pin_active());
+                 steadkey_private_confirmation_pin_active());
 }
 
-ctap_touch bluekey_ble_auth_wait_touch(bool (*service)(void *), void (*pause)(void *), void *context)
+ctap_touch steadkey_ble_auth_wait_touch(bool (*service)(void *), void (*pause)(void *), void *context)
 {
-    if (bluekey_private_confirmation_waiting_since()) return CTAP_CANCELLED;
+    if (steadkey_private_confirmation_waiting_since()) return CTAP_CANCELLED;
     ble_platform_set_touch_waiting(true);
     const board_touch_result result = wait_for_confirmation(INT64_C(25000000), service, pause, context);
     ble_platform_set_touch_waiting(false);
@@ -192,8 +192,8 @@ ctap_touch bluekey_ble_auth_wait_touch(bool (*service)(void *), void (*pause)(vo
 static void poll_input(int64_t now)
 {
     const bool expired = ble_platform_expire_pairing(now);
-    const bluekey_ble_input_snapshot input = ble_platform_take_input_events();
-    const int64_t waiting_since = bluekey_private_confirmation_waiting_since();
+    const steadkey_ble_input_snapshot input = ble_platform_take_input_events();
+    const int64_t waiting_since = steadkey_private_confirmation_waiting_since();
     local_buttons_end(LOCAL_BUTTONS_PAIRING, input.compare_ended_request, input.compare_ended_at);
     local_buttons_expire(now);
     const uint16_t confirm = input.compare_connection;
@@ -205,7 +205,7 @@ static void poll_input(int64_t now)
     const bool pairing = ble_platform_pairing_open(now);
     if (expired) board_event(LIGHT_PAIRING_TIMEOUT);
 
-#ifdef BLUEKEY_APP_USB
+#ifdef STEADKEY_APP_USB
     const int64_t usb_since = usb_local_input_waiting_started(now);
     const bool usb_output = usb_local_input_link_present();
 #else
@@ -238,64 +238,64 @@ static void poll_input(int64_t now)
             ble_platform_accept_pairing(confirm);
     }
     if (owner == LOCAL_BUTTONS_MANAGEMENT && short_press &&
-        bluekey_private_confirmation_waiting_since() == owner_since && finish_confirmation(owner, owner_since)) {
-        bluekey_private_confirmation_note_touch(now);
+        steadkey_private_confirmation_waiting_since() == owner_since && finish_confirmation(owner, owner_since)) {
+        steadkey_private_confirmation_note_touch(now);
     }
-#ifdef BLUEKEY_APP_USB
+#ifdef STEADKEY_APP_USB
     if (owner == LOCAL_BUTTONS_USB_PRESENCE && short_press)
         (void)usb_local_input_route_peer_press(event.started_us, now);
 #endif
-    const bluekey_input_radio radio = {
+    const steadkey_input_radio radio = {
         .pairing_open = pairing, .switchable = input.radio_switch, .live = input.radio_live,
         .management_open = ble_platform_management_open(), .bond_ready = input.bond_ready,
     };
-    const bluekey_input_action action = bluekey_input_route_idle(
+    const steadkey_input_action action = steadkey_input_route_idle(
         got && owner == LOCAL_BUTTONS_IDLE ? &event : NULL, &radio,
-        comparing || waiting_since != 0 || usb_waiting, usb_output, bluekey_device_reset_pending());
-    if (action.kind == BLUEKEY_INPUT_PAIR) {
+        comparing || waiting_since != 0 || usb_waiting, usb_output, steadkey_device_reset_pending());
+    if (action.kind == STEADKEY_INPUT_PAIR) {
         ble_platform_open_pairing(now);
-    } else if (action.kind == BLUEKEY_INPUT_RADIO_OFF) {
+    } else if (action.kind == STEADKEY_INPUT_RADIO_OFF) {
         (void)ble_platform_close_management();
         ble_platform_request_radio();
-    } else if (action.kind == BLUEKEY_INPUT_RADIO_ON) {
+    } else if (action.kind == STEADKEY_INPUT_RADIO_ON) {
         request_radio(BLE_WAKE_PAIRING);
-    } else if (action.kind == BLUEKEY_INPUT_WAKE_MANAGEMENT) {
+    } else if (action.kind == STEADKEY_INPUT_WAKE_MANAGEMENT) {
         request_radio(BLE_WAKE_MANAGEMENT);
     }
-    const bool open_management = action.kind == BLUEKEY_INPUT_OPEN_MANAGEMENT;
+    const bool open_management = action.kind == STEADKEY_INPUT_OPEN_MANAGEMENT;
     if (got) ble_platform_report_press(event.gesture);
-    if (action.kind == BLUEKEY_INPUT_RADIO_OFF) bluekey_private_confirmation_cancel_login();
+    if (action.kind == STEADKEY_INPUT_RADIO_OFF) steadkey_private_confirmation_cancel_login();
     if (open_management) open_management_window();
-    if (input.keyboard_disconnected) bluekey_ble_shortcut_cancel();
+    if (input.keyboard_disconnected) steadkey_ble_shortcut_cancel();
 
-    const bool reset_pending = bluekey_device_reset_pending();
-    const bool keyboard_allowed = bluekey_input_keyboard_allowed(
+    const bool reset_pending = steadkey_device_reset_pending();
+    const bool keyboard_allowed = steadkey_input_keyboard_allowed(
         input.keyboard_connection != UINT16_MAX, reset_pending, waiting_since != 0);
-#ifdef BLUEKEY_APP_USB
-    if (action.kind == BLUEKEY_INPUT_USB_OTP && !reset_pending && bluekey_otp_slot_can_trigger(action.slot))
+#ifdef STEADKEY_APP_USB
+    if (action.kind == STEADKEY_INPUT_USB_OTP && !reset_pending && steadkey_otp_slot_can_trigger(action.slot))
         (void)usb_local_input_queue_otp(action.slot);
 #endif
-    if (usb_output) bluekey_ble_shortcut_forget(); /* Allow only a pending key-up on BLE. */
-    if (action.kind == BLUEKEY_INPUT_BLE_SHORTCUT && keyboard_allowed)
-        bluekey_ble_shortcut_begin(action.slot);
+    if (usb_output) steadkey_ble_shortcut_forget(); /* Allow only a pending key-up on BLE. */
+    if (action.kind == STEADKEY_INPUT_BLE_SHORTCUT && keyboard_allowed)
+        steadkey_ble_shortcut_begin(action.slot);
     if (keyboard_allowed) {
         uint8_t report[8];
-        if (bluekey_ble_shortcut_report(now, report))
-            bluekey_ble_shortcut_report_sent(now, ble_platform_keyboard_notify(input.keyboard_connection, report));
+        if (steadkey_ble_shortcut_report(now, report))
+            steadkey_ble_shortcut_report_sent(now, ble_platform_keyboard_notify(input.keyboard_connection, report));
     } else {
-        bluekey_ble_shortcut_cancel();
+        steadkey_ble_shortcut_cancel();
     }
     if (input.pairing_succeeded) board_event(LIGHT_PAIRING_SUCCESS);
-    if ((expired || action.kind == BLUEKEY_INPUT_PAIR) && !open_management)
+    if ((expired || action.kind == STEADKEY_INPUT_PAIR) && !open_management)
         ble_platform_refresh_discovery();
     ble_platform_wake_radio_worker();
 }
 
-void bluekey_ble_auth_step(int64_t now)
+void steadkey_ble_auth_step(int64_t now)
 {
-    bluekey_private_tick();
-    bluekey_credential_sessions_sync_private();
-    bluekey_ble_auth_expire_grants(now);
+    steadkey_private_tick();
+    steadkey_credential_sessions_sync_private();
+    steadkey_ble_auth_expire_grants(now);
     poll_input(now);
     (void)ble_platform_expire_management(now);
     input_lights(platform_time_us(), ble_platform_pairing_open(now));

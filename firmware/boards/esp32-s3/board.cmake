@@ -1,20 +1,20 @@
-include("${BLUEKEY_FIRMWARE}/cmake/esp32-s3-target.cmake")
+include("${STEADKEY_FIRMWARE}/cmake/esp32-s3-target.cmake")
 
-set(BLUEKEY_BOARD_APPLICATION
+set(STEADKEY_BOARD_APPLICATION
     "${s3_board}/app_start.c"
     "${s3_board}/usb_s3.c"
     "${s3_board}/s3_application_gate.c")
-set(BLUEKEY_BOARD_BLE_SOURCES
-    "${bluekey_esp_idf}/ble_raw.c"
+set(STEADKEY_BOARD_BLE_SOURCES
+    "${steadkey_esp_idf}/ble_raw.c"
     "${s3_board}/ble.c"
     "${s3_board}/ble_hid.c"
     "${s3_board}/s3_radio_switch.c")
-set(BLUEKEY_BOARD_SOURCES
+set(STEADKEY_BOARD_SOURCES
     "${s3_board}/image_identity.c"
     "${s3_board}/gpio.c"
     "${s3_board}/button_input.c"
-    "${BLUEKEY_FIRMWARE}/platform/common/button_gesture.c"
+    "${STEADKEY_FIRMWARE}/platform/common/button_gesture.c"
     "${s3_board}/gpio_capabilities.c"
-    "${bluekey_esp_idf}/security.c"
-    "${bluekey_esp_idf}/root_hmac.c"
+    "${steadkey_esp_idf}/security.c"
+    "${steadkey_esp_idf}/root_hmac.c"
     "${s3_board}/entropy.c")

@@ -75,34 +75,34 @@ void platform_read_device_info(platform_device_info *info)
     memcpy(info->image_hash, app->app_elf_sha256, sizeof(info->image_hash));
 }
 
-void platform_report_startup(bluekey_startup_event event, long detail)
+void platform_report_startup(steadkey_startup_event event, long detail)
 {
     switch (event) {
-        case BLUEKEY_STARTUP_CRYPTO_FAILED:
-            ESP_LOGE("bluekey", "PSA Crypto initialization failed: %ld", detail); break;
-        case BLUEKEY_STARTUP_ENTROPY_REQUIRED:
-            ESP_LOGE("bluekey", "Board entropy unavailable; credential services not started"); break;
-        case BLUEKEY_STARTUP_ENTROPY_DEGRADED:
-            ESP_LOGE("bluekey", "Board entropy unavailable. Operations needing fresh randomness will fail"); break;
-        case BLUEKEY_STARTUP_ROOT_FAILED:
-            ESP_LOGE("bluekey", "Vault root unavailable: %ld", detail); break;
-        case BLUEKEY_STARTUP_RESET_STATE_FAILED:
-            ESP_LOGE("bluekey", "Vault reset state unavailable: %ld", detail); break;
-        case BLUEKEY_STARTUP_PIN_MIGRATION_PENDING:
-            ESP_LOGW("bluekey", "Main PIN migration pending: %ld", detail); break;
-        case BLUEKEY_STARTUP_OATH_MIGRATION_PENDING:
-            ESP_LOGW("bluekey", "OATH password migration unavailable: %ld", detail); break;
-        case BLUEKEY_STARTUP_BONDS_FAILED:
-            ESP_LOGE("bluekey", "Bond storage unavailable: %ld", detail); break;
+        case STEADKEY_STARTUP_CRYPTO_FAILED:
+            ESP_LOGE("steadkey", "PSA Crypto initialization failed: %ld", detail); break;
+        case STEADKEY_STARTUP_ENTROPY_REQUIRED:
+            ESP_LOGE("steadkey", "Board entropy unavailable; credential services not started"); break;
+        case STEADKEY_STARTUP_ENTROPY_DEGRADED:
+            ESP_LOGE("steadkey", "Board entropy unavailable. Operations needing fresh randomness will fail"); break;
+        case STEADKEY_STARTUP_ROOT_FAILED:
+            ESP_LOGE("steadkey", "Vault root unavailable: %ld", detail); break;
+        case STEADKEY_STARTUP_RESET_STATE_FAILED:
+            ESP_LOGE("steadkey", "Vault reset state unavailable: %ld", detail); break;
+        case STEADKEY_STARTUP_PIN_MIGRATION_PENDING:
+            ESP_LOGW("steadkey", "Main PIN migration pending: %ld", detail); break;
+        case STEADKEY_STARTUP_OATH_MIGRATION_PENDING:
+            ESP_LOGW("steadkey", "OATH password migration unavailable: %ld", detail); break;
+        case STEADKEY_STARTUP_BONDS_FAILED:
+            ESP_LOGE("steadkey", "Bond storage unavailable: %ld", detail); break;
     }
 }
 
-void platform_report_reset_failure(uint8_t stage, bluekey_result result)
+void platform_report_reset_failure(uint8_t stage, steadkey_result result)
 {
-    ESP_LOGE("bluekey", "Vault reset stopped at checkpoint %u (%ld)", stage, (long)result);
+    ESP_LOGE("steadkey", "Vault reset stopped at checkpoint %u (%ld)", stage, (long)result);
 }
 
-bool platform_secure_notes_supported(void) { return BLUEKEY_SECURE_NOTES; }
+bool platform_secure_notes_supported(void) { return STEADKEY_SECURE_NOTES; }
 unsigned platform_credential_capacity(void)
 {
 #ifdef CREDENTIAL_CAPACITY

@@ -1,6 +1,6 @@
 <!doctype html>
 <meta charset="utf-8">
-<title>BlueKey USB management hardware regression</title>
+<title>SteadKey USB management hardware regression</title>
 <p>Use only an approved ESP32-S3 or RP2350 test board. Use one board at a time. Check the daily USB interfaces again after exit.</p>
 <button id="open">After five BOOT presses, check encrypted PIN entry and cancellation</button>
 <button id="login">Isolated board with test PIN 1111 only — sign in and read settings</button>
@@ -8,7 +8,7 @@
 <pre id="result"></pre>
 <script type="module">
 import { UsbBoard } from "./usb.js";
-import { BlueKeyOp } from "./bluekey_protocol.generated.js";
+import { SteadKeyOp } from "./steadkey_protocol.generated.js";
 import { fields, pinConfirmationArguments, unlock } from "./transport.js";
 
 let granted = false;
@@ -21,13 +21,13 @@ async function checkLogin(board, entry, result) {
         const deadline = performance.now() + challenge.get(91);
         while (performance.now() < deadline && board.connected && !document.hidden) {
             await new Promise(resolve => setTimeout(resolve, 350));
-            const state = await board.send(BlueKeyOp.pin_confirm_poll, pinConfirmationArguments(11, id, identityToken));
+            const state = await board.send(SteadKeyOp.pin_confirm_poll, pinConfirmationArguments(11, id, identityToken));
             if (state.get(92) === true) return proceed(id);
         }
         throw Error("Confirmation did not complete");
     });
     try {
-        const settings = await board.sendManagement(BlueKeyOp.settings_read, fields([1, 1], [99, token]));
+        const settings = await board.sendManagement(SteadKeyOp.settings_read, fields([1, 1], [99, token]));
         if (typeof settings.get(1) !== "string") throw Error("Settings unavailable");
     } finally {
         token.fill(0);
@@ -48,11 +48,11 @@ async function check(mode) {
         }
         await board.connect();
         granted = true;
-        const entry = await board.send(BlueKeyOp.pin_openentry);
+        const entry = await board.send(SteadKeyOp.pin_openentry);
         if (entry.get(90)?.length !== 16 || entry.get(93)?.length !== 16 ||
             !(entry.get(91) > 0 && entry.get(91) <= 60000)) throw Error("Invalid PIN entry");
         if (mode === "login") await checkLogin(board, entry, result);
-        else await board.send(BlueKeyOp.pin_confirm_cancel, pinConfirmationArguments(12, entry.get(90), entry.get(93)));
+        else await board.send(SteadKeyOp.pin_confirm_cancel, pinConfirmationArguments(12, entry.get(90), entry.get(93)));
         const device = board.device;
         await board.disconnect();
         await new Promise(resolve => setTimeout(resolve, 1500));

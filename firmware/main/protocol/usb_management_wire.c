@@ -5,16 +5,16 @@
 
 usb_mgmt_wire_result usb_mgmt_decode_device_info(const uint8_t *data, size_t length)
 {
-    if (!length) return BLUEKEY_OK;
-    if (length != 1) return BLUEKEY_ERR_USB_MGMT_PAYLOAD_LENGTH;
-    return data[0] == 0 ? BLUEKEY_OK : BLUEKEY_ERR_USB_MGMT_PAYLOAD_COMMAND;
+    if (!length) return STEADKEY_OK;
+    if (length != 1) return STEADKEY_ERR_USB_MGMT_PAYLOAD_LENGTH;
+    return data[0] == 0 ? STEADKEY_OK : STEADKEY_ERR_USB_MGMT_PAYLOAD_COMMAND;
 }
 
 usb_mgmt_wire_result usb_mgmt_decode_bootloader(const char *expected, const uint8_t *data, size_t length)
 {
-    if (!expected) return BLUEKEY_ERR_USB_MGMT_PAYLOAD_COMMAND;
-    if (length != strlen(expected)) return BLUEKEY_ERR_USB_MGMT_PAYLOAD_LENGTH;
-    return memcmp(data, expected, length) ? BLUEKEY_ERR_USB_MGMT_PAYLOAD_COMMAND : BLUEKEY_OK;
+    if (!expected) return STEADKEY_ERR_USB_MGMT_PAYLOAD_COMMAND;
+    if (length != strlen(expected)) return STEADKEY_ERR_USB_MGMT_PAYLOAD_LENGTH;
+    return memcmp(data, expected, length) ? STEADKEY_ERR_USB_MGMT_PAYLOAD_COMMAND : STEADKEY_OK;
 }
 
 bool usb_mgmt_config_envelope_valid(const uint8_t *data, size_t length)
@@ -50,8 +50,8 @@ size_t usb_mgmt_encode_device_info(uint8_t output[USB_DEVICE_INFO_BYTES],
         1, 2, (uint8_t)(supported >> 8), (uint8_t)supported,
         2, 4, (uint8_t)(serial >> 24), (uint8_t)(serial >> 16), (uint8_t)(serial >> 8), (uint8_t)serial,
         3, 2, (uint8_t)(enabled >> 8), (uint8_t)enabled,
-        4, 1, BLUEKEY_CARD_FORM_FACTOR,
-        5, 3, BLUEKEY_CARD_VERSION_BYTES
+        4, 1, STEADKEY_CARD_FORM_FACTOR,
+        5, 3, STEADKEY_CARD_VERSION_BYTES
     };
     _Static_assert(sizeof(info) == USB_DEVICE_INFO_BYTES, "USB DeviceInfo length");
     memcpy(output, info, sizeof(info));

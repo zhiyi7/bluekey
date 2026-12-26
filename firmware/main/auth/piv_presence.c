@@ -8,43 +8,43 @@
 
 static bool touch_valid(uint32_t epoch)
 {
-    return epoch == bluekey_piv_session_epoch() && usb_ccid_card_active();
+    return epoch == steadkey_piv_session_epoch() && usb_ccid_card_active();
 }
 
 static bool confirm_touch(void)
 {
-    return usb_card_confirm_touch(INT64_C(15000000), touch_valid, bluekey_piv_session_epoch());
+    return usb_card_confirm_touch(INT64_C(15000000), touch_valid, steadkey_piv_session_epoch());
 }
 
-bool bluekey_piv_authorize_key_use(uint8_t pin_policy, uint8_t touch_policy)
+bool steadkey_piv_authorize_key_use(uint8_t pin_policy, uint8_t touch_policy)
 {
     bool admitted = true;
-    if ((pin_policy == BLUEKEY_PIV_PIN_ONCE && !bluekey_piv_pin_granted(false)) ||
-        (pin_policy == BLUEKEY_PIV_PIN_ALWAYS && !bluekey_piv_pin_granted(true))) {
+    if ((pin_policy == STEADKEY_PIV_PIN_ONCE && !steadkey_piv_pin_granted(false)) ||
+        (pin_policy == STEADKEY_PIV_PIN_ALWAYS && !steadkey_piv_pin_granted(true))) {
         admitted = false;
-    } else if (touch_policy == BLUEKEY_PIV_TOUCH_ALWAYS) {
+    } else if (touch_policy == STEADKEY_PIV_TOUCH_ALWAYS) {
         admitted = confirm_touch();
-    } else if (touch_policy == BLUEKEY_PIV_TOUCH_CACHED && !bluekey_piv_touch_cached(platform_time_us())) {
+    } else if (touch_policy == STEADKEY_PIV_TOUCH_CACHED && !steadkey_piv_touch_cached(platform_time_us())) {
         admitted = confirm_touch();
-        if (admitted) bluekey_piv_cache_touch(platform_time_us());
+        if (admitted) steadkey_piv_cache_touch(platform_time_us());
     }
-    bluekey_piv_consume_fresh_pin();
+    steadkey_piv_consume_fresh_pin();
     return admitted;
 }
 
-bluekey_result bluekey_piv_authenticate_management(uint8_t algorithm, bool begin, const uint8_t *proof,
+steadkey_result steadkey_piv_authenticate_management(uint8_t algorithm, bool begin, const uint8_t *proof,
     const uint8_t *challenge, uint8_t response[16])
 {
     uint8_t key[32] = {0};
     size_t length = 0;
-    bluekey_result rc = bluekey_piv_read_management_key(algorithm, key, &length);
-    bluekey_piv_admin_revoke();
-    if (rc == BLUEKEY_OK) {
+    steadkey_result rc = steadkey_piv_read_management_key(algorithm, key, &length);
+    steadkey_piv_admin_revoke();
+    if (rc == STEADKEY_OK) {
         if (begin) {
-            if (!bluekey_piv_issue_witness(key, length, response))
-                rc = BLUEKEY_ERR_PIV_WITNESS_COMPUTATION_FAILED;
+            if (!steadkey_piv_issue_witness(key, length, response))
+                rc = STEADKEY_ERR_PIV_WITNESS_COMPUTATION_FAILED;
         } else {
-            rc = bluekey_piv_finish_witness(proof, challenge, key, length, response);
+            rc = steadkey_piv_finish_witness(proof, challenge, key, length, response);
         }
     }
     mbedtls_platform_zeroize(key, sizeof(key));

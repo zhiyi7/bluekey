@@ -1,5 +1,5 @@
 // Compact, zero-dependency, constant-time FIPS 203 ML-KEM-768 client module.
-// Provides ephemeral key generation and decapsulation for BlueKey private
+// Provides ephemeral key generation and decapsulation for SteadKey private
 // handshake suite 2 (P-256 + ML-KEM-768 / HKDF-SHA-256 / AES-256-GCM).
 
 const N = 256;

@@ -7,7 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 
-static const uint8_t descriptors[] = { BLUEKEY_CCID_DESCRIPTOR };
+static const uint8_t descriptors[] = { STEADKEY_CCID_DESCRIPTOR };
 static const usbd_class_driver_t *driver;
 static uint8_t *receive;
 static uint8_t reply[CCID_MESSAGE_BYTES];
@@ -15,12 +15,12 @@ static uint16_t reply_length;
 static unsigned interrupt_count;
 static bool fail_next_ccid_in, fail_next_out;
 
-#ifdef BLUEKEY_USB_PIV
+#ifdef STEADKEY_USB_PIV
 #include "protocol/piv_apdu.h"
 #include "protocol/usb_device.h"
 #include "usecase/settings.h"
 
-uint16_t bluekey_settings_usb_enabled_apps(void) { return 0x0010; }
+uint16_t steadkey_settings_usb_enabled_apps(void) { return 0x0010; }
 size_t usb_device_get_info(uint8_t output[USB_DEVICE_INFO_BYTES]) { return 0; }
 uint16_t usb_device_write_config(const uint8_t *data, size_t length) { return 0x6a80; }
 void usb_ccid_piv_reset(void) {}
@@ -135,14 +135,14 @@ int main(void)
     send(status, sizeof(status));
     expect(0x81, 1, 0x42, 5, NULL, 0);
     uint8_t power[10] = {0x62, 0, 0, 0, 0, 0, 2};
-#ifdef BLUEKEY_USB_PIV
+#ifdef STEADKEY_USB_PIV
     const uint8_t atr[] = {0x3b, 0xf0, 0x11, 0, 0, 0x01, 0xe0};
 #else
     const uint8_t atr[] = {0x3b, 0x80, 0x01, 0x81};
 #endif
     send(power, sizeof(power));
     expect(0x80, 2, 0, 0, atr, sizeof(atr));
-#ifdef BLUEKEY_USB_PIV
+#ifdef STEADKEY_USB_PIV
     // dwMaxCCIDMessageLength includes the ten-byte CCID header.
     const uint8_t *limit = descriptors + 9 + 44;
     assert((limit[0] | limit[1] << 8) == CCID_MESSAGE_BYTES && !limit[2] && !limit[3]);
@@ -277,7 +277,7 @@ int main(void)
         .wIndex = CCID_INTERFACE, .wValue = 0x4500};
     assert(driver->control_xfer_cb(0, CONTROL_STAGE_SETUP, &abort_wtx));
     assert(!usb_ccid_card_active());
-    usb_ccid_complete(&frame, bluekey_ccid_abort_reply(frame.input, false, *frame.powered,
+    usb_ccid_complete(&frame, steadkey_ccid_abort_reply(frame.input, false, *frame.powered,
                                                        frame.abort_sequence, frame.output, CCID_MESSAGE_BYTES));
     reply_length = 0;
     assert(driver->xfer_cb(0, CCID_IN, XFER_RESULT_SUCCESS, CCID_USB_HEADER_BYTES));

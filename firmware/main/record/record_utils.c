@@ -8,13 +8,13 @@ enum { NAME_ATTEMPTS = 16, SAMPLE_BYTES = 32 };
 static const uint8_t alphabet[] = "abcdefghijklmnopqrstuvwxyz0123456789";
 enum { ALPHABET_SIZE = sizeof(alphabet) - 1, SAMPLE_LIMIT = 256 / ALPHABET_SIZE * ALPHABET_SIZE };
 
-bluekey_result record_random_alnum(uint8_t *out, size_t length)
+steadkey_result record_random_alnum(uint8_t *out, size_t length)
 {
-    if (!out || !length) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (!out || !length) return STEADKEY_ERR_INVALID_ARGUMENT;
     uint8_t samples[SAMPLE_BYTES];
     unsigned empty_draws = 0;
     while (length) {
-        if (random_bytes(samples, sizeof(samples)) != BLUEKEY_OK) return BLUEKEY_ERR_RANDOM_GENERATION_FAILED;
+        if (random_bytes(samples, sizeof(samples)) != STEADKEY_OK) return STEADKEY_ERR_RANDOM_GENERATION_FAILED;
         const size_t before = length;
         for (size_t i = 0; i < sizeof(samples) && length; ++i) {
             if (samples[i] < SAMPLE_LIMIT) {
@@ -23,21 +23,21 @@ bluekey_result record_random_alnum(uint8_t *out, size_t length)
             }
         }
         if (length != before) empty_draws = 0;
-        else if (++empty_draws == NAME_ATTEMPTS) return BLUEKEY_ERR_RANDOM_SAMPLING_RETRIES_EXHAUSTED;
+        else if (++empty_draws == NAME_ATTEMPTS) return STEADKEY_ERR_RANDOM_SAMPLING_RETRIES_EXHAUSTED;
     }
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
-bluekey_result record_generate_filename(const char *namespace_path, const char *prefix,
+steadkey_result record_generate_filename(const char *namespace_path, const char *prefix,
     vault_item_filename *out)
 {
-    if (!namespace_path || !out) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (!namespace_path || !out) return STEADKEY_ERR_INVALID_ARGUMENT;
     const size_t ns_len = strnlen(namespace_path, VAULT_ITEM_NAME_BYTES + 1);
     const size_t prefix_len = prefix ? strnlen(prefix, VAULT_ITEM_NAME_BYTES) : 0;
     if (!ns_len || ns_len > VAULT_ITEM_NAME_BYTES || prefix_len == VAULT_ITEM_NAME_BYTES)
-        return BLUEKEY_ERR_INVALID_ARGUMENT;
+        return STEADKEY_ERR_INVALID_ARGUMENT;
     if (prefix_len && !record_is_alnum((const uint8_t *)prefix, prefix_len))
-        return BLUEKEY_ERR_INVALID_ARGUMENT;
+        return STEADKEY_ERR_INVALID_ARGUMENT;
 
     char path[2 * VAULT_ITEM_NAME_BYTES + 2];
     memcpy(path, namespace_path, ns_len);
@@ -47,17 +47,17 @@ bluekey_result record_generate_filename(const char *namespace_path, const char *
     name[VAULT_ITEM_NAME_BYTES] = '\0';
 
     for (unsigned attempt = 0; attempt < NAME_ATTEMPTS; ++attempt) {
-        const bluekey_result entropy = record_random_alnum((uint8_t *)name + prefix_len,
+        const steadkey_result entropy = record_random_alnum((uint8_t *)name + prefix_len,
             VAULT_ITEM_NAME_BYTES - prefix_len);
-        if (entropy != BLUEKEY_OK) return entropy;
-        const bluekey_result rc = vault_item_exists(path);
-        if (rc == BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND) {
+        if (entropy != STEADKEY_OK) return entropy;
+        const steadkey_result rc = vault_item_exists(path);
+        if (rc == STEADKEY_ERR_VAULT_ITEM_NOT_FOUND) {
             memcpy(out->text, name, sizeof(out->text));
-            return BLUEKEY_OK;
+            return STEADKEY_OK;
         }
-        if (rc != BLUEKEY_OK) return rc;
+        if (rc != STEADKEY_OK) return rc;
     }
-    return BLUEKEY_ERR_RECORD_FILENAME_RETRIES_EXHAUSTED;
+    return STEADKEY_ERR_RECORD_FILENAME_RETRIES_EXHAUSTED;
 }
 
 size_t record_banked_namespace(char *out, char area, const char *group)
@@ -88,23 +88,23 @@ bool record_is_alnum(const uint8_t *bytes, size_t length)
     return true;
 }
 
-bluekey_result record_prepare_root_key(bk_scope scope, const char *name, vault_item_key *key)
+steadkey_result record_prepare_root_key(bk_scope scope, const char *name, vault_item_key *key)
 {
-    const bluekey_result rc = name ? root_service_named_record_key(scope, name, key->bytes) :
+    const steadkey_result rc = name ? root_service_named_record_key(scope, name, key->bytes) :
         root_service_scope_enc_key(scope, key->bytes);
-    if (rc == BLUEKEY_ERR_CRYPTO_PROVIDER_STATE_INVALID) return BLUEKEY_ERR_FIXED_RECORD_ROOT_UNAVAILABLE;
-    if (rc == BLUEKEY_ERR_RANDOM_GENERATION_FAILED) return BLUEKEY_ERR_RANDOM_GENERATION_FAILED;
-    return rc == BLUEKEY_OK ? BLUEKEY_OK : BLUEKEY_ERR_CRYPTO_OPERATION_FAILED;
+    if (rc == STEADKEY_ERR_CRYPTO_PROVIDER_STATE_INVALID) return STEADKEY_ERR_FIXED_RECORD_ROOT_UNAVAILABLE;
+    if (rc == STEADKEY_ERR_RANDOM_GENERATION_FAILED) return STEADKEY_ERR_RANDOM_GENERATION_FAILED;
+    return rc == STEADKEY_OK ? STEADKEY_OK : STEADKEY_ERR_CRYPTO_OPERATION_FAILED;
 }
 
-bluekey_result record_read_exact(const char *path, const vault_item_key *key, uint8_t *wire,
-    size_t size, bluekey_result missing)
+steadkey_result record_read_exact(const char *path, const vault_item_key *key, uint8_t *wire,
+    size_t size, steadkey_result missing)
 {
     size_t actual = 0;
-    const bluekey_result rc = vault_read_item(path, key, wire, size, &actual);
-    if (rc == BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND) return missing;
-    if (rc == BLUEKEY_ERR_BUFFER_TOO_SMALL || (rc == BLUEKEY_OK && actual != size))
-        return BLUEKEY_ERR_RECORD_FORMAT_INVALID;
+    const steadkey_result rc = vault_read_item(path, key, wire, size, &actual);
+    if (rc == STEADKEY_ERR_VAULT_ITEM_NOT_FOUND) return missing;
+    if (rc == STEADKEY_ERR_BUFFER_TOO_SMALL || (rc == STEADKEY_OK && actual != size))
+        return STEADKEY_ERR_RECORD_FORMAT_INVALID;
     return rc;
 }
 
@@ -121,7 +121,7 @@ bool record_entry_id_valid(const vault_entry_id *id)
 
 void record_write_optional_text_length(uint8_t out[2], vault_text_view field)
 {
-    bluekey_write_be16(out, field.bytes ? (uint16_t)field.length : RECORD_TEXT_FIELD_ABSENT);
+    steadkey_write_be16(out, field.bytes ? (uint16_t)field.length : RECORD_TEXT_FIELD_ABSENT);
 }
 
 vault_text_view record_copy_text_field(vault_text_view field, uint8_t *workspace, size_t offset)
@@ -133,58 +133,58 @@ vault_text_view record_copy_text_field(vault_text_view field, uint8_t *workspace
     return (vault_text_view){workspace + offset, field.length};
 }
 
-bluekey_result record_read_payload(const char *path, const vault_item_key *key,
+steadkey_result record_read_payload(const char *path, const vault_item_key *key,
     uint8_t *wire, size_t capacity, size_t *length)
 {
-    const bluekey_result rc = vault_read_item(path, key, wire, capacity, length);
-    if (rc == BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND) return BLUEKEY_ERR_RECORD_NOT_FOUND;
-    if (rc == BLUEKEY_ERR_BUFFER_TOO_SMALL) return BLUEKEY_ERR_RECORD_FORMAT_INVALID;
+    const steadkey_result rc = vault_read_item(path, key, wire, capacity, length);
+    if (rc == STEADKEY_ERR_VAULT_ITEM_NOT_FOUND) return STEADKEY_ERR_RECORD_NOT_FOUND;
+    if (rc == STEADKEY_ERR_BUFFER_TOO_SMALL) return STEADKEY_ERR_RECORD_FORMAT_INVALID;
     return rc;
 }
 
-bluekey_result record_next_filename(const char *namespace_path,
+steadkey_result record_next_filename(const char *namespace_path,
     vault_namespace_cursor *cursor, vault_item_filename *out)
 {
     vault_namespace_cursor next = *cursor;
     vault_item_filename candidate;
     size_t count = 0;
-    const bluekey_result rc = vault_list_namespace(namespace_path, &next, &candidate, 1, &count);
-    if (rc == BLUEKEY_CURSOR_END) *cursor = next;
-    if (rc != BLUEKEY_OK) return rc;
-    if (count != 1) return BLUEKEY_ERR_BACKEND_ENUMERATION_RESULT_INVALID;
+    const steadkey_result rc = vault_list_namespace(namespace_path, &next, &candidate, 1, &count);
+    if (rc == STEADKEY_CURSOR_END) *cursor = next;
+    if (rc != STEADKEY_OK) return rc;
+    if (count != 1) return STEADKEY_ERR_BACKEND_ENUMERATION_RESULT_INVALID;
     *out = candidate;
     *cursor = next;
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
-bluekey_result record_next_banked_id(char area, const char *group,
-    vault_namespace_cursor *cursor, bluekey_result invalid_id, vault_entry_id *out)
+steadkey_result record_next_banked_id(char area, const char *group,
+    vault_namespace_cursor *cursor, steadkey_result invalid_id, vault_entry_id *out)
 {
     char namespace_path[VAULT_ITEM_NAME_BYTES + 1];
     record_banked_namespace(namespace_path, area, group);
 
     vault_namespace_cursor next = *cursor;
     vault_item_filename name;
-    const bluekey_result rc = record_next_filename(namespace_path, &next, &name);
-    if (rc == BLUEKEY_CURSOR_END) *cursor = next;
-    if (rc != BLUEKEY_OK) return rc;
+    const steadkey_result rc = record_next_filename(namespace_path, &next, &name);
+    if (rc == STEADKEY_CURSOR_END) *cursor = next;
+    if (rc != STEADKEY_OK) return rc;
     if (name.text[VAULT_ITEM_NAME_BYTES] ||
         !record_is_alnum((const uint8_t *)name.text, VAULT_ITEM_NAME_BYTES)) return invalid_id;
     memcpy(out->bytes, name.text, sizeof(out->bytes));
     *cursor = next;
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
-bluekey_result record_find_many_banked(const vault_record_context *storage, const char *group,
-    vault_item_cursor *cursor, bluekey_result invalid_id, vault_entry_id *out)
+steadkey_result record_find_many_banked(const vault_record_context *storage, const char *group,
+    vault_item_cursor *cursor, steadkey_result invalid_id, vault_entry_id *out)
 {
     if (!record_banked_context_valid(storage) || !cursor || !out ||
         cursor->query_kind || cursor->storage_epoch)
-        return BLUEKEY_ERR_INVALID_ARGUMENT;
+        return STEADKEY_ERR_INVALID_ARGUMENT;
     return record_next_banked_id(storage->area, group, &cursor->scan, invalid_id, out);
 }
 
-bluekey_result record_mix_key(const vault_item_key *base, const void *info, size_t length, vault_item_key *out)
+steadkey_result record_mix_key(const vault_item_key *base, const void *info, size_t length, vault_item_key *out)
 {
-    return bluekey_crypto_result(bluekey_hmac(BK_HASH_SHA256, base->bytes, sizeof(base->bytes), info, length, out->bytes));
+    return steadkey_crypto_result(steadkey_hmac(BK_HASH_SHA256, base->bytes, sizeof(base->bytes), info, length, out->bytes));
 }

@@ -1,5 +1,5 @@
 #pragma once
-#include "bluekey_errors.h"
+#include "steadkey_errors.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -17,32 +17,32 @@ typedef struct {
 /* capacity is also the format limit. Use the limited variant for a shorter
  * output buffer or a length query (NULL, 0). Only authenticated sizes are
  * returned, and oversized frames are rejected before allocation. */
-bluekey_result vault_read_item(const char *path, const vault_item_key *key,
+steadkey_result vault_read_item(const char *path, const vault_item_key *key,
     uint8_t *plaintext, size_t capacity, size_t *length);
-bluekey_result vault_read_item_limited(const char *path, const vault_item_key *key,
+steadkey_result vault_read_item_limited(const char *path, const vault_item_key *key,
     uint8_t *plaintext, size_t capacity, size_t limit, size_t *length);
 /* On success caller owns the authenticated plaintext and must wipe length
  * bytes before freeing it. The limit applies before any record allocation. */
-bluekey_result vault_load_item(const char *path, const vault_item_key *key,
+steadkey_result vault_load_item(const char *path, const vault_item_key *key,
     size_t limit, uint8_t **plaintext, size_t *length);
-bluekey_result vault_write_item(const char *path, const vault_item_key *key,
+steadkey_result vault_write_item(const char *path, const vault_item_key *key,
     const uint8_t *plaintext, size_t length);
 /* Path is the full Vault-relative record path, including group and filename.
  * OK: occupied; VAULT_ITEM_NOT_FOUND: absent; any other result is an error, not vacancy.
  * Reads metadata only; neither authenticates the record nor reserves the path. */
-bluekey_result vault_item_exists(const char *path);
-bluekey_result vault_delete_item(const char *path);
+steadkey_result vault_item_exists(const char *path);
+steadkey_result vault_delete_item(const char *path);
 /* Returns up to limit names in lexicographic order. A nonempty batch may
- * contain fewer names than requested. Continue until BLUEKEY_CURSOR_END. */
-bluekey_result vault_list_namespace(const char *namespace_path,
+ * contain fewer names than requested. Continue until STEADKEY_CURSOR_END. */
+steadkey_result vault_list_namespace(const char *namespace_path,
     vault_namespace_cursor *cursor, vault_item_filename *names, size_t limit, size_t *count);
-bluekey_result vault_delete_namespace(const char *namespace_path);
+steadkey_result vault_delete_namespace(const char *namespace_path);
 
 /* Factory erase only, under the board application gate. Erases the physical
  * Vault partition (not the filesystem's known records), verifies it is blank,
  * and leaves it unmounted. On partial failure Vault I/O stays blocked until
  * a successful retry or a reboot. */
-bluekey_result vault_erase_all(void);
+steadkey_result vault_erase_all(void);
 
 /* Native numbers only: used_bytes is occupied entries/blocks, not sum of
  * plaintext sizes. The writable estimate is not a guarantee for a given write. */
@@ -50,8 +50,8 @@ typedef struct {
     uint32_t partition_bytes, used_bytes, writable_estimate_bytes;
 } vault_storage_info;
 
-bluekey_result vault_read_capacity(vault_storage_info *out);
+steadkey_result vault_read_capacity(vault_storage_info *out);
 /* Counts native keys in one namespace without reading record contents. */
-bluekey_result vault_count_namespace(const char *namespace_path, uint32_t *out);
+steadkey_result vault_count_namespace(const char *namespace_path, uint32_t *out);
 /* Metadata-only preflight for a group of ordinary sealed records. */
-bluekey_result vault_check_namespace_sizes(const char *namespace_path, size_t limit);
+steadkey_result vault_check_namespace_sizes(const char *namespace_path, size_t limit);

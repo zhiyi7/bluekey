@@ -59,8 +59,8 @@ void __wrap_board_hardware_init(void)
     (void)xTaskCreate(print_trace, "bk_touch", 3072, NULL, tskIDLE_PRIORITY + 1, &printer);
 }
 
-extern void __real_bluekey_usb_ctaphid_dispatch(const usb_hid_message *, bool, const char *);
-void __wrap_bluekey_usb_ctaphid_dispatch(const usb_hid_message *message, bool gate, const char *loader)
+extern void __real_steadkey_usb_ctaphid_dispatch(const usb_hid_message *, bool, const char *);
+void __wrap_steadkey_usb_ctaphid_dispatch(const usb_hid_message *message, bool gate, const char *loader)
 {
     bool owner = false;
     if (printer && message->command == USB_HID_CBOR && message->length &&
@@ -75,7 +75,7 @@ void __wrap_bluekey_usb_ctaphid_dispatch(const usb_hid_message *message, bool ga
         }
         portEXIT_CRITICAL(&guard);
     }
-    __real_bluekey_usb_ctaphid_dispatch(message, gate, loader);
+    __real_steadkey_usb_ctaphid_dispatch(message, gate, loader);
     if (owner) {
         portENTER_CRITICAL(&guard);
         active = false;

@@ -1,6 +1,6 @@
 /* 等待设备按键确认的通用弹窗。
  *
- * 所有需要用户短按 BlueKey 确认键的操作（登录管理、修改 PIN、查看验证码、
+ * 所有需要用户短按 SteadKey 确认键的操作（登录管理、修改 PIN、查看验证码、
  * 备份与恢复等）都共用这一个组件，页面上只创建一个实例：
  *
  *   const prompt = new BoardKeyPrompt();
@@ -15,10 +15,10 @@ import { isEnglish, t } from "./i18n.js";
 
 function promptDefaults() {
     return {
-        title: t("请短按 BlueKey 上确认键以确认操作", "Short-press the confirm button on BlueKey"),
+        title: t("请短按 SteadKey 上确认键以确认操作", "Short-press the confirm button on SteadKey"),
         description: t(
-            "按 BlueKey 上的 BOOT 键；如果你设置过主按键，也可以按它。必须由你在设备上按键，网页无法代替。",
-            "Press BOOT on BlueKey, or your configured main button. Physical confirmation is required and cannot be done from the browser."
+            "按 SteadKey 上的 BOOT 键；如果你设置过主按键，也可以按它。必须由你在设备上按键，网页无法代替。",
+            "Press BOOT on SteadKey, or your configured main button. Physical confirmation is required and cannot be done from the browser."
         ),
         cancel: t("取消", "Cancel"),
     };

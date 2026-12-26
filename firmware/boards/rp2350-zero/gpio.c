@@ -12,14 +12,14 @@ enum { BOARD_BOOT_PIN = 254, BOARD_RGB_PIN = 16 };
 
 uint8_t board_hardware_default_confirm_pin(void) { return UINT8_MAX; }
 uint8_t board_hardware_boot_pin(void) { return BOARD_BOOT_PIN; }
-size_t board_hardware_confirm_pins(uint8_t out[BLUEKEY_CONFIRM_PIN_CAPACITY])
+size_t board_hardware_confirm_pins(uint8_t out[STEADKEY_CONFIRM_PIN_CAPACITY])
 {
     (void)out;
     return 0;
 }
-uint8_t board_hardware_light_colors(void) { return (1U << BLUEKEY_LIGHT_COLORS) - 1; }
+uint8_t board_hardware_light_colors(void) { return (1U << STEADKEY_LIGHT_COLORS) - 1; }
 
-static const bluekey_light_sequence default_lights[BLUEKEY_LIGHT_EVENTS] = {
+static const steadkey_light_sequence default_lights[STEADKEY_LIGHT_EVENTS] = {
     [LIGHT_PAIRING] = {0, 1, {{LIGHT_BLUE, 150, 150}}},
     [LIGHT_PAIRING_SUCCESS] = {2, 1, {{LIGHT_GREEN, 250, 250}}},
     [LIGHT_PAIRING_TIMEOUT] = {2, 1, {{LIGHT_RED, 250, 250}}},
@@ -32,7 +32,7 @@ static const bluekey_light_sequence default_lights[BLUEKEY_LIGHT_EVENTS] = {
     [LIGHT_PIN_ENTRY] = {0, 1, {{LIGHT_WHITE, 1000, 1000}}},
 };
 
-const bluekey_light_sequence *board_hardware_default_lights(void) { return default_lights; }
+const steadkey_light_sequence *board_hardware_default_lights(void) { return default_lights; }
 
 static uint led_sm;
 
@@ -40,10 +40,10 @@ void board_hardware_init(void)
 {
     const uint pin = BOARD_RGB_PIN;
     led_sm = pio_claim_unused_sm(pio0, true);
-    uint offset = pio_add_program(pio0, &bluekey_ws2812_program);
+    uint offset = pio_add_program(pio0, &steadkey_ws2812_program);
     pio_gpio_init(pio0, pin);
     pio_sm_set_consecutive_pindirs(pio0, led_sm, pin, 1, true);
-    pio_sm_config config = bluekey_ws2812_program_get_default_config(offset);
+    pio_sm_config config = steadkey_ws2812_program_get_default_config(offset);
     sm_config_set_sideset_pins(&config, pin);
     sm_config_set_out_shift(&config, false, true, 24);
     sm_config_set_fifo_join(&config, PIO_FIFO_JOIN_TX);

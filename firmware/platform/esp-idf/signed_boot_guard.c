@@ -2,10 +2,10 @@
 #if CONFIG_SECURE_BOOT_V1_ENABLED || \
     CONFIG_SECURE_DISABLE_ROM_DL_MODE || CONFIG_BOOTLOADER_ANTI_ROLLBACK_ENABLE || \
     CONFIG_BOOT_ROM_LOG_ALWAYS_OFF || CONFIG_BOOT_ROM_LOG_ON_GPIO_LOW || CONFIG_BOOT_ROM_LOG_ON_GPIO_HIGH
-#error Unsupported BlueKey bootloader security configuration
+#error Unsupported SteadKey bootloader security configuration
 #endif
-#if !CONFIG_SECURE_BOOT_V2_ENABLED && !defined(BLUEKEY_ALLOW_UNSIGNED)
-#error BlueKey requires the same gated Secure Boot V2 bootloader unless built with BLUEKEY_UNSIGNED=ON
+#if !CONFIG_SECURE_BOOT_V2_ENABLED && !defined(STEADKEY_ALLOW_UNSIGNED)
+#error SteadKey requires the same gated Secure Boot V2 bootloader unless built with STEADKEY_UNSIGNED=ON
 #endif
 #if CONFIG_SECURE_BOOT_V2_ENABLED
 #include "esp_image_format.h"
@@ -20,7 +20,7 @@
     CONFIG_SECURE_BOOT_ENABLE_AGGRESSIVE_KEY_REVOKE || CONFIG_SECURE_BOOT_ALLOW_JTAG || \
     !CONFIG_SECURE_ENABLE_SECURE_ROM_DL_MODE || CONFIG_BOOTLOADER_SKIP_VALIDATE_IN_DEEP_SLEEP || \
     CONFIG_SECURE_FLASH_ENC_ENABLED || CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK || CONFIG_NVS_SEC_KEY_PROTECT_USING_HMAC
-#error Unsupported BlueKey bootloader security configuration
+#error Unsupported SteadKey bootloader security configuration
 #endif
 
 // ROM and the second stage still enforce signature verification. Firmware
@@ -31,7 +31,7 @@ esp_err_t __wrap_esp_secure_boot_v2_permanently_enable(const esp_image_metadata_
     return ESP_OK;
 }
 
-#include "bluekey_boot_digest.h"
+#include "steadkey_boot_digest.h"
 
 static bool bytes_match(const void *left, const void *right, size_t length)
 {

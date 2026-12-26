@@ -1,4 +1,4 @@
-"""Serve the BlueKey manager on localhost."""
+"""Serve the SteadKey manager on localhost."""
 
 from functools import partial
 from http.server import HTTPServer, SimpleHTTPRequestHandler

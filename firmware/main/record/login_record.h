@@ -42,27 +42,27 @@ typedef struct {
  * The Record layer uses it for indexing, never persists it in the body. */
 typedef size_t (*login_key_fn)(const login_item_target *target, login_target_kind *kind,
     char key[LOGIN_LOOKUP_KEY_BYTES]);
-bluekey_result login_find_unique(const vault_record_context *storage, const vault_entry_id *id,
+steadkey_result login_find_unique(const vault_record_context *storage, const vault_entry_id *id,
     uint32_t expected_revision, login_item_data *out);
 /* NULL id generates one; a supplied ID must be unused. No overwrite. */
-bluekey_result login_create(const vault_record_context *storage, const vault_entry_id *id,
+steadkey_result login_create(const vault_record_context *storage, const vault_entry_id *id,
     const login_item_data *data, login_key_fn derive, vault_item_write_result *result);
-bluekey_result login_update(const vault_record_context *storage, const vault_entry_id *id,
+steadkey_result login_update(const vault_record_context *storage, const vault_entry_id *id,
     const login_item_data *data, const vault_item_write_request *request, login_key_fn derive, vault_item_write_result *result);
-bluekey_result login_upsert(const vault_record_context *storage, const vault_entry_id *id,
+steadkey_result login_upsert(const vault_record_context *storage, const vault_entry_id *id,
     const login_item_data *data, const vault_item_write_request *request, login_key_fn derive, vault_item_write_result *result);
-bluekey_result login_delete(const vault_record_context *storage, const vault_entry_id *id,
+steadkey_result login_delete(const vault_record_context *storage, const vault_entry_id *id,
     const vault_item_write_request *request, login_key_fn derive, vault_item_write_result *result);
-bluekey_result login_find_many(const vault_record_context *storage, vault_item_cursor *cursor, vault_entry_id *out);
-bluekey_result login_check_index_sizes(char area);
+steadkey_result login_find_many(const vault_record_context *storage, vault_item_cursor *cursor, vault_entry_id *out);
+steadkey_result login_check_index_sizes(char area);
 /* Find by exact kind + complete lookup_key. Other target fields are ignored. */
-bluekey_result login_find_many_by_site(const vault_record_context *storage,
+steadkey_result login_find_many_by_site(const vault_record_context *storage,
     const login_item_target *target, login_key_fn derive, login_item_query_cursor *cursor, vault_entry_id *out);
 
 /* Autofill supplies collect_candidate for one page. ID-only queries use
  * copy_site_id. Views expire on return, and visitors must not mutate storage.
  * CURSOR_END may follow successful visits when fewer than limit rows match. */
-typedef bluekey_result (*login_site_visitor)(const vault_entry_id *id, const login_item_data *row,
+typedef steadkey_result (*login_site_visitor)(const vault_entry_id *id, const login_item_data *row,
     void *context, bool *stop);
-bluekey_result login_visit_site(const vault_record_context *storage, const login_item_target *target,
+steadkey_result login_visit_site(const vault_record_context *storage, const login_item_target *target,
     login_key_fn derive, login_item_query_cursor *cursor, size_t limit, login_site_visitor visit, void *context);

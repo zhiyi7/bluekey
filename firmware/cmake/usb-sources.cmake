@@ -1,26 +1,26 @@
 # The same protocol and TinyUSB adapters are compiled by both SDKs.
 set(main "${CMAKE_CURRENT_LIST_DIR}/../main")
-set(bluekey_tinyusb_adapters "${CMAKE_CURRENT_LIST_DIR}/../platform/tinyusb")
-set(BLUEKEY_USB_BASE_SOURCES
-    "${bluekey_tinyusb_adapters}/usb_descriptors.c"
+set(steadkey_tinyusb_adapters "${CMAKE_CURRENT_LIST_DIR}/../platform/tinyusb")
+set(STEADKEY_USB_BASE_SOURCES
+    "${steadkey_tinyusb_adapters}/usb_descriptors.c"
     "${main}/transport/usb.c"
     "${main}/protocol/usb_dispatch.c"
     "${main}/protocol/usb_ctaphid_dispatch.c"
     "${main}/auth/usb_local_input.c"
-    "${bluekey_tinyusb_adapters}/usb_raw.c"
+    "${steadkey_tinyusb_adapters}/usb_raw.c"
     "${main}/protocol/usb_ctaphid.c"
     "${main}/protocol/usb_ctaphid_link.c"
     "${main}/protocol/usb_management_wire.c"
     "${main}/auth/usb_fido_access.c"
     "${main}/protocol/usb_device.c")
-set(BLUEKEY_USB_CCID_SOURCES
-    "${bluekey_tinyusb_adapters}/usb_ccid.c"
+set(STEADKEY_USB_CCID_SOURCES
+    "${steadkey_tinyusb_adapters}/usb_ccid.c"
     "${main}/protocol/usb_ccid_service.c"
     "${main}/protocol/ccid_wire.c"
     "${main}/protocol/ccid_apdu.c"
     "${main}/protocol/ccid_dispatch.c"
     "${main}/auth/ccid_access.c")
-set(BLUEKEY_USB_APPS_SOURCES
+set(STEADKEY_USB_APPS_SOURCES
     "${main}/protocol/usb_oath_dispatch.c"
     "${main}/auth/oath_presence.c"
     "${main}/../platform/common/card_crypto.c"

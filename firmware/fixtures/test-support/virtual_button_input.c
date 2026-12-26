@@ -5,7 +5,7 @@
 
 extern bool virtual_button_level_pressed(uint8_t pin);
 
-static board_gesture_state pins[BLUEKEY_CONFIRM_PIN_CAPACITY + 1];
+static board_gesture_state pins[STEADKEY_CONFIRM_PIN_CAPACITY + 1];
 static size_t pin_count;
 static bool initialized;
 static bool replay;
@@ -28,17 +28,17 @@ void virtual_button_queue_edge(int64_t at, bool down)
     virtual_button_queue_pin_edge(board_hardware_boot_pin(), at, down);
 }
 
-bluekey_result board_buttons_start(void)
+steadkey_result board_buttons_start(void)
 {
     if (!initialized) {
-        uint8_t gpio[BLUEKEY_CONFIRM_PIN_CAPACITY + 1] = {board_hardware_boot_pin()};
+        uint8_t gpio[STEADKEY_CONFIRM_PIN_CAPACITY + 1] = {board_hardware_boot_pin()};
         pin_count = 1 + board_hardware_confirm_pins(gpio + 1);
-        if (pin_count > sizeof(pins) / sizeof(pins[0])) return BLUEKEY_ERR_INVALID_ARGUMENT;
+        if (pin_count > sizeof(pins) / sizeof(pins[0])) return STEADKEY_ERR_INVALID_ARGUMENT;
         for (size_t i = 0; i < pin_count; ++i)
             board_gesture_reset(&pins[i], gpio[i], virtual_button_level_pressed(gpio[i]), platform_time_us());
         initialized = true;
     }
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
 static uint32_t virtual_touch_mask;

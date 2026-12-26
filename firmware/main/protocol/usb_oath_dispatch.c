@@ -1,5 +1,5 @@
 #include "usecase/device_backup.h"
-#include "protocol/bluekey_status.h"
+#include "protocol/steadkey_status.h"
 #include "protocol/usb_oath_dispatch.h"
 #include "auth/oath_presence.h"
 #include "hal/random.h"
@@ -15,12 +15,12 @@ static smartcard_oath_session session;
 
 static bool mutable(void)
 {
-    return !bluekey_runtime_read_only() && !bluekey_device_backup_active(platform_time_us());
+    return !steadkey_runtime_read_only() && !steadkey_device_backup_active(platform_time_us());
 }
 
 static bool granted(void)
 {
-    return bluekey_oath_card_granted(&session.auth) && bluekey_oath_card_epoch(&session.auth) == oath_epoch();
+    return steadkey_oath_card_granted(&session.auth) && steadkey_oath_card_epoch(&session.auth) == oath_epoch();
 }
 
 static smartcard_oath_access_result access(void *context, uint8_t id[8], uint8_t key[OATH_AUTH_KEY_BYTES])
@@ -28,7 +28,7 @@ static smartcard_oath_access_result access(void *context, uint8_t id[8], uint8_t
     (void)context;
     oath_application_id device;
     bool protected;
-    if (oath_access(&protected, &device, key) != BLUEKEY_OK) return OATH_ACCESS_UNAVAILABLE;
+    if (oath_access(&protected, &device, key) != STEADKEY_OK) return OATH_ACCESS_UNAVAILABLE;
     memcpy(id, device.bytes, sizeof(device.bytes));
     return protected ? OATH_ACCESS_SET : OATH_ACCESS_UNSET;
 }
@@ -36,7 +36,7 @@ static smartcard_oath_access_result access(void *context, uint8_t id[8], uint8_t
 static bool unlock(void *context)
 {
     (void)context;
-    return oath_prepare_session() == BLUEKEY_OK;
+    return oath_prepare_session() == STEADKEY_OK;
 }
 
 static uint32_t access_epoch(void *context)
@@ -48,19 +48,19 @@ static uint32_t access_epoch(void *context)
 static bool set_access(void *context, const uint8_t key[OATH_AUTH_KEY_BYTES])
 {
     (void)context;
-    return mutable() && oath_set_access(granted(), key) == BLUEKEY_OK;
+    return mutable() && oath_set_access(granted(), key) == STEADKEY_OK;
 }
 
 static bool challenge(void *context, uint8_t output[OATH_CHALLENGE_BYTES])
 {
     (void)context;
-    return random_bytes(output, OATH_CHALLENGE_BYTES) == BLUEKEY_OK;
+    return random_bytes(output, OATH_CHALLENGE_BYTES) == STEADKEY_OK;
 }
 
 static bool copy_entry(smartcard_oath_entry *entry, const totp_item_data *data)
 {
     if (data->canonical_name_length > sizeof(entry->name) || data->seed_length > sizeof(entry->seed) ||
-        !bluekey_valid_printable_utf8(data->canonical_name, data->canonical_name_length)) return false;
+        !steadkey_valid_printable_utf8(data->canonical_name, data->canonical_name_length)) return false;
     entry->name_length = data->canonical_name_length;
     memcpy(entry->name, data->canonical_name, entry->name_length);
     entry->seed_length = data->seed_length;
@@ -76,25 +76,25 @@ static smartcard_oath_read_result read_next(void *context, vault_item_cursor *cu
     (void)context;
     vault_entry_id id;
     totp_item_data data = {0};
-    bluekey_result rc;
+    steadkey_result rc;
     for (;;) {
         const vault_item_cursor previous = *cursor;
         rc = oath_next(granted(), cursor, &id, &data);
-        if (rc == BLUEKEY_OK) {
+        if (rc == STEADKEY_OK) {
             if (copy_entry(entry, &data)) break;
-            rc = BLUEKEY_ERR_RECORD_FORMAT_INVALID;
+            rc = STEADKEY_ERR_RECORD_FORMAT_INVALID;
         }
-        if (rc != BLUEKEY_ERR_RECORD_FORMAT_INVALID && rc != BLUEKEY_ERR_RECORD_NOT_FOUND &&
-            rc != BLUEKEY_ERR_VAULT_RECORD_AUTHENTICATION_FAILED && rc != BLUEKEY_ERR_VAULT_ENVELOPE_FORMAT_INVALID) break;
+        if (rc != STEADKEY_ERR_RECORD_FORMAT_INVALID && rc != STEADKEY_ERR_RECORD_NOT_FOUND &&
+            rc != STEADKEY_ERR_VAULT_RECORD_AUTHENTICATION_FAILED && rc != STEADKEY_ERR_VAULT_ENVELOPE_FORMAT_INVALID) break;
         if (!memcmp(previous.scan.after.text, cursor->scan.after.text, sizeof(previous.scan.after.text))) break;
     }
     mbedtls_platform_zeroize(&data, sizeof(data));
-    return rc == BLUEKEY_OK ? OATH_ENTRY_OK : rc == BLUEKEY_CURSOR_END ? OATH_ENTRY_END : OATH_ENTRY_UNAVAILABLE;
+    return rc == STEADKEY_OK ? OATH_ENTRY_OK : rc == STEADKEY_CURSOR_END ? OATH_ENTRY_END : OATH_ENTRY_UNAVAILABLE;
 }
 
 static bool valid_name(const uint8_t *name, size_t size)
 {
-    return size && size <= OATH_NAME_MAX && bluekey_valid_printable_utf8(name, size);
+    return size && size <= OATH_NAME_MAX && steadkey_valid_printable_utf8(name, size);
 }
 
 static smartcard_oath_read_result lookup(void *context, const uint8_t *name, size_t size, smartcard_oath_entry *entry)
@@ -102,20 +102,20 @@ static smartcard_oath_read_result lookup(void *context, const uint8_t *name, siz
     (void)context;
     if (!valid_name(name, size)) return OATH_ENTRY_END;
     totp_item_data data = {0};
-    bluekey_result rc = oath_find(granted(), NULL, name, size, NULL, &data);
-    if (rc == BLUEKEY_OK && !copy_entry(entry, &data)) rc = BLUEKEY_ERR_RECORD_FORMAT_INVALID;
+    steadkey_result rc = oath_find(granted(), NULL, name, size, NULL, &data);
+    if (rc == STEADKEY_OK && !copy_entry(entry, &data)) rc = STEADKEY_ERR_RECORD_FORMAT_INVALID;
     mbedtls_platform_zeroize(&data, sizeof(data));
-    if (rc == BLUEKEY_ERR_TOTP_FULL_NAME_NOT_UNIQUE) return OATH_ENTRY_AMBIGUOUS;
-    return rc == BLUEKEY_OK ? OATH_ENTRY_OK : rc == BLUEKEY_ERR_RECORD_NOT_FOUND ? OATH_ENTRY_END : OATH_ENTRY_UNAVAILABLE;
+    if (rc == STEADKEY_ERR_TOTP_FULL_NAME_NOT_UNIQUE) return OATH_ENTRY_AMBIGUOUS;
+    return rc == STEADKEY_OK ? OATH_ENTRY_OK : rc == STEADKEY_ERR_RECORD_NOT_FOUND ? OATH_ENTRY_END : OATH_ENTRY_UNAVAILABLE;
 }
 
-static smartcard_oath_write_result write_result(bluekey_result rc)
+static smartcard_oath_write_result write_result(steadkey_result rc)
 {
-    if (rc == BLUEKEY_OK) return OATH_WRITE_OK;
-    if (rc == BLUEKEY_ERR_NO_SPACE) return OATH_WRITE_FULL;
-    if (rc == BLUEKEY_ERR_RECORD_NOT_FOUND) return OATH_WRITE_NOT_FOUND;
-    if (rc == BLUEKEY_ERR_ALREADY_EXISTS || rc == BLUEKEY_ERR_TOTP_FULL_NAME_NOT_UNIQUE) return OATH_WRITE_EXISTS;
-    if (rc == BLUEKEY_ERR_INVALID_ARGUMENT) return OATH_WRITE_INVALID;
+    if (rc == STEADKEY_OK) return OATH_WRITE_OK;
+    if (rc == STEADKEY_ERR_NO_SPACE) return OATH_WRITE_FULL;
+    if (rc == STEADKEY_ERR_RECORD_NOT_FOUND) return OATH_WRITE_NOT_FOUND;
+    if (rc == STEADKEY_ERR_ALREADY_EXISTS || rc == STEADKEY_ERR_TOTP_FULL_NAME_NOT_UNIQUE) return OATH_WRITE_EXISTS;
+    if (rc == STEADKEY_ERR_INVALID_ARGUMENT) return OATH_WRITE_INVALID;
     return OATH_WRITE_UNAVAILABLE;
 }
 
@@ -148,25 +148,25 @@ static smartcard_oath_write_result rename_entry(void *context, const uint8_t *ol
 static bool erase(void *context)
 {
     (void)context;
-    return mutable() && oath_reset() == BLUEKEY_OK;
+    return mutable() && oath_reset() == STEADKEY_OK;
 }
 
 void usb_ccid_oath_reset(void)
 {
-    bluekey_oath_cancel_touch();
+    steadkey_oath_cancel_touch();
     smartcard_oath_reset(&session);
     oath_forget_key();
 }
 
 void usb_ccid_oath_expire(void)
 {
-    if (bluekey_oath_card_selected(&session.auth) && !bluekey_oath_usb_usable()) usb_ccid_oath_reset();
+    if (steadkey_oath_card_selected(&session.auth) && !steadkey_oath_usb_usable()) usb_ccid_oath_reset();
 }
 
 static bool confirm(void *context)
 {
     (void)context;
-    return bluekey_oath_confirm_touch();
+    return steadkey_oath_confirm_touch();
 }
 
 size_t usb_ccid_oath_run(const smartcard_apdu *request, uint8_t *output, size_t capacity)
@@ -176,16 +176,16 @@ size_t usb_ccid_oath_run(const smartcard_apdu *request, uint8_t *output, size_t 
         .challenge = challenge, .read = read_next, .lookup = lookup, .put = put,
         .remove = remove_entry, .rename = rename_entry, .erase = erase, .confirm = confirm,
     };
-    if (!bluekey_oath_usb_usable()) {
+    if (!steadkey_oath_usb_usable()) {
         usb_ccid_oath_reset();
         if (capacity < 2) return 0;
-        output[0] = (uint8_t)(BLUEKEY_APDU_SW_STORAGE_UNAVAILABLE >> 8);
-        output[1] = (uint8_t)BLUEKEY_APDU_SW_STORAGE_UNAVAILABLE;
+        output[0] = (uint8_t)(STEADKEY_APDU_SW_STORAGE_UNAVAILABLE >> 8);
+        output[1] = (uint8_t)STEADKEY_APDU_SW_STORAGE_UNAVAILABLE;
         return 2;
     }
     const bool selecting = request->command == OATH_WIRE_SELECT && request->p1 == 4;
     const bool was_granted = granted();
-    if (selecting) bluekey_oath_cancel_touch();
+    if (selecting) steadkey_oath_cancel_touch();
     const size_t length = smartcard_oath_run(&session, &storage, request, output, capacity);
     if ((selecting || was_granted) && !granted()) oath_forget_key();
     return length;

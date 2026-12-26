@@ -6,43 +6,43 @@
 
 #include <string.h>
 
-static const bluekey_settings defaults = {
-    .name = "BlueKey", .click_ms = 300, .key_ms = 12,
-    .confirm_pin = UINT8_MAX, .pin_cache_seconds = BLUEKEY_PIN_CACHE_DEFAULT,
+static const steadkey_settings defaults = {
+    .name = "SteadKey", .click_ms = 300, .key_ms = 12,
+    .confirm_pin = UINT8_MAX, .pin_cache_seconds = STEADKEY_PIN_CACHE_DEFAULT,
 };
-bluekey_settings bluekey_config = {
-    .name = "BlueKey", .click_ms = 300, .key_ms = 12,
-    .confirm_pin = UINT8_MAX, .pin_cache_seconds = BLUEKEY_PIN_CACHE_DEFAULT,
+steadkey_settings steadkey_config = {
+    .name = "SteadKey", .click_ms = 300, .key_ms = 12,
+    .confirm_pin = UINT8_MAX, .pin_cache_seconds = STEADKEY_PIN_CACHE_DEFAULT,
 };
-bool bluekey_board_supports_confirm(uint8_t pin)
+bool steadkey_board_supports_confirm(uint8_t pin)
 {
-    uint8_t pins[BLUEKEY_CONFIRM_PIN_CAPACITY];
+    uint8_t pins[STEADKEY_CONFIRM_PIN_CAPACITY];
     const size_t count = board_hardware_confirm_pins(pins);
     return pin != UINT8_MAX && memchr(pins, pin, count) != NULL;
 }
 
 static bool optional_pin(uint8_t pin)
 {
-    return pin == 0xFF || bluekey_board_supports_confirm(pin);
+    return pin == 0xFF || steadkey_board_supports_confirm(pin);
 }
 
-bool bluekey_light_is_one_shot(uint8_t event)
+bool steadkey_light_is_one_shot(uint8_t event)
 {
     return event == LIGHT_PAIRING_SUCCESS || event == LIGHT_PAIRING_TIMEOUT ||
            event == LIGHT_AUTH_FAILURE || event == LIGHT_CREDENTIAL_WRITTEN ||
            event == LIGHT_SUCCESS || event == LIGHT_PIN_LOCKED;
 }
 
-static bool settings_valid(const bluekey_settings *settings)
+static bool settings_valid(const steadkey_settings *settings)
 {
     const uint8_t allowed = board_hardware_light_colors();
-    for (size_t event = 0; event < BLUEKEY_LIGHT_EVENTS; event++) {
-        const bluekey_light_sequence *sequence = &settings->lights[event];
-        if (sequence->count > BLUEKEY_LIGHT_STEPS || sequence->repeats > 99) return false;
-        if (bluekey_light_is_one_shot(event) && sequence->count && !sequence->repeats) return false;
+    for (size_t event = 0; event < STEADKEY_LIGHT_EVENTS; event++) {
+        const steadkey_light_sequence *sequence = &settings->lights[event];
+        if (sequence->count > STEADKEY_LIGHT_STEPS || sequence->repeats > 99) return false;
+        if (steadkey_light_is_one_shot(event) && sequence->count && !sequence->repeats) return false;
         for (uint8_t step = 0; step < sequence->count; step++) {
-            const bluekey_light_step *effect = &sequence->steps[step];
-            if (effect->color >= BLUEKEY_LIGHT_COLORS || !(allowed & (1u << effect->color)) ||
+            const steadkey_light_step *effect = &sequence->steps[step];
+            if (effect->color >= STEADKEY_LIGHT_COLORS || !(allowed & (1u << effect->color)) ||
                 effect->on_ms < 10 || effect->on_ms > 5000 || effect->off_ms > 5000) return false;
         }
     }
@@ -60,19 +60,19 @@ typedef struct {
 } field;
 
 static const field fields[] = {
-    {"device_name", offsetof(bluekey_settings, name), sizeof(bluekey_config.name)},
-    {"click_ms", offsetof(bluekey_settings, click_ms), sizeof(bluekey_config.click_ms)},
-    {"key_ms", offsetof(bluekey_settings, key_ms), sizeof(bluekey_config.key_ms)},
-    {"confirm_gpio", offsetof(bluekey_settings, confirm_pin), sizeof(bluekey_config.confirm_pin)},
-    {"pin_cache_sec", offsetof(bluekey_settings, pin_cache_seconds), sizeof(bluekey_config.pin_cache_seconds)},
-    {"keyboard_peer", offsetof(bluekey_settings, keyboard_bound),
-        sizeof(bluekey_config.keyboard_bound) + sizeof(bluekey_config.keyboard_peer)},
+    {"device_name", offsetof(steadkey_settings, name), sizeof(steadkey_config.name)},
+    {"click_ms", offsetof(steadkey_settings, click_ms), sizeof(steadkey_config.click_ms)},
+    {"key_ms", offsetof(steadkey_settings, key_ms), sizeof(steadkey_config.key_ms)},
+    {"confirm_gpio", offsetof(steadkey_settings, confirm_pin), sizeof(steadkey_config.confirm_pin)},
+    {"pin_cache_sec", offsetof(steadkey_settings, pin_cache_seconds), sizeof(steadkey_config.pin_cache_seconds)},
+    {"keyboard_peer", offsetof(steadkey_settings, keyboard_bound),
+        sizeof(steadkey_config.keyboard_bound) + sizeof(steadkey_config.keyboard_peer)},
 };
 
-_Static_assert(offsetof(bluekey_settings, keyboard_peer) == offsetof(bluekey_settings, keyboard_bound) + 1,
+_Static_assert(offsetof(steadkey_settings, keyboard_peer) == offsetof(steadkey_settings, keyboard_bound) + 1,
     "Keyboard binding must be stored together with the peer");
 
-static const char *const light_keys[BLUEKEY_LIGHT_EVENTS] = {
+static const char *const light_keys[STEADKEY_LIGHT_EVENTS] = {
     [LIGHT_PAIRING] = "light_pairing",
     [LIGHT_PAIRING_SUCCESS] = "light_pair_ok",
     [LIGHT_PAIRING_TIMEOUT] = "light_pair_to",
@@ -85,111 +85,111 @@ static const char *const light_keys[BLUEKEY_LIGHT_EVENTS] = {
     [LIGHT_PIN_ENTRY] = "light_pin_entry",
 };
 
-void bluekey_load_default_lights(void)
+void steadkey_load_default_lights(void)
 {
-    memcpy(bluekey_config.lights, board_hardware_default_lights(), sizeof(bluekey_config.lights));
+    memcpy(steadkey_config.lights, board_hardware_default_lights(), sizeof(steadkey_config.lights));
 }
 
-void bluekey_load_settings(void)
+void steadkey_load_settings(void)
 {
-    bluekey_settings fallback = defaults;
+    steadkey_settings fallback = defaults;
     fallback.confirm_pin = board_hardware_default_confirm_pin();
-    bluekey_config = fallback;
-    bluekey_load_default_lights();
-    uint8_t *bytes = (uint8_t *)&bluekey_config;
+    steadkey_config = fallback;
+    steadkey_load_default_lights();
+    uint8_t *bytes = (uint8_t *)&steadkey_config;
     for (size_t i = 0; i < sizeof(fields) / sizeof(*fields); ++i) {
         const field *f = fields + i;
         size_t length = 0;
-        if (settings_find_unique(f->name, bytes + f->offset, f->size, &length) != BLUEKEY_OK ||
-            length != f->size || !settings_valid(&bluekey_config))
+        if (settings_find_unique(f->name, bytes + f->offset, f->size, &length) != STEADKEY_OK ||
+            length != f->size || !settings_valid(&steadkey_config))
             memcpy(bytes + f->offset, (const uint8_t *)&fallback + f->offset, f->size);
     }
-    for (size_t i = 0; i < BLUEKEY_LIGHT_EVENTS; ++i) {
+    for (size_t i = 0; i < STEADKEY_LIGHT_EVENTS; ++i) {
         size_t length = 0;
-        if (settings_find_unique(light_keys[i], (uint8_t *)(bluekey_config.lights + i),
-                sizeof(bluekey_config.lights[i]), &length) != BLUEKEY_OK ||
-            length != sizeof(bluekey_config.lights[i]) || !settings_valid(&bluekey_config))
-            bluekey_config.lights[i] = board_hardware_default_lights()[i];
+        if (settings_find_unique(light_keys[i], (uint8_t *)(steadkey_config.lights + i),
+                sizeof(steadkey_config.lights[i]), &length) != STEADKEY_OK ||
+            length != sizeof(steadkey_config.lights[i]) || !settings_valid(&steadkey_config))
+            steadkey_config.lights[i] = board_hardware_default_lights()[i];
     }
 }
 
-bool bluekey_save_settings(const bluekey_settings *settings)
+bool steadkey_save_settings(const steadkey_settings *settings)
 {
     if (!settings || !settings_valid(settings)) return false;
-    const uint8_t *before = (const uint8_t *)&bluekey_config;
+    const uint8_t *before = (const uint8_t *)&steadkey_config;
     const uint8_t *after = (const uint8_t *)settings;
     for (size_t i = 0; i < sizeof(fields) / sizeof(*fields); ++i) {
         const field *f = fields + i;
         if (memcmp(before + f->offset, after + f->offset, f->size) &&
-            settings_upsert(f->name, after + f->offset, f->size) != BLUEKEY_OK) goto failed;
+            settings_upsert(f->name, after + f->offset, f->size) != STEADKEY_OK) goto failed;
     }
-    for (size_t i = 0; i < BLUEKEY_LIGHT_EVENTS; ++i) {
-        const size_t size = sizeof(bluekey_config.lights[i]);
+    for (size_t i = 0; i < STEADKEY_LIGHT_EVENTS; ++i) {
+        const size_t size = sizeof(steadkey_config.lights[i]);
         const uint8_t *light = (const uint8_t *)(settings->lights + i);
-        if (memcmp(bluekey_config.lights + i, light, size) &&
-            settings_upsert(light_keys[i], light, size) != BLUEKEY_OK) goto failed;
+        if (memcmp(steadkey_config.lights + i, light, size) &&
+            settings_upsert(light_keys[i], light, size) != STEADKEY_OK) goto failed;
     }
-    bluekey_config = *settings;
+    steadkey_config = *settings;
     return true;
 failed:
     /* Independently written settings remain committed; resync the live view. */
-    bluekey_load_settings();
+    steadkey_load_settings();
     return false;
 }
 
-bluekey_result bluekey_settings_apply(const bluekey_settings *next)
+steadkey_result steadkey_settings_apply(const steadkey_settings *next)
 {
-    if (!next || !settings_valid(next)) return BLUEKEY_ERR_INVALID_ARGUMENT;
-    return bluekey_save_settings(next) ? BLUEKEY_OK : BLUEKEY_ERR_IO_FAILURE;
+    if (!next || !settings_valid(next)) return STEADKEY_ERR_INVALID_ARGUMENT;
+    return steadkey_save_settings(next) ? STEADKEY_OK : STEADKEY_ERR_IO_FAILURE;
 }
 
-bool bluekey_reset_lights_default(void)
+bool steadkey_reset_lights_default(void)
 {
-    bluekey_settings next = bluekey_config;
+    steadkey_settings next = steadkey_config;
     memcpy(next.lights, board_hardware_default_lights(), sizeof(next.lights));
-    return bluekey_save_settings(&next);
+    return steadkey_save_settings(&next);
 }
 
-void bluekey_settings_preview_light(uint8_t event) { board_test_light(event); }
-void bluekey_settings_stop_preview(void) { board_test_stop(); }
+void steadkey_settings_preview_light(uint8_t event) { board_test_light(event); }
+void steadkey_settings_stop_preview(void) { board_test_stop(); }
 
-bluekey_result bluekey_settings_clear(void) { return settings_delete_all(); }
+steadkey_result steadkey_settings_clear(void) { return settings_delete_all(); }
 
-bool bluekey_settings_wireless_enabled(void)
+bool steadkey_settings_wireless_enabled(void)
 {
     uint8_t value = 0;
     size_t length = 0;
-    const bluekey_result rc = settings_find_unique("wireless_on", &value, 1, &length);
-    return rc == BLUEKEY_ERR_SETTINGS_KEY_NOT_FOUND || (rc == BLUEKEY_OK && length == 1 && value == 1);
+    const steadkey_result rc = settings_find_unique("wireless_on", &value, 1, &length);
+    return rc == STEADKEY_ERR_SETTINGS_KEY_NOT_FOUND || (rc == STEADKEY_OK && length == 1 && value == 1);
 }
 
-bool bluekey_settings_set_wireless(bool enabled)
+bool steadkey_settings_set_wireless(bool enabled)
 {
     const uint8_t value = enabled;
-    return settings_upsert("wireless_on", &value, 1) == BLUEKEY_OK;
+    return settings_upsert("wireless_on", &value, 1) == STEADKEY_OK;
 }
 
-bluekey_result bluekey_settings_usb_apps_read(uint16_t *apps)
+steadkey_result steadkey_settings_usb_apps_read(uint16_t *apps)
 {
-    if (!apps) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (!apps) return STEADKEY_ERR_INVALID_ARGUMENT;
     uint8_t bytes[2];
     size_t length;
-    const bluekey_result rc = settings_find_unique("usb_apps", bytes, sizeof(bytes), &length);
-    if (rc != BLUEKEY_OK) return rc;
-    if (length != sizeof(bytes)) return BLUEKEY_ERR_SETTINGS_VALUE_FORMAT_INVALID;
+    const steadkey_result rc = settings_find_unique("usb_apps", bytes, sizeof(bytes), &length);
+    if (rc != STEADKEY_OK) return rc;
+    if (length != sizeof(bytes)) return STEADKEY_ERR_SETTINGS_VALUE_FORMAT_INVALID;
     *apps = (uint16_t)((uint16_t)bytes[0] << 8 | bytes[1]);
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
-bluekey_result bluekey_settings_usb_apps_write(uint16_t apps)
+steadkey_result steadkey_settings_usb_apps_write(uint16_t apps)
 {
     const uint8_t bytes[2] = {(uint8_t)(apps >> 8), (uint8_t)apps};
     return settings_upsert("usb_apps", bytes, sizeof(bytes));
 }
 
-bluekey_settings_capabilities bluekey_settings_get_capabilities(void)
+steadkey_settings_capabilities steadkey_settings_get_capabilities(void)
 {
-    bluekey_settings_capabilities out = {
+    steadkey_settings_capabilities out = {
         .colors = board_hardware_light_colors(),
         .default_lights = board_hardware_default_lights(),
     };
@@ -200,18 +200,18 @@ bluekey_settings_capabilities bluekey_settings_get_capabilities(void)
 static bool usb_apps_loaded;
 static uint16_t enabled_usb_apps;
 
-uint16_t bluekey_settings_usb_enabled_apps(void)
+uint16_t steadkey_settings_usb_enabled_apps(void)
 {
     const uint16_t supported = platform_usb_supported_apps();
     if (!usb_apps_loaded) {
-#if defined(BLUEKEY_CCID_FIXTURE)
+#if defined(STEADKEY_CCID_FIXTURE)
         enabled_usb_apps = supported;
         usb_apps_loaded = true;
 #else
         uint16_t saved;
-        const bluekey_result rc = bluekey_settings_usb_apps_read(&saved);
-        if (rc == BLUEKEY_OK) enabled_usb_apps = (saved & supported) ? (saved & supported) : supported;
-        else if (rc == BLUEKEY_ERR_SETTINGS_KEY_NOT_FOUND) enabled_usb_apps = supported;
+        const steadkey_result rc = steadkey_settings_usb_apps_read(&saved);
+        if (rc == STEADKEY_OK) enabled_usb_apps = (saved & supported) ? (saved & supported) : supported;
+        else if (rc == STEADKEY_ERR_SETTINGS_KEY_NOT_FOUND) enabled_usb_apps = supported;
         else return 0;
         usb_apps_loaded = true;
 #endif
@@ -219,22 +219,22 @@ uint16_t bluekey_settings_usb_enabled_apps(void)
     return enabled_usb_apps;
 }
 
-bool bluekey_settings_usb_apps_loaded(void) { return usb_apps_loaded; }
-uint16_t bluekey_settings_usb_enabled_apps_cached(void) { return enabled_usb_apps; }
+bool steadkey_settings_usb_apps_loaded(void) { return usb_apps_loaded; }
+uint16_t steadkey_settings_usb_enabled_apps_cached(void) { return enabled_usb_apps; }
 
-bluekey_result bluekey_settings_usb_apply_apps(uint16_t selected, uint16_t *applied)
+steadkey_result steadkey_settings_usb_apply_apps(uint16_t selected, uint16_t *applied)
 {
     const uint16_t next = selected & platform_usb_supported_apps();
-    if (!next) return BLUEKEY_ERR_INVALID_ARGUMENT;
-#ifdef BLUEKEY_CCID_FIXTURE
+    if (!next) return STEADKEY_ERR_INVALID_ARGUMENT;
+#ifdef STEADKEY_CCID_FIXTURE
     (void)applied;
-    return BLUEKEY_ERR_ACCESS_DENIED;
+    return STEADKEY_ERR_ACCESS_DENIED;
 #else
-    const bluekey_result result = bluekey_settings_usb_apps_write(next);
-    if (result != BLUEKEY_OK) return result;
+    const steadkey_result result = steadkey_settings_usb_apps_write(next);
+    if (result != STEADKEY_OK) return result;
     enabled_usb_apps = next;
     usb_apps_loaded = true;
     *applied = next;
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 #endif
 }

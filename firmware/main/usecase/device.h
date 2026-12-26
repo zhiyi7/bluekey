@@ -1,6 +1,6 @@
 #pragma once
 
-#include "bluekey_errors.h"
+#include "steadkey_errors.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -8,7 +8,7 @@
 typedef struct {
     const char *name;
     uint8_t phase;
-} bluekey_device_hello;
+} steadkey_device_hello;
 
 typedef struct {
     const char *version, *date, *time, *sdk, *model, *reset_reason, *storage_backend;
@@ -22,25 +22,25 @@ typedef struct {
     int bond_count, bond_capacity;
     unsigned format_version, credential_capacity, shortcut_capacity;
     uint8_t phase;
-} bluekey_device_info;
+} steadkey_device_info;
 
-enum { BLUEKEY_DEVICE_BOND_ID_BYTES = 7 };
+enum { STEADKEY_DEVICE_BOND_ID_BYTES = 7 };
 typedef struct {
     size_t count;
-    uint8_t (*ids)[BLUEKEY_DEVICE_BOND_ID_BYTES];
-} bluekey_device_bonds;
+    uint8_t (*ids)[STEADKEY_DEVICE_BOND_ID_BYTES];
+} steadkey_device_bonds;
 
-bluekey_device_hello bluekey_device_read_hello(void);
-bluekey_device_info bluekey_device_read_info(void);
+steadkey_device_hello steadkey_device_read_hello(void);
+steadkey_device_info steadkey_device_read_info(void);
 /* On success the caller owns the snapshot, released with free(out->ids). */
-bluekey_result bluekey_device_list_bonds(bluekey_device_bonds *out);
-bluekey_result bluekey_device_delete_bond(const uint8_t id[BLUEKEY_DEVICE_BOND_ID_BYTES]);
+steadkey_result steadkey_device_list_bonds(steadkey_device_bonds *out);
+steadkey_result steadkey_device_delete_bond(const uint8_t id[STEADKEY_DEVICE_BOND_ID_BYTES]);
 
 typedef struct {
     uint16_t supported, enabled;
     uint32_t serial;
-} bluekey_usb_device_info;
-bluekey_usb_device_info bluekey_device_read_usb_info(void);
-void bluekey_device_wink(void);
+} steadkey_usb_device_info;
+steadkey_usb_device_info steadkey_device_read_usb_info(void);
+void steadkey_device_wink(void);
 /* Schedule after the transport has replied to an admitted command. */
-void bluekey_device_usb_bootloader_schedule(void);
+void steadkey_device_usb_bootloader_schedule(void);

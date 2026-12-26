@@ -20,10 +20,10 @@ static const button_gesture expected[STEPS] = {
 };
 static atomic_uint work_cycles, work_max_gap, work_signature;
 static uint8_t gpio;
-#ifndef BLUEKEY_BUTTON_FIXTURE_START
-#define BLUEKEY_BUTTON_FIXTURE_START 0
+#ifndef STEADKEY_BUTTON_FIXTURE_START
+#define STEADKEY_BUTTON_FIXTURE_START 0
 #endif
-enum { START = BLUEKEY_BUTTON_FIXTURE_START };
+enum { START = STEADKEY_BUTTON_FIXTURE_START };
 _Static_assert(START == 0 || START == STEPS - 1, "Use full run or hold-only run");
 static unsigned step = START;
 static unsigned failures, gaps, callbacks, ends, stale_rejections;
@@ -91,7 +91,7 @@ static void timeout_end(button_binding binding)
     ++ends;
     if (step != 3 || !awaiting_timeout || binding.generation != current.generation)
         fail("wrong timeout end");
-    if (button_dispatch_clear(binding) != BLUEKEY_OK) fail("timeout callback did not own binding");
+    if (button_dispatch_clear(binding) != STEADKEY_OK) fail("timeout callback did not own binding");
     awaiting_timeout = false;
     complete_step();
 }
@@ -104,21 +104,21 @@ static void touch(const button_event *e)
            step + 1, e->key.gpio, (unsigned)e->key.gesture, e->started_us, e->occurred_us, e->held_us);
 
     if (step == 0) {
-        if (button_dispatch_finish(current) != BLUEKEY_OK ||
-            button_dispatch_clear(current) != BLUEKEY_OK)
+        if (button_dispatch_finish(current) != STEADKEY_OK ||
+            button_dispatch_clear(current) != STEADKEY_OK)
             fail("finish without end callback did not retain ownership");
     } else if (step == 1) {
         const unsigned before = ends;
-        if (button_dispatch_finish(current) != BLUEKEY_OK || ends != before + 1 ||
-            button_dispatch_finish(current) != BLUEKEY_OK || ends != before + 1 ||
-            button_dispatch_clear(current) != BLUEKEY_OK) fail("explicit end callback count");
+        if (button_dispatch_finish(current) != STEADKEY_OK || ends != before + 1 ||
+            button_dispatch_finish(current) != STEADKEY_OK || ends != before + 1 ||
+            button_dispatch_clear(current) != STEADKEY_OK) fail("explicit end callback count");
     } else if (step == 2) {
-        if (button_dispatch_finish(current) != BLUEKEY_OK ||
-            button_dispatch_clear(current) != BLUEKEY_ERR_BUTTON_BINDING_NOT_CURRENT)
+        if (button_dispatch_finish(current) != STEADKEY_OK ||
+            button_dispatch_clear(current) != STEADKEY_ERR_BUTTON_BINDING_NOT_CURRENT)
             fail("explicit CLEAR failed");
     } else if (step == 3) {
         if (button_dispatch_register((button_spec){e->key, 0}, wrong_callback, TIMEOUT_PROBE_MS,
-                (button_end_action){BUTTON_END_CALL, timeout_end}, &current) != BLUEKEY_OK)
+                (button_end_action){BUTTON_END_CALL, timeout_end}, &current) != STEADKEY_OK)
             fail("could not arm timeout");
         ready = false;
         awaiting_timeout = true;
@@ -126,7 +126,7 @@ static void touch(const button_event *e)
     } else {
         if (e->key.gesture == BUTTON_HOLD_REACHED && e->held_us < 5000000)
             fail("early hold callback");
-        if (button_dispatch_clear(current) != BLUEKEY_OK) fail("could not clear gesture binding");
+        if (button_dispatch_clear(current) != STEADKEY_OK) fail("could not clear gesture binding");
     }
     complete_step();
 }
@@ -135,11 +135,11 @@ static button_binding bind(button_gesture gesture, button_end_action end)
 {
     const button_spec spec = {{gpio, gesture}, gesture == BUTTON_HOLD_REACHED ? 5000 : 0};
     button_binding poison = {0}, binding = {0};
-    if (button_dispatch_register(spec, wrong_callback, 1, end, &poison) != BLUEKEY_OK ||
-        button_dispatch_register(spec, touch, 0, end, &binding) != BLUEKEY_OK)
+    if (button_dispatch_register(spec, wrong_callback, 1, end, &poison) != STEADKEY_OK ||
+        button_dispatch_register(spec, touch, 0, end, &binding) != STEADKEY_OK)
         fail("binding failed");
-    if (button_dispatch_finish(poison) == BLUEKEY_ERR_BUTTON_BINDING_NOT_CURRENT &&
-        button_dispatch_clear(poison) == BLUEKEY_ERR_BUTTON_BINDING_NOT_CURRENT)
+    if (button_dispatch_finish(poison) == STEADKEY_ERR_BUTTON_BINDING_NOT_CURRENT &&
+        button_dispatch_clear(poison) == STEADKEY_ERR_BUTTON_BINDING_NOT_CURRENT)
         ++stale_rejections;
     else fail("replaced handle still usable");
     return binding;
@@ -177,7 +177,7 @@ void __wrap_app_main(void)
     board_hardware_init();
     gpio = board_hardware_boot_pin();
     const BaseType_t core = xPortGetCoreID();
-    if (board_buttons_start() != BLUEKEY_OK || !board_buttons_uses_interrupts() ||
+    if (board_buttons_start() != STEADKEY_OK || !board_buttons_uses_interrupts() ||
         xTaskCreatePinnedToCore(work_task, "btn-load", 2400, NULL, 1, NULL, core) != pdPASS) {
         fail("startup requires GPIO IRQ and background task");
         for (;;) {

@@ -1,5 +1,5 @@
 #include "common/byte_order.h"
-#include "bluekey_record_namespace.h"
+#include "steadkey_record_namespace.h"
 #include "passkey_record.h"
 #include "record_utils.h"
 #include "hal/vault_storage_private.h"
@@ -64,10 +64,10 @@ static bool fits_record(const passkey_item_data *data)
         data->cred_blob_length <= PASSKEY_CRED_BLOB_MAX;
 }
 
-static bluekey_result hash_rp(const passkey_item_data *data, uint8_t rp[RP_BYTES])
+static steadkey_result hash_rp(const passkey_item_data *data, uint8_t rp[RP_BYTES])
 {
-    return bluekey_sha256(data->rp_id, data->rp_id_length, rp) == BLUEKEY_OK ?
-        BLUEKEY_OK : BLUEKEY_ERR_CRYPTO_OPERATION_FAILED;
+    return steadkey_sha256(data->rp_id, data->rp_id_length, rp) == STEADKEY_OK ?
+        STEADKEY_OK : STEADKEY_ERR_CRYPTO_OPERATION_FAILED;
 }
 
 /* This public 24-bit hint only skips unrelated files. A candidate still
@@ -82,17 +82,17 @@ static void rp_prefix(const uint8_t hash[RP_BYTES], char out[RP_PREFIX + 1])
     out[RP_PREFIX] = '\0';
 }
 
-static bluekey_result resolve_rp(const passkey_rp_query *query, passkey_rp_id_hash *out)
+static steadkey_result resolve_rp(const passkey_rp_query *query, passkey_rp_id_hash *out)
 {
-    if (!query || !query->bytes) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (!query || !query->bytes) return STEADKEY_ERR_INVALID_ARGUMENT;
     if (query->kind == PASSKEY_RP_ID_HASH && query->length == sizeof(out->bytes)) {
         memcpy(out->bytes, query->bytes, sizeof(out->bytes));
-        return BLUEKEY_OK;
+        return STEADKEY_OK;
     }
     if (query->kind != PASSKEY_RP_ID || !query->length || query->length > PASSKEY_RP_ID_MAX)
-        return BLUEKEY_ERR_INVALID_ARGUMENT;
-    return bluekey_sha256(query->bytes, query->length, out->bytes) == BLUEKEY_OK ?
-        BLUEKEY_OK : BLUEKEY_ERR_CRYPTO_OPERATION_FAILED;
+        return STEADKEY_ERR_INVALID_ARGUMENT;
+    return steadkey_sha256(query->bytes, query->length, out->bytes) == STEADKEY_OK ?
+        STEADKEY_OK : STEADKEY_ERR_CRYPTO_OPERATION_FAILED;
 }
 
 static size_t encode_body(const passkey_item_data *data, const passkey_credential_id *id,
@@ -114,14 +114,14 @@ static size_t encode_body(const passkey_item_data *data, const passkey_credentia
     return n;
 }
 
-static bluekey_result decode_body(const uint8_t *body, size_t n, const uint8_t proof[PROOF_SIZE],
+static steadkey_result decode_body(const uint8_t *body, size_t n, const uint8_t proof[PROOF_SIZE],
     passkey_item_data *out)
 {
     if (n < BODY_HEADER || !passkey_from_tag(body[0]) || (body[1] & ~(FLAG_BE | FLAG_BS | FLAG_LARGE | FLAG_HMAC)) ||
         !valid_lengths(body[2], body[3], body[4]) || body[5] > PASSKEY_CRED_BLOB_MAX ||
         n != BODY_HEADER + passkey_key_bytes(passkey_from_tag(body[0])) + (size_t)body[2] + body[3] + body[4] + body[5])
-        return BLUEKEY_ERR_RECORD_FORMAT_INVALID;
-    if (mbedtls_ct_memcmp(body + 6, proof, ID_BYTES)) return BLUEKEY_ERR_RECORD_BINDING_MISMATCH;
+        return STEADKEY_ERR_RECORD_FORMAT_INVALID;
+    if (mbedtls_ct_memcmp(body + 6, proof, ID_BYTES)) return STEADKEY_ERR_RECORD_BINDING_MISMATCH;
     *out = (passkey_item_data){.algorithm = passkey_from_tag(body[0]),
         .uv_policy = (passkey_uv_policy)proof[PROOF_UV],
         .rp_id_length = body[2], .user_id_length = body[3], .user_name_length = body[4],
@@ -135,82 +135,82 @@ static bluekey_result decode_body(const uint8_t *body, size_t n, const uint8_t p
     memcpy(out->user_name, body + i, body[4]); i += body[4];
     memcpy(out->cred_blob, body + i, body[5]);
     uint8_t hash[RP_BYTES];
-    const bluekey_result rc = hash_rp(out, hash);
-    return rc != BLUEKEY_OK ? rc :
-        mbedtls_ct_memcmp(hash, proof + PROOF_RP, RP_BYTES) ? BLUEKEY_ERR_RECORD_BINDING_MISMATCH : BLUEKEY_OK;
+    const steadkey_result rc = hash_rp(out, hash);
+    return rc != STEADKEY_OK ? rc :
+        mbedtls_ct_memcmp(hash, proof + PROOF_RP, RP_BYTES) ? STEADKEY_ERR_RECORD_BINDING_MISMATCH : STEADKEY_OK;
 }
 
-static bluekey_result get_proof(const passkey_record_context *storage, const uint8_t *short_id, uint8_t proof[PROOF_SIZE])
+static steadkey_result get_proof(const passkey_record_context *storage, const uint8_t *short_id, uint8_t proof[PROOF_SIZE])
 {
     char path[PATH_BYTES];
-    record_path(storage, path, BLUEKEY_RECORD_NS_PASSKEY, short_id);
-    const bluekey_result rc = vault_read_item_proof(path, storage->proof_key, proof, PROOF_SIZE, BODY_MAX);
-    if (rc == BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND) return BLUEKEY_ERR_RECORD_NOT_FOUND;
-    if (rc != BLUEKEY_OK) return rc;
-    if (!record_is_alnum(proof, ID_BYTES) || !bluekey_read_be32(proof + PROOF_REV))
-        return BLUEKEY_ERR_RECORD_FORMAT_INVALID;
-    return memcmp(proof, short_id, SHORT_BYTES) ? BLUEKEY_ERR_RECORD_BINDING_MISMATCH : BLUEKEY_OK;
+    record_path(storage, path, STEADKEY_RECORD_NS_PASSKEY, short_id);
+    const steadkey_result rc = vault_read_item_proof(path, storage->proof_key, proof, PROOF_SIZE, BODY_MAX);
+    if (rc == STEADKEY_ERR_VAULT_ITEM_NOT_FOUND) return STEADKEY_ERR_RECORD_NOT_FOUND;
+    if (rc != STEADKEY_OK) return rc;
+    if (!record_is_alnum(proof, ID_BYTES) || !steadkey_read_be32(proof + PROOF_REV))
+        return STEADKEY_ERR_RECORD_FORMAT_INVALID;
+    return memcmp(proof, short_id, SHORT_BYTES) ? STEADKEY_ERR_RECORD_BINDING_MISMATCH : STEADKEY_OK;
 }
 
-static bluekey_result match_proof(const passkey_record_context *storage, const passkey_credential_id *id,
+static steadkey_result match_proof(const passkey_record_context *storage, const passkey_credential_id *id,
     const passkey_rp_id_hash *rp, uint8_t proof[PROOF_SIZE])
 {
-    if (!id || !record_is_alnum(id->bytes, ID_BYTES)) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (!id || !record_is_alnum(id->bytes, ID_BYTES)) return STEADKEY_ERR_INVALID_ARGUMENT;
     if (rp) {
         char prefix[RP_PREFIX + 1];
         rp_prefix(rp->bytes, prefix);
-        if (memcmp(id->bytes, prefix, RP_PREFIX)) return BLUEKEY_ERR_RECORD_NOT_FOUND;
+        if (memcmp(id->bytes, prefix, RP_PREFIX)) return STEADKEY_ERR_RECORD_NOT_FOUND;
     }
-    const bluekey_result rc = get_proof(storage, id->bytes, proof);
-    if (rc != BLUEKEY_OK) return rc;
+    const steadkey_result rc = get_proof(storage, id->bytes, proof);
+    if (rc != STEADKEY_OK) return rc;
     if (mbedtls_ct_memcmp(id->bytes, proof, ID_BYTES) ||
         (rp && mbedtls_ct_memcmp(rp->bytes, proof + PROOF_RP, RP_BYTES)))
-        return BLUEKEY_ERR_RECORD_NOT_FOUND;
-    return BLUEKEY_OK;
+        return STEADKEY_ERR_RECORD_NOT_FOUND;
+    return STEADKEY_OK;
 }
 
-static bluekey_result read_body(const passkey_record_context *storage, const uint8_t proof[PROOF_SIZE], passkey_item_data *data)
+static steadkey_result read_body(const passkey_record_context *storage, const uint8_t proof[PROOF_SIZE], passkey_item_data *data)
 {
     char path[PATH_BYTES];
-    record_path(storage, path, BLUEKEY_RECORD_NS_PASSKEY, proof);
+    record_path(storage, path, STEADKEY_RECORD_NS_PASSKEY, proof);
     uint8_t body[BODY_MAX], actual[PROOF_SIZE];
     size_t n = 0;
-    bluekey_result rc = vault_read_item_with_proof(path, storage->body_key, body, sizeof(body), &n,
+    steadkey_result rc = vault_read_item_with_proof(path, storage->body_key, body, sizeof(body), &n,
         storage->proof_key, actual, PROOF_SIZE);
-    if (rc == BLUEKEY_OK && mbedtls_ct_memcmp(proof, actual, PROOF_SIZE)) rc = BLUEKEY_ERR_STALE_CURSOR;
-    if (rc == BLUEKEY_OK) rc = decode_body(body, n, proof, data);
+    if (rc == STEADKEY_OK && mbedtls_ct_memcmp(proof, actual, PROOF_SIZE)) rc = STEADKEY_ERR_STALE_CURSOR;
+    if (rc == STEADKEY_OK) rc = decode_body(body, n, proof, data);
     mbedtls_platform_zeroize(body, sizeof(body));
-    if (rc != BLUEKEY_OK) mbedtls_platform_zeroize(data, sizeof(*data));
-    if (rc == BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND) return BLUEKEY_ERR_RECORD_NOT_FOUND;
-    return rc == BLUEKEY_ERR_BUFFER_TOO_SMALL ? BLUEKEY_ERR_RECORD_FORMAT_INVALID : rc;
+    if (rc != STEADKEY_OK) mbedtls_platform_zeroize(data, sizeof(*data));
+    if (rc == STEADKEY_ERR_VAULT_ITEM_NOT_FOUND) return STEADKEY_ERR_RECORD_NOT_FOUND;
+    return rc == STEADKEY_ERR_BUFFER_TOO_SMALL ? STEADKEY_ERR_RECORD_FORMAT_INVALID : rc;
 }
 
-bluekey_result passkey_find_unique(const passkey_record_context *storage,
+steadkey_result passkey_find_unique(const passkey_record_context *storage,
     const passkey_credential_id *id, const passkey_rp_query *expected_rp, passkey_item_data *out)
 {
-    if (!out) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (!out) return STEADKEY_ERR_INVALID_ARGUMENT;
     mbedtls_platform_zeroize(out, sizeof(*out));
     if (!valid_context(storage) || !storage->proof_key || !storage->body_key)
-        return BLUEKEY_ERR_INVALID_ARGUMENT;
+        return STEADKEY_ERR_INVALID_ARGUMENT;
     passkey_rp_id_hash rp;
-    bluekey_result rc = expected_rp ? resolve_rp(expected_rp, &rp) : BLUEKEY_OK;
+    steadkey_result rc = expected_rp ? resolve_rp(expected_rp, &rp) : STEADKEY_OK;
     uint8_t proof[PROOF_SIZE];
-    if (rc == BLUEKEY_OK) rc = match_proof(storage, id, expected_rp ? &rp : NULL, proof);
-    if (rc == BLUEKEY_OK) rc = read_body(storage, proof, out);
-    if (rc != BLUEKEY_OK) mbedtls_platform_zeroize(out, sizeof(*out));
+    if (rc == STEADKEY_OK) rc = match_proof(storage, id, expected_rp ? &rp : NULL, proof);
+    if (rc == STEADKEY_OK) rc = read_body(storage, proof, out);
+    if (rc != STEADKEY_OK) mbedtls_platform_zeroize(out, sizeof(*out));
     return rc;
 }
 
-bluekey_result passkey_probe_item(const passkey_record_context *storage,
+steadkey_result passkey_probe_item(const passkey_record_context *storage,
     const passkey_credential_id *id, const passkey_rp_query *expected_rp, passkey_uv_policy *out_uv_policy)
 {
     if (!valid_context(storage) || !storage->proof_key || !expected_rp || !out_uv_policy)
-        return BLUEKEY_ERR_INVALID_ARGUMENT;
+        return STEADKEY_ERR_INVALID_ARGUMENT;
     passkey_rp_id_hash rp;
-    bluekey_result rc = resolve_rp(expected_rp, &rp);
+    steadkey_result rc = resolve_rp(expected_rp, &rp);
     uint8_t proof[PROOF_SIZE];
-    if (rc == BLUEKEY_OK) rc = match_proof(storage, id, &rp, proof);
-    if (rc == BLUEKEY_OK) *out_uv_policy = (passkey_uv_policy)proof[PROOF_UV];
+    if (rc == STEADKEY_OK) rc = match_proof(storage, id, &rp, proof);
+    if (rc == STEADKEY_OK) *out_uv_policy = (passkey_uv_policy)proof[PROOF_UV];
     return rc;
 }
 
@@ -229,10 +229,10 @@ static passkey_algorithm summary_algorithm(const uint8_t *bytes)
     return 0;
 }
 
-static bluekey_result store_summary(const passkey_record_context *storage, const uint8_t proof[PROOF_SIZE], const passkey_item_data *data,
+static steadkey_result store_summary(const passkey_record_context *storage, const uint8_t proof[PROOF_SIZE], const passkey_item_data *data,
     const passkey_public_key *public_key)
 {
-    if (summary_algorithm(public_key->bytes) != (passkey_is_ed25519(data->algorithm) ? PASSKEY_EDDSA : PASSKEY_ES256)) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (summary_algorithm(public_key->bytes) != (passkey_is_ed25519(data->algorithm) ? PASSKEY_EDDSA : PASSKEY_ES256)) return STEADKEY_ERR_INVALID_ARGUMENT;
     char path[PATH_BYTES];
     uint8_t record[META_MAX];
     memcpy(record, proof, PROOF_SIZE);
@@ -248,32 +248,32 @@ static bluekey_result store_summary(const passkey_record_context *storage, const
     memcpy(record + n, data->rp_id, data->rp_id_length); n += data->rp_id_length;
     memcpy(record + n, data->user_id, data->user_id_length); n += data->user_id_length;
     memcpy(record + n, data->user_name, data->user_name_length); n += data->user_name_length;
-    record_path(storage, path, BLUEKEY_RECORD_NS_PASSKEY_META, proof);
+    record_path(storage, path, STEADKEY_RECORD_NS_PASSKEY_META, proof);
     return vault_write_item(path, storage->summary_key, record, n);
 }
 
-static bluekey_result load_summary(const passkey_record_context *storage, const uint8_t proof[PROOF_SIZE], passkey_readonly_summary *out)
+static steadkey_result load_summary(const passkey_record_context *storage, const uint8_t proof[PROOF_SIZE], passkey_readonly_summary *out)
 {
     char path[PATH_BYTES];
     uint8_t record[META_MAX];
     size_t n = 0;
-    record_path(storage, path, BLUEKEY_RECORD_NS_PASSKEY_META, proof);
-    bluekey_result rc = vault_read_item(path, storage->summary_key, record, sizeof(record), &n);
-    if (rc == BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND) return BLUEKEY_ERR_PASSKEY_SUMMARY_NOT_FOUND;
-    if (rc != BLUEKEY_OK) return rc == BLUEKEY_ERR_BUFFER_TOO_SMALL ? BLUEKEY_ERR_RECORD_FORMAT_INVALID : rc;
-    if (n < META_FIXED) return BLUEKEY_ERR_RECORD_FORMAT_INVALID;
-    if (mbedtls_ct_memcmp(record, proof, PROOF_SIZE)) return BLUEKEY_ERR_PASSKEY_CURRENT_SUMMARY_UNAVAILABLE;
+    record_path(storage, path, STEADKEY_RECORD_NS_PASSKEY_META, proof);
+    steadkey_result rc = vault_read_item(path, storage->summary_key, record, sizeof(record), &n);
+    if (rc == STEADKEY_ERR_VAULT_ITEM_NOT_FOUND) return STEADKEY_ERR_PASSKEY_SUMMARY_NOT_FOUND;
+    if (rc != STEADKEY_OK) return rc == STEADKEY_ERR_BUFFER_TOO_SMALL ? STEADKEY_ERR_RECORD_FORMAT_INVALID : rc;
+    if (n < META_FIXED) return STEADKEY_ERR_RECORD_FORMAT_INVALID;
+    if (mbedtls_ct_memcmp(record, proof, PROOF_SIZE)) return STEADKEY_ERR_PASSKEY_CURRENT_SUMMARY_UNAVAILABLE;
     const size_t point = record[PROOF_SIZE] == SUMMARY_ES384 ? 97 : 65;
     const size_t fixed = PROOF_SIZE + point + 3;
-    if (n < fixed) return BLUEKEY_ERR_RECORD_FORMAT_INVALID;
+    if (n < fixed) return STEADKEY_ERR_RECORD_FORMAT_INVALID;
     const uint8_t rp = record[PROOF_SIZE + point], user = record[PROOF_SIZE + point + 1], name = record[PROOF_SIZE + point + 2];
     if (!valid_lengths(rp, user, name) || n != fixed + (size_t)rp + user + name)
-        return BLUEKEY_ERR_RECORD_FORMAT_INVALID;
+        return STEADKEY_ERR_RECORD_FORMAT_INVALID;
     uint8_t hash[RP_BYTES];
-    if (bluekey_sha256(record + fixed, rp, hash) != BLUEKEY_OK) return BLUEKEY_ERR_CRYPTO_OPERATION_FAILED;
-    if (mbedtls_ct_memcmp(hash, proof + PROOF_RP, RP_BYTES)) return BLUEKEY_ERR_RECORD_BINDING_MISMATCH;
+    if (steadkey_sha256(record + fixed, rp, hash) != STEADKEY_OK) return STEADKEY_ERR_CRYPTO_OPERATION_FAILED;
+    if (mbedtls_ct_memcmp(hash, proof + PROOF_RP, RP_BYTES)) return STEADKEY_ERR_RECORD_BINDING_MISMATCH;
     const passkey_algorithm alg = summary_algorithm(record + PROOF_SIZE);
-    if (!alg) return BLUEKEY_ERR_RECORD_FORMAT_INVALID;
+    if (!alg) return STEADKEY_ERR_RECORD_FORMAT_INVALID;
     *out = (passkey_readonly_summary){.algorithm = alg,
         .uv_policy = (passkey_uv_policy)proof[PROOF_UV],
         .account = {.rp_length = rp, .user_length = user, .name_length = name}};
@@ -284,71 +284,71 @@ static bluekey_result load_summary(const passkey_record_context *storage, const 
     memcpy(out->account.rp, record + fixed, rp);
     memcpy(out->account.user, record + fixed + rp, user);
     memcpy(out->account.name, record + fixed + rp + user, name);
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
-bluekey_result passkey_summary_find_unique(const passkey_record_context *storage,
+steadkey_result passkey_summary_find_unique(const passkey_record_context *storage,
     const passkey_credential_id *id, passkey_readonly_summary *out)
 {
-    if (!out) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (!out) return STEADKEY_ERR_INVALID_ARGUMENT;
     *out = (passkey_readonly_summary){0};
     if (!valid_context(storage) || !storage->proof_key || !storage->summary_key)
-        return BLUEKEY_ERR_INVALID_ARGUMENT;
+        return STEADKEY_ERR_INVALID_ARGUMENT;
     uint8_t proof[PROOF_SIZE];
-    const bluekey_result rc = match_proof(storage, id, NULL, proof);
-    return rc == BLUEKEY_OK ? load_summary(storage, proof, out) : rc;
+    const steadkey_result rc = match_proof(storage, id, NULL, proof);
+    return rc == STEADKEY_OK ? load_summary(storage, proof, out) : rc;
 }
 
-bluekey_result passkey_refresh_readonly_summary(const passkey_record_context *storage,
+steadkey_result passkey_refresh_readonly_summary(const passkey_record_context *storage,
     const passkey_credential_id *id, const passkey_public_key *public_key)
 {
     if (!valid_context(storage) || !storage->proof_key || !storage->body_key ||
         !storage->summary_key || !public_key)
-        return BLUEKEY_ERR_INVALID_ARGUMENT;
+        return STEADKEY_ERR_INVALID_ARGUMENT;
     uint8_t proof[PROOF_SIZE];
     passkey_item_data data = {0};
-    bluekey_result rc = match_proof(storage, id, NULL, proof);
-    if (rc == BLUEKEY_OK) rc = read_body(storage, proof, &data);
-    if (rc == BLUEKEY_OK) rc = store_summary(storage, proof, &data, public_key);
+    steadkey_result rc = match_proof(storage, id, NULL, proof);
+    if (rc == STEADKEY_OK) rc = read_body(storage, proof, &data);
+    if (rc == STEADKEY_OK) rc = store_summary(storage, proof, &data, public_key);
     mbedtls_platform_zeroize(&data, sizeof(data));
     return rc;
 }
 
-bluekey_result passkey_find_many(const passkey_record_context *storage,
+steadkey_result passkey_find_many(const passkey_record_context *storage,
     const passkey_rp_query *expected_rp, vault_item_cursor *cursor, passkey_credential_id *out)
 {
     if (!cursor || !out || !valid_context(storage) || !storage->storage_epoch || !storage->proof_key)
-        return BLUEKEY_ERR_INVALID_ARGUMENT;
+        return STEADKEY_ERR_INVALID_ARGUMENT;
     passkey_rp_id_hash rp;
-    bluekey_result rc = expected_rp ? resolve_rp(expected_rp, &rp) : BLUEKEY_OK;
-    if (rc != BLUEKEY_OK) return rc;
+    steadkey_result rc = expected_rp ? resolve_rp(expected_rp, &rp) : STEADKEY_OK;
+    if (rc != STEADKEY_OK) return rc;
     const passkey_rp_id_hash *filter = expected_rp ? &rp : NULL;
     const uint8_t kind = filter ? 2 : 1;
     if (!cursor->storage_epoch) {
-        if (cursor->scan.revision || cursor->query_kind) return BLUEKEY_ERR_INVALID_ARGUMENT;
+        if (cursor->scan.revision || cursor->query_kind) return STEADKEY_ERR_INVALID_ARGUMENT;
         cursor->storage_epoch = storage->storage_epoch;
         cursor->query_kind = kind;
         if (filter) memcpy(cursor->query_rp, filter->bytes, RP_BYTES);
     } else if (cursor->storage_epoch != storage->storage_epoch || cursor->query_kind != kind ||
-        (filter && mbedtls_ct_memcmp(cursor->query_rp, filter->bytes, RP_BYTES))) return BLUEKEY_ERR_STALE_CURSOR;
+        (filter && mbedtls_ct_memcmp(cursor->query_rp, filter->bytes, RP_BYTES))) return STEADKEY_ERR_STALE_CURSOR;
 
     char ns[16], prefix[RP_PREFIX + 1];
     if (filter) rp_prefix(filter->bytes, prefix);
-    namespace_name(storage, ns, BLUEKEY_RECORD_NS_PASSKEY);
+    namespace_name(storage, ns, STEADKEY_RECORD_NS_PASSKEY);
     for (;;) {
         vault_item_cursor next = *cursor;
         vault_item_filename candidate;
         rc = record_next_filename(ns, &next.scan, &candidate);
-        if (rc == BLUEKEY_CURSOR_END) *cursor = next;
-        if (rc != BLUEKEY_OK) return rc;
+        if (rc == STEADKEY_CURSOR_END) *cursor = next;
+        if (rc != STEADKEY_OK) return rc;
         if (filter && strncmp(candidate.text, prefix, RP_PREFIX)) {
             *cursor = next;
             continue;
         }
         uint8_t proof[PROOF_SIZE];
         rc = strlen(candidate.text) == SHORT_BYTES && record_is_alnum((const uint8_t *)candidate.text, SHORT_BYTES)
-            ? get_proof(storage, (const uint8_t *)candidate.text, proof) : BLUEKEY_ERR_RECORD_FORMAT_INVALID;
-        if (rc != BLUEKEY_OK) {
+            ? get_proof(storage, (const uint8_t *)candidate.text, proof) : STEADKEY_ERR_RECORD_FORMAT_INVALID;
+        if (rc != STEADKEY_OK) {
             if (record_is_damaged(rc)) {
                 /* A strict exporter needs the failing position to report an
                  * explicit omission. Never advance on a backend failure. */
@@ -356,7 +356,7 @@ bluekey_result passkey_find_many(const passkey_record_context *storage,
                 if (storage->strict_scan) return rc;
                 continue;
             }
-            return rc == BLUEKEY_ERR_RECORD_NOT_FOUND ? BLUEKEY_ERR_STALE_CURSOR : rc;
+            return rc == STEADKEY_ERR_RECORD_NOT_FOUND ? STEADKEY_ERR_STALE_CURSOR : rc;
         }
         if (filter && mbedtls_ct_memcmp(filter->bytes, proof + PROOF_RP, RP_BYTES)) {
             *cursor = next;
@@ -364,96 +364,96 @@ bluekey_result passkey_find_many(const passkey_record_context *storage,
         }
         memcpy(out->bytes, proof, ID_BYTES);
         *cursor = next;
-        return BLUEKEY_OK;
+        return STEADKEY_OK;
     }
 }
 
-static bluekey_result vacant(const passkey_record_context *storage, const passkey_credential_id *id,
+static steadkey_result vacant(const passkey_record_context *storage, const passkey_credential_id *id,
     bool body_already_checked)
 {
-    static const char *const groups[] = {BLUEKEY_RECORD_NS_PASSKEY, BLUEKEY_RECORD_NS_PASSKEY_META};
+    static const char *const groups[] = {STEADKEY_RECORD_NS_PASSKEY, STEADKEY_RECORD_NS_PASSKEY_META};
     for (size_t i = body_already_checked ? 1u : 0u; i < sizeof(groups) / sizeof(groups[0]); ++i) {
         char path[PATH_BYTES];
         record_path(storage, path, groups[i], id->bytes);
-        const bluekey_result rc = vault_item_exists(path);
-        if (rc == BLUEKEY_OK) return BLUEKEY_ERR_ALREADY_EXISTS;
-        if (rc != BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND) return rc;
+        const steadkey_result rc = vault_item_exists(path);
+        if (rc == STEADKEY_OK) return STEADKEY_ERR_ALREADY_EXISTS;
+        if (rc != STEADKEY_ERR_VAULT_ITEM_NOT_FOUND) return rc;
     }
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
-static bluekey_result new_id(const passkey_record_context *storage, const char *prefix, passkey_credential_id *id)
+static steadkey_result new_id(const passkey_record_context *storage, const char *prefix, passkey_credential_id *id)
 {
     char ns[VAULT_ITEM_NAME_BYTES + 1];
-    namespace_name(storage, ns, BLUEKEY_RECORD_NS_PASSKEY);
+    namespace_name(storage, ns, STEADKEY_RECORD_NS_PASSKEY);
     for (unsigned attempt = 0; attempt < 16; ++attempt) {
         vault_item_filename name;
-        bluekey_result rc = record_generate_filename(ns, prefix, &name);
-        if (rc == BLUEKEY_ERR_RECORD_FILENAME_RETRIES_EXHAUSTED) return BLUEKEY_ERR_PASSKEY_SHORT_KEY_RETRIES_EXHAUSTED;
-        if (rc != BLUEKEY_OK) return rc;
+        steadkey_result rc = record_generate_filename(ns, prefix, &name);
+        if (rc == STEADKEY_ERR_RECORD_FILENAME_RETRIES_EXHAUSTED) return STEADKEY_ERR_PASSKEY_SHORT_KEY_RETRIES_EXHAUSTED;
+        if (rc != STEADKEY_OK) return rc;
         memcpy(id->bytes, name.text, SHORT_BYTES);
         rc = vacant(storage, id, true);
-        if (rc == BLUEKEY_ERR_ALREADY_EXISTS) continue;
-        if (rc != BLUEKEY_OK) return rc;
+        if (rc == STEADKEY_ERR_ALREADY_EXISTS) continue;
+        if (rc != STEADKEY_OK) return rc;
         return record_random_alnum(id->bytes + SHORT_BYTES, ID_BYTES - SHORT_BYTES);
     }
-    return BLUEKEY_ERR_PASSKEY_SHORT_KEY_RETRIES_EXHAUSTED;
+    return STEADKEY_ERR_PASSKEY_SHORT_KEY_RETRIES_EXHAUSTED;
 }
 
-static bluekey_result make_proof(uint8_t proof[PROOF_SIZE], const passkey_credential_id *id,
+static steadkey_result make_proof(uint8_t proof[PROOF_SIZE], const passkey_credential_id *id,
     const uint8_t rp[RP_BYTES], uint32_t revision, passkey_uv_policy uv)
 {
     memcpy(proof, id->bytes, ID_BYTES);
     memcpy(proof + PROOF_RP, rp, RP_BYTES);
-    bluekey_write_be32(proof + PROOF_REV, revision);
+    steadkey_write_be32(proof + PROOF_REV, revision);
     proof[PROOF_UV] = (uint8_t)uv;
     /* A failed previous revision must never make a staged summary look current. */
-    return random_bytes(proof + PROOF_STAMP, PROOF_SIZE - PROOF_STAMP) == BLUEKEY_OK ?
-        BLUEKEY_OK : BLUEKEY_ERR_RANDOM_GENERATION_FAILED;
+    return random_bytes(proof + PROOF_STAMP, PROOF_SIZE - PROOF_STAMP) == STEADKEY_OK ?
+        STEADKEY_OK : STEADKEY_ERR_RANDOM_GENERATION_FAILED;
 }
 
-static bluekey_result remove_at(const passkey_record_context *storage, const char *group, const uint8_t *id)
+static steadkey_result remove_at(const passkey_record_context *storage, const char *group, const uint8_t *id)
 {
     char path[PATH_BYTES];
     record_path(storage, path, group, id);
     return vault_delete_item(path);
 }
 
-static bluekey_result write_body(const passkey_record_context *storage, const passkey_credential_id *id,
+static steadkey_result write_body(const passkey_record_context *storage, const passkey_credential_id *id,
     const passkey_item_data *data, const uint8_t proof[PROOF_SIZE])
 {
     uint8_t body[BODY_MAX];
     char path[PATH_BYTES];
-    record_path(storage, path, BLUEKEY_RECORD_NS_PASSKEY, id->bytes);
+    record_path(storage, path, STEADKEY_RECORD_NS_PASSKEY, id->bytes);
     const size_t n = encode_body(data, id, body);
-    const bluekey_result rc = vault_write_item_with_proof(path, storage->body_key, body, n,
+    const steadkey_result rc = vault_write_item_with_proof(path, storage->body_key, body, n,
         storage->proof_key, proof, PROOF_SIZE);
     mbedtls_platform_zeroize(body, sizeof(body));
     return rc;
 }
 
-static bluekey_result persist(const passkey_record_context *storage, const passkey_credential_id *id,
+static steadkey_result persist(const passkey_record_context *storage, const passkey_credential_id *id,
     const passkey_item_data *data, const uint8_t proof[PROOF_SIZE], bool creating,
     const passkey_public_key *public_key)
 {
-    bluekey_result rc = BLUEKEY_OK;
+    steadkey_result rc = STEADKEY_OK;
     if (public_key) {
         /* Stage the summary. Only a matching authenticated body revision
          * can publish it, even after a failed or unconfirmed body write. */
         rc = store_summary(storage, proof, data, public_key);
-        if (rc != BLUEKEY_OK) goto failed;
+        if (rc != STEADKEY_OK) goto failed;
     }
     rc = write_body(storage, id, data, proof);
-    if (rc == BLUEKEY_OK) return rc;
+    if (rc == STEADKEY_OK) return rc;
 failed:
-    if (creating && public_key && rc != BLUEKEY_ERR_COMMIT_UNCONFIRMED) {
+    if (creating && public_key && rc != STEADKEY_ERR_COMMIT_UNCONFIRMED) {
         char path[PATH_BYTES];
-        record_path(storage, path, BLUEKEY_RECORD_NS_PASSKEY, id->bytes);
+        record_path(storage, path, STEADKEY_RECORD_NS_PASSKEY, id->bytes);
         /* An unconfirmed or unreadable body retains its staged summary. */
-        if (vault_item_exists(path) == BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND) {
-            const bluekey_result summary_rc = remove_at(storage, BLUEKEY_RECORD_NS_PASSKEY_META, id->bytes);
-            if (summary_rc != BLUEKEY_OK && summary_rc != BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND)
-                return BLUEKEY_ERR_PASSKEY_COMPANION_CLEANUP_INCOMPLETE;
+        if (vault_item_exists(path) == STEADKEY_ERR_VAULT_ITEM_NOT_FOUND) {
+            const steadkey_result summary_rc = remove_at(storage, STEADKEY_RECORD_NS_PASSKEY_META, id->bytes);
+            if (summary_rc != STEADKEY_OK && summary_rc != STEADKEY_ERR_VAULT_ITEM_NOT_FOUND)
+                return STEADKEY_ERR_PASSKEY_COMPANION_CLEANUP_INCOMPLETE;
         }
     }
     return rc;
@@ -461,34 +461,34 @@ failed:
 
 /* A normal edit carries forward the authenticated public key from the old
  * summary. Keep absence different from unreadable or stale metadata. */
-static bluekey_result carry_summary(const passkey_record_context *storage, const uint8_t proof[PROOF_SIZE],
+static steadkey_result carry_summary(const passkey_record_context *storage, const uint8_t proof[PROOF_SIZE],
     const passkey_item_data *data, passkey_public_key *key, bool *present)
 {
     char path[PATH_BYTES];
-    record_path(storage, path, BLUEKEY_RECORD_NS_PASSKEY_META, proof);
+    record_path(storage, path, STEADKEY_RECORD_NS_PASSKEY_META, proof);
     *present = false;
-    bluekey_result rc = vault_item_exists(path);
-    if (rc == BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND) return BLUEKEY_OK;
-    if (rc != BLUEKEY_OK) return rc;
-    if (!storage->summary_key) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    steadkey_result rc = vault_item_exists(path);
+    if (rc == STEADKEY_ERR_VAULT_ITEM_NOT_FOUND) return STEADKEY_OK;
+    if (rc != STEADKEY_OK) return rc;
+    if (!storage->summary_key) return STEADKEY_ERR_INVALID_ARGUMENT;
 
     passkey_readonly_summary old;
     rc = load_summary(storage, proof, &old);
-    if (rc != BLUEKEY_OK) return rc;
+    if (rc != STEADKEY_OK) return rc;
 
     /* Reuse is valid only for the same signing key; replacement requires
      * the caller's new public key, not derivation in this module. */
     passkey_item_data previous;
     rc = read_body(storage, proof, &previous);
-    if (rc == BLUEKEY_OK &&
+    if (rc == STEADKEY_OK &&
         (previous.algorithm != data->algorithm ||
          mbedtls_ct_memcmp(previous.key_material, data->key_material, passkey_key_bytes(previous.algorithm))))
-        rc = BLUEKEY_ERR_PASSKEY_REPLACEMENT_PUBLIC_KEY_REQUIRED;
+        rc = STEADKEY_ERR_PASSKEY_REPLACEMENT_PUBLIC_KEY_REQUIRED;
     mbedtls_platform_zeroize(&previous, sizeof(previous));
-    if (rc != BLUEKEY_OK) return rc;
+    if (rc != STEADKEY_OK) return rc;
     *key = old.public_key;
     *present = true;
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
 static bool valid_write(const passkey_record_context *storage, const passkey_item_data *data,
@@ -498,170 +498,170 @@ static bool valid_write(const passkey_record_context *storage, const passkey_ite
         fits_record(data) && (!summary_public_key || storage->summary_key);
 }
 
-bluekey_result passkey_create(const passkey_record_context *storage, const passkey_credential_id *id,
+steadkey_result passkey_create(const passkey_record_context *storage, const passkey_credential_id *id,
     const passkey_item_data *data, const uint8_t registration_rp_hash[RP_BYTES],
     const passkey_public_key *summary_public_key, passkey_credential_id *saved_id)
 {
     if (!valid_write(storage, data, summary_public_key) || !saved_id ||
-        (id && !record_is_alnum(id->bytes, ID_BYTES))) return BLUEKEY_ERR_INVALID_ARGUMENT;
+        (id && !record_is_alnum(id->bytes, ID_BYTES))) return STEADKEY_ERR_INVALID_ARGUMENT;
     uint8_t computed[RP_BYTES], proof[PROOF_SIZE];
     const uint8_t *rp = registration_rp_hash;
     if (id || !rp) {
-        const bluekey_result rc = hash_rp(data, computed);
-        if (rc != BLUEKEY_OK) return rc;
+        const steadkey_result rc = hash_rp(data, computed);
+        if (rc != STEADKEY_OK) return rc;
         rp = computed;
     }
     char prefix[RP_PREFIX + 1];
     rp_prefix(rp, prefix);
     passkey_credential_id target;
-    bluekey_result rc;
+    steadkey_result rc;
     if (id) {
-        if (memcmp(id->bytes, prefix, RP_PREFIX)) return BLUEKEY_ERR_RECORD_BINDING_MISMATCH;
+        if (memcmp(id->bytes, prefix, RP_PREFIX)) return STEADKEY_ERR_RECORD_BINDING_MISMATCH;
         target = *id;
         rc = vacant(storage, &target, false);
     } else {
         rc = new_id(storage, prefix, &target);
     }
-    if (rc == BLUEKEY_OK) rc = make_proof(proof, &target, rp, 1, data->uv_policy);
-    if (rc == BLUEKEY_OK) rc = persist(storage, &target, data, proof, true, summary_public_key);
-    if (rc == BLUEKEY_OK) *saved_id = target;
+    if (rc == STEADKEY_OK) rc = make_proof(proof, &target, rp, 1, data->uv_policy);
+    if (rc == STEADKEY_OK) rc = persist(storage, &target, data, proof, true, summary_public_key);
+    if (rc == STEADKEY_OK) *saved_id = target;
     return rc;
 }
 
-static bluekey_result prepare_update(const passkey_record_context *storage, const passkey_credential_id *id,
+static steadkey_result prepare_update(const passkey_record_context *storage, const passkey_credential_id *id,
     const passkey_item_data *data, uint8_t rp[RP_BYTES], uint8_t proof[PROOF_SIZE], uint32_t *revision)
 {
-    bluekey_result rc = match_proof(storage, id, NULL, proof);
-    if (rc != BLUEKEY_OK) return rc;
+    steadkey_result rc = match_proof(storage, id, NULL, proof);
+    if (rc != STEADKEY_OK) return rc;
     rc = hash_rp(data, rp);
-    if (rc != BLUEKEY_OK) return rc;
-    if (mbedtls_ct_memcmp(rp, proof + PROOF_RP, RP_BYTES)) return BLUEKEY_ERR_RECORD_BINDING_MISMATCH;
-    *revision = bluekey_read_be32(proof + PROOF_REV);
-    return *revision == UINT32_MAX ? BLUEKEY_ERR_PASSKEY_REVISION_LIMIT_REACHED : BLUEKEY_OK;
+    if (rc != STEADKEY_OK) return rc;
+    if (mbedtls_ct_memcmp(rp, proof + PROOF_RP, RP_BYTES)) return STEADKEY_ERR_RECORD_BINDING_MISMATCH;
+    *revision = steadkey_read_be32(proof + PROOF_REV);
+    return *revision == UINT32_MAX ? STEADKEY_ERR_PASSKEY_REVISION_LIMIT_REACHED : STEADKEY_OK;
 }
 
-bluekey_result passkey_replace(const passkey_record_context *storage, const passkey_credential_id *id,
+steadkey_result passkey_replace(const passkey_record_context *storage, const passkey_credential_id *id,
     const passkey_item_data *data, const passkey_public_key *public_key, bool publish_summary,
     passkey_credential_id *saved_id)
 {
     if (!id || !saved_id || !public_key || !valid_write(storage, data, public_key))
-        return BLUEKEY_ERR_INVALID_ARGUMENT;
+        return STEADKEY_ERR_INVALID_ARGUMENT;
     uint8_t rp[RP_BYTES], proof[PROOF_SIZE];
     uint32_t revision;
-    bluekey_result rc = prepare_update(storage, id, data, rp, proof, &revision);
-    if (rc != BLUEKEY_OK) return rc;
+    steadkey_result rc = prepare_update(storage, id, data, rp, proof, &revision);
+    if (rc != STEADKEY_OK) return rc;
 
     /* Only the filename is stable. Both the body and proof bind the entire ID. */
     passkey_credential_id next = *id;
     rc = record_random_alnum(next.bytes + SHORT_BYTES, ID_BYTES - SHORT_BYTES);
-    if (rc != BLUEKEY_OK) return rc;
-    if (!memcmp(next.bytes, id->bytes, ID_BYTES)) return BLUEKEY_ERR_RANDOM_GENERATION_FAILED;
+    if (rc != STEADKEY_OK) return rc;
+    if (!memcmp(next.bytes, id->bytes, ID_BYTES)) return STEADKEY_ERR_RANDOM_GENERATION_FAILED;
     rc = make_proof(proof, &next, rp, revision + 1, data->uv_policy);
-    if (rc != BLUEKEY_OK) return rc;
+    if (rc != STEADKEY_OK) return rc;
 
     /* Keep the previous projection until the body commit is confirmed. */
     char path[PATH_BYTES];
-    record_path(storage, path, BLUEKEY_RECORD_NS_PASSKEY_META, id->bytes);
+    record_path(storage, path, STEADKEY_RECORD_NS_PASSKEY_META, id->bytes);
     uint8_t previous[META_MAX];
     size_t length = 0;
     rc = vault_read_item(path, storage->summary_key, previous, sizeof(previous), &length);
-    const bool had_summary = rc == BLUEKEY_OK;
-    if (!had_summary && rc != BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND) return rc;
+    const bool had_summary = rc == STEADKEY_OK;
+    if (!had_summary && rc != STEADKEY_ERR_VAULT_ITEM_NOT_FOUND) return rc;
     const bool stage = had_summary || publish_summary;
     if (stage) {
         rc = store_summary(storage, proof, data, public_key);
-        if (rc != BLUEKEY_OK && rc != BLUEKEY_ERR_COMMIT_UNCONFIRMED) return rc;
+        if (rc != STEADKEY_OK && rc != STEADKEY_ERR_COMMIT_UNCONFIRMED) return rc;
     } else {
-        rc = BLUEKEY_OK;
+        rc = STEADKEY_OK;
     }
-    if (rc == BLUEKEY_OK) {
+    if (rc == STEADKEY_OK) {
         rc = write_body(storage, &next, data, proof);
         /* A body may already have committed. Its matching summary must survive. */
-        if (rc == BLUEKEY_ERR_COMMIT_UNCONFIRMED) return rc;
+        if (rc == STEADKEY_ERR_COMMIT_UNCONFIRMED) return rc;
     }
-    if (rc == BLUEKEY_OK) *saved_id = next;
+    if (rc == STEADKEY_OK) *saved_id = next;
     else if (stage) {
-        const bluekey_result restored = had_summary ?
+        const steadkey_result restored = had_summary ?
             vault_write_item(path, storage->summary_key, previous, length) : vault_delete_item(path);
-        if (restored != BLUEKEY_OK) return BLUEKEY_ERR_PASSKEY_COMPANION_CLEANUP_INCOMPLETE;
+        if (restored != STEADKEY_OK) return STEADKEY_ERR_PASSKEY_COMPANION_CLEANUP_INCOMPLETE;
     }
     return rc;
 }
 
-bluekey_result passkey_update(const passkey_record_context *storage, const passkey_credential_id *id,
+steadkey_result passkey_update(const passkey_record_context *storage, const passkey_credential_id *id,
     const passkey_item_data *data, const passkey_public_key *summary_public_key,
     passkey_credential_id *saved_id)
 {
     if (!valid_write(storage, data, summary_public_key) || !id || !saved_id)
-        return BLUEKEY_ERR_INVALID_ARGUMENT;
+        return STEADKEY_ERR_INVALID_ARGUMENT;
     uint8_t rp[RP_BYTES], proof[PROOF_SIZE];
     uint32_t revision;
-    bluekey_result rc = prepare_update(storage, id, data, rp, proof, &revision);
-    if (rc != BLUEKEY_OK) return rc;
+    steadkey_result rc = prepare_update(storage, id, data, rp, proof, &revision);
+    if (rc != STEADKEY_OK) return rc;
 
     passkey_public_key carried_key;
     if (!summary_public_key) {
         bool present = false;
         rc = carry_summary(storage, proof, data, &carried_key, &present);
-        if (rc != BLUEKEY_OK) return rc;
+        if (rc != STEADKEY_OK) return rc;
         if (present) summary_public_key = &carried_key;
     }
     rc = make_proof(proof, id, rp, revision + 1, data->uv_policy);
-    if (rc == BLUEKEY_OK) rc = persist(storage, id, data, proof, false, summary_public_key);
-    if (rc == BLUEKEY_OK) *saved_id = *id;
+    if (rc == STEADKEY_OK) rc = persist(storage, id, data, proof, false, summary_public_key);
+    if (rc == STEADKEY_OK) *saved_id = *id;
     return rc;
 }
 
-bluekey_result passkey_upsert(const passkey_record_context *storage, const passkey_credential_id *id,
+steadkey_result passkey_upsert(const passkey_record_context *storage, const passkey_credential_id *id,
     const passkey_item_data *data, const passkey_public_key *summary_public_key,
     passkey_credential_id *saved_id)
 {
     if (!valid_write(storage, data, summary_public_key) || !id || !saved_id)
-        return BLUEKEY_ERR_INVALID_ARGUMENT;
+        return STEADKEY_ERR_INVALID_ARGUMENT;
     uint8_t proof[PROOF_SIZE];
-    bluekey_result rc = match_proof(storage, id, NULL, proof);
-    if (rc == BLUEKEY_OK) return passkey_update(storage, id, data, summary_public_key, saved_id);
-    if (rc != BLUEKEY_ERR_RECORD_NOT_FOUND) return rc;
+    steadkey_result rc = match_proof(storage, id, NULL, proof);
+    if (rc == STEADKEY_OK) return passkey_update(storage, id, data, summary_public_key, saved_id);
+    if (rc != STEADKEY_ERR_RECORD_NOT_FOUND) return rc;
     return passkey_create(storage, id, data, NULL, summary_public_key, saved_id);
 }
 
-static bluekey_result delete_summary(const passkey_record_context *storage, const passkey_credential_id *id,
+static steadkey_result delete_summary(const passkey_record_context *storage, const passkey_credential_id *id,
     const uint8_t expected_rp[RP_BYTES])
 {
     char path[PATH_BYTES];
     uint8_t record[META_MAX];
     size_t n = 0;
-    record_path(storage, path, BLUEKEY_RECORD_NS_PASSKEY_META, id->bytes);
-    const bluekey_result rc = vault_read_item(path, storage->summary_key, record, sizeof(record), &n);
+    record_path(storage, path, STEADKEY_RECORD_NS_PASSKEY_META, id->bytes);
+    const steadkey_result rc = vault_read_item(path, storage->summary_key, record, sizeof(record), &n);
     /* Only an optional summary's absence during discovery is normal.
      * Once found, any delete failure is reported as incomplete cleanup. */
-    if (rc == BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND) return BLUEKEY_OK;
-    if (rc != BLUEKEY_OK) return rc;
+    if (rc == STEADKEY_ERR_VAULT_ITEM_NOT_FOUND) return STEADKEY_OK;
+    if (rc != STEADKEY_OK) return rc;
     if (n < META_FIXED)
-        return BLUEKEY_ERR_RECORD_FORMAT_INVALID;
+        return STEADKEY_ERR_RECORD_FORMAT_INVALID;
     if (mbedtls_ct_memcmp(id->bytes, record, ID_BYTES) ||
         mbedtls_ct_memcmp(expected_rp, record + PROOF_RP, RP_BYTES))
-        return BLUEKEY_ERR_RECORD_BINDING_MISMATCH;
-    return remove_at(storage, BLUEKEY_RECORD_NS_PASSKEY_META, id->bytes);
+        return STEADKEY_ERR_RECORD_BINDING_MISMATCH;
+    return remove_at(storage, STEADKEY_RECORD_NS_PASSKEY_META, id->bytes);
 }
 
-bluekey_result passkey_delete(const passkey_record_context *storage, const passkey_credential_id *id)
+steadkey_result passkey_delete(const passkey_record_context *storage, const passkey_credential_id *id)
 {
     if (!valid_context(storage) || !storage->proof_key ||
-        !id || !record_is_alnum(id->bytes, ID_BYTES)) return BLUEKEY_ERR_INVALID_ARGUMENT;
+        !id || !record_is_alnum(id->bytes, ID_BYTES)) return STEADKEY_ERR_INVALID_ARGUMENT;
     uint8_t proof[PROOF_SIZE];
-    bluekey_result rc = match_proof(storage, id, NULL, proof);
-    if (rc != BLUEKEY_OK) return rc;
+    steadkey_result rc = match_proof(storage, id, NULL, proof);
+    if (rc != STEADKEY_OK) return rc;
     if (!storage->summary_key) {
         char path[PATH_BYTES];
-        record_path(storage, path, BLUEKEY_RECORD_NS_PASSKEY_META, id->bytes);
-        const bluekey_result present = vault_item_exists(path);
-        if (present == BLUEKEY_OK) return BLUEKEY_ERR_INVALID_ARGUMENT;
-        if (present != BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND) return present;
+        record_path(storage, path, STEADKEY_RECORD_NS_PASSKEY_META, id->bytes);
+        const steadkey_result present = vault_item_exists(path);
+        if (present == STEADKEY_OK) return STEADKEY_ERR_INVALID_ARGUMENT;
+        if (present != STEADKEY_ERR_VAULT_ITEM_NOT_FOUND) return present;
     }
-    rc = remove_at(storage, BLUEKEY_RECORD_NS_PASSKEY, id->bytes);
-    if (rc != BLUEKEY_OK) return rc == BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND ? BLUEKEY_ERR_RECORD_NOT_FOUND : rc;
-    const bluekey_result summary = storage->summary_key ?
-        delete_summary(storage, id, proof + PROOF_RP) : BLUEKEY_OK;
-    return summary == BLUEKEY_OK ? BLUEKEY_OK : BLUEKEY_ERR_PASSKEY_COMPANION_CLEANUP_INCOMPLETE;
+    rc = remove_at(storage, STEADKEY_RECORD_NS_PASSKEY, id->bytes);
+    if (rc != STEADKEY_OK) return rc == STEADKEY_ERR_VAULT_ITEM_NOT_FOUND ? STEADKEY_ERR_RECORD_NOT_FOUND : rc;
+    const steadkey_result summary = storage->summary_key ?
+        delete_summary(storage, id, proof + PROOF_RP) : STEADKEY_OK;
+    return summary == STEADKEY_OK ? STEADKEY_OK : STEADKEY_ERR_PASSKEY_COMPANION_CLEANUP_INCOMPLETE;
 }

@@ -1,6 +1,6 @@
 #include "protocol/usb_ctaphid_link.h"
 #include "transport/usb.h"
-#include "protocol/bluekey_status.h"
+#include "protocol/steadkey_status.h"
 #include <string.h>
 
 enum { REPORT_QUEUE = 48, KEEP_PROCESSING = 1, KEEP_TOUCH = 2 };
@@ -46,7 +46,7 @@ void usb_hid_link_reply_ping(const usb_hid_message *message)
 bool usb_hid_link_accept_wink(const usb_hid_message *message)
 {
     if (!message->length) return true;
-    usb_hid_link_send_error(message->cid, BLUEKEY_FIDO_TRANSPORT_ERR_INVALID_LENGTH);
+    usb_hid_link_send_error(message->cid, STEADKEY_FIDO_TRANSPORT_ERR_INVALID_LENGTH);
     return false;
 }
 
@@ -72,11 +72,11 @@ static int choose_slot(void)
 static void initialize(const usb_ctaphid_frame *frame, int slot, int64_t now, usb_hid_link_event *event)
 {
     const uint32_t cid = frame->cid;
-    if (cid != BROADCAST && slot < 0) return usb_hid_link_send_error(cid, BLUEKEY_FIDO_TRANSPORT_ERR_INVALID_CHANNEL);
-    if (frame->length != 8) return usb_hid_link_send_error(cid, BLUEKEY_FIDO_TRANSPORT_ERR_INVALID_LENGTH);
+    if (cid != BROADCAST && slot < 0) return usb_hid_link_send_error(cid, STEADKEY_FIDO_TRANSPORT_ERR_INVALID_CHANNEL);
+    if (frame->length != 8) return usb_hid_link_send_error(cid, STEADKEY_FIDO_TRANSPORT_ERR_INVALID_LENGTH);
     if (slot < 0) {
         slot = choose_slot();
-        if (slot < 0) return usb_hid_link_send_error(cid, BLUEKEY_FIDO_TRANSPORT_ERR_OTHER);
+        if (slot < 0) return usb_hid_link_send_error(cid, STEADKEY_FIDO_TRANSPORT_ERR_OTHER);
         event->replaced_cid = slots[slot].id;
         // CIDs are public routing identifiers and do not draw from the cryptographic RNG.
         do {
@@ -113,10 +113,10 @@ static void receive_report(const uint8_t report[USB_CTAPHID_REPORT_BYTES], int64
         initialize(&frame, slot, now, event);
         return;
     }
-    if (slot < 0) return usb_hid_link_send_error(cid, BLUEKEY_FIDO_TRANSPORT_ERR_INVALID_CHANNEL);
+    if (slot < 0) return usb_hid_link_send_error(cid, STEADKEY_FIDO_TRANSPORT_ERR_INVALID_CHANNEL);
     slots[slot].used = now;
     if (command == USB_HID_CANCEL) {
-        if (frame.length) return usb_hid_link_send_error(cid, BLUEKEY_FIDO_TRANSPORT_ERR_INVALID_LENGTH);
+        if (frame.length) return usb_hid_link_send_error(cid, STEADKEY_FIDO_TRANSPORT_ERR_INVALID_LENGTH);
         if (operation.cid == cid) operation.cancelled = true;
         else if (input.cid == cid) {
             if (input_ready()) event->cancelled_command = input.command;
@@ -130,16 +130,16 @@ static void receive_report(const uint8_t report[USB_CTAPHID_REPORT_BYTES], int64
     }
     if (lock_cid && now >= lock_until) lock_cid = 0;
     if (lock_cid && lock_cid != cid)
-        return usb_hid_link_send_error(cid, BLUEKEY_FIDO_TRANSPORT_ERR_CHANNEL_BUSY);
+        return usb_hid_link_send_error(cid, STEADKEY_FIDO_TRANSPORT_ERR_CHANNEL_BUSY);
     if (operation.cid || (input.cid && input.cid != cid))
-        return usb_hid_link_send_error(cid, BLUEKEY_FIDO_TRANSPORT_ERR_CHANNEL_BUSY);
+        return usb_hid_link_send_error(cid, STEADKEY_FIDO_TRANSPORT_ERR_CHANNEL_BUSY);
     if (frame.initial) {
-        if (input.cid) return usb_hid_link_send_error(cid, BLUEKEY_FIDO_TRANSPORT_ERR_CHANNEL_BUSY);
+        if (input.cid) return usb_hid_link_send_error(cid, STEADKEY_FIDO_TRANSPORT_ERR_CHANNEL_BUSY);
         if ((command == bounded_command && (!frame.length || frame.length > command_limit)) ||
             !usb_ctaphid_rx_begin(&input, &frame, now))
-            return usb_hid_link_send_error(cid, BLUEKEY_FIDO_TRANSPORT_ERR_INVALID_LENGTH);
+            return usb_hid_link_send_error(cid, STEADKEY_FIDO_TRANSPORT_ERR_INVALID_LENGTH);
     } else if (input.cid && !usb_ctaphid_rx_continue(&input, &frame, now)) {
-        return usb_hid_link_send_error(cid, BLUEKEY_FIDO_TRANSPORT_ERR_INVALID_SEQUENCE);
+        return usb_hid_link_send_error(cid, STEADKEY_FIDO_TRANSPORT_ERR_INVALID_SEQUENCE);
     }
 }
 
@@ -241,7 +241,7 @@ bool usb_hid_link_resynchronized(void) { return operation.resynchronized; }
 void usb_hid_link_expire_input(int64_t now)
 {
     if (input.cid && input.used < input.length && now >= input.deadline) {
-        usb_hid_link_send_error(input.cid, BLUEKEY_FIDO_TRANSPORT_ERR_MESSAGE_TIMEOUT);
+        usb_hid_link_send_error(input.cid, STEADKEY_FIDO_TRANSPORT_ERR_MESSAGE_TIMEOUT);
         memset(input.data, 0, input.used);
         input.cid = 0;
     }

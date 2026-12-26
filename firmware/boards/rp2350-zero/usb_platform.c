@@ -12,7 +12,7 @@ uint32_t usb_device_serial(void)
 {
     pico_unique_board_id_t id;
     pico_get_unique_board_id(&id);
-    return bluekey_usb_serial_from_id(id.id, sizeof(id.id));
+    return steadkey_usb_serial_from_id(id.id, sizeof(id.id));
 }
 
 static volatile bool bus_reset;
@@ -93,7 +93,7 @@ void usb_platform_wait_activity(void)
 }
 void usb_platform_idle(void) { sleep_us(200); }
 
-#ifndef BLUEKEY_DISABLE_USB_BOOTSEL
+#ifndef STEADKEY_DISABLE_USB_BOOTSEL
 #include "hardware/flash.h"
 #include "hardware/regs/addressmap.h"
 #include "hardware/regs/otp_data.h"
@@ -131,7 +131,7 @@ static void enter_bootloader(void)
 }
 
 static int64_t bootsel_at;
-const char *usb_platform_bootloader_request(void) { return "BlueKey RP2350-Zero BOOTSEL v1"; }
+const char *usb_platform_bootloader_request(void) { return "SteadKey RP2350-Zero BOOTSEL v1"; }
 void usb_platform_schedule_bootloader(void) { bootsel_at = platform_time_us() + 30000; }
 void usb_platform_poll_bootloader(void)
 {

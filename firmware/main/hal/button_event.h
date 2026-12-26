@@ -4,7 +4,7 @@
 
 /* A released press is eligible to count as one click through this duration.
  * Any registered hold must be strictly longer. */
-enum { BLUEKEY_BUTTON_SHORT_LIMIT_MS = 1500 };
+enum { STEADKEY_BUTTON_SHORT_LIMIT_MS = 1500 };
 
 typedef enum {
     BUTTON_CLICK_1,

@@ -7,7 +7,7 @@
 enum { SIGNATURE, DECRYPTION, AUTHENTICATION, KEY_COUNT, POINT_BYTES = 65 };
 static const uint8_t aid[] = {0xd2, 0x76, 0, 1, 0x24, 1, 3, 4, 0xff, 0, 0x42, 0x4b, 0x50, 1, 0, 0};
 static const uint8_t historical[] = {0, 0x73, 0, 0, 0, 5, 0x90, 0};
-static bluekey_p256_key keys[KEY_COUNT];
+static steadkey_p256_key keys[KEY_COUNT];
 static bool sign_verified, user_verified;
 static uint8_t attempts = 3;
 static uint32_t signatures;
@@ -37,8 +37,8 @@ static uint16_t verify(const smartcard_apdu *request)
 
 static bool initialize_key(unsigned role)
 {
-    return bluekey_p256_key_ready(&keys[role]) ||
-           !bluekey_p256_key_generate(&keys[role], role == DECRYPTION ? BK_P256_DERIVE : BK_P256_SIGN_HASH);
+    return steadkey_p256_key_ready(&keys[role]) ||
+           !steadkey_p256_key_generate(&keys[role], role == DECRYPTION ? BK_P256_DERIVE : BK_P256_SIGN_HASH);
 }
 
 static uint16_t get_public(const smartcard_apdu *request, uint8_t *output, size_t capacity, size_t *written)
@@ -54,7 +54,7 @@ static uint16_t get_public(const smartcard_apdu *request, uint8_t *output, size_
     }
     static const uint8_t prefix[] = {0x7f, 0x49, POINT_BYTES + 2, 0x86, POINT_BYTES};
     if (capacity < sizeof(prefix) + POINT_BYTES) return 0x6700;
-    if (!initialize_key(role) || bluekey_p256_key_public(&keys[role], output + sizeof(prefix))) return 0x6581;
+    if (!initialize_key(role) || steadkey_p256_key_public(&keys[role], output + sizeof(prefix))) return 0x6581;
     memcpy(output, prefix, sizeof(prefix));
     *written = sizeof(prefix) + POINT_BYTES;
     return 0x9000;
@@ -112,12 +112,12 @@ static uint16_t private_operation(const smartcard_apdu *request, unsigned role, 
         if (request->length != sizeof(template) + POINT_BYTES || memcmp(request->data, template, sizeof(template)))
             return 0x6a80;
         if (capacity < 32) return 0x6700;
-        if (!initialize_key(role) || bluekey_p256_key_agree(&keys[role], request->data + sizeof(template), output))
+        if (!initialize_key(role) || steadkey_p256_key_agree(&keys[role], request->data + sizeof(template), output))
             return 0x6a80;
         *written = 32;
     } else {
         if (request->length != 32 || capacity < 64) return 0x6700;
-        if (!initialize_key(role) || bluekey_p256_key_sign_hash(&keys[role], request->data, output))
+        if (!initialize_key(role) || steadkey_p256_key_sign_hash(&keys[role], request->data, output))
             return 0x6581;
         *written = 64;
         if (role == SIGNATURE && signatures < 0xffffff) signatures++;

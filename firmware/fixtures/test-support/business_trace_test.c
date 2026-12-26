@@ -24,7 +24,7 @@ bool business_trace_self_test(void)
 
     /* An overflowing recording must never pass as a complete one. */
     if (!business_trace_begin()) return false;
-    for (size_t i = 0; i < BLUEKEY_BUSINESS_TRACE_CAPACITY; ++i)
+    for (size_t i = 0; i < STEADKEY_BUSINESS_TRACE_CAPACITY; ++i)
         if (!cbor_parse(message, sizeof(message), &item)) {
             (void)business_trace_end();
             return false;

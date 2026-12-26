@@ -23,7 +23,7 @@ static struct {
     int64_t next_at;
 } tx;
 static int abort_sequence = -1;
-static bluekey_ccid_ingress rx;
+static steadkey_ccid_ingress rx;
 static bool frame_pending, pending_malformed, link_loss_pending;
 static unsigned link_epoch;
 
@@ -58,7 +58,7 @@ static void reset(uint8_t rhport)
     frame_pending = false;
     ++link_epoch;
     power_off();
-    rx = (bluekey_ccid_ingress){0};
+    rx = (steadkey_ccid_ingress){0};
     mbedtls_platform_zeroize(input, sizeof(input));
     mbedtls_platform_zeroize(output, sizeof(output));
     mbedtls_platform_zeroize(extension, sizeof(extension));
@@ -176,7 +176,7 @@ void usb_ccid_service_time_extension(int64_t now)
         return;
     }
     if (now < tx.next_at || tx.in_state != CCID_IN_IDLE || !usb_endpoint_ready(port, CCID_IN)) return;
-    const size_t length = bluekey_ccid_time_extension(tx.slot, tx.seq, extension, sizeof(extension));
+    const size_t length = steadkey_ccid_time_extension(tx.slot, tx.seq, extension, sizeof(extension));
     if (!length) return;
     tx.next_at = now + CCID_TIME_EXTENSION_INTERVAL_US;
     tx.in_state = CCID_IN_EXTENSION;
@@ -197,7 +197,7 @@ void usb_ccid_complete(const usb_ccid_frame *frame, size_t length)
         return;
     }
     mbedtls_platform_zeroize(input, rx.used);
-    rx = (bluekey_ccid_ingress){0};
+    rx = (steadkey_ccid_ingress){0};
     if (tx.in_state == CCID_IN_EXTENSION) {
         tx.reply_pending = true;
         tx.reply_length = length;
@@ -234,10 +234,10 @@ static bool transfer(uint8_t rhport, uint8_t endpoint, xfer_result_t result, uin
         return arm_out();
     }
     if (endpoint != CCID_OUT) return false;
-    const bluekey_ccid_frame_result frame = bluekey_ccid_accept_packet(&rx, input, sizeof(input),
+    const steadkey_ccid_frame_result frame = steadkey_ccid_accept_packet(&rx, input, sizeof(input),
         receive_packet, size, sizeof(receive_packet), result == XFER_RESULT_SUCCESS);
     mbedtls_platform_zeroize(receive_packet, sizeof(receive_packet));
-    return frame == BLUEKEY_CCID_MORE ? arm_out() : queue_frame(frame == BLUEKEY_CCID_MALFORMED);
+    return frame == STEADKEY_CCID_MORE ? arm_out() : queue_frame(frame == STEADKEY_CCID_MALFORMED);
 }
 
 usbd_class_driver_t const *usbd_app_driver_get_cb(uint8_t *count)

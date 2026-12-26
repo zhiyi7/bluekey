@@ -23,7 +23,7 @@ def expected_layout(capacity):
     }
 
 
-def expected_flash_files(capacity, app="bluekey.bin", *, include_bootloader=False):
+def expected_flash_files(capacity, app="steadkey.bin", *, include_bootloader=False):
     _, table_offset, app_offset, _ = expected_layout(capacity)
     files = {0x0: "bootloader/bootloader.bin"} if include_bootloader else {}
     files.update({table_offset: "partition_table/partition-table.bin", app_offset: app})
@@ -59,7 +59,7 @@ def check(target, capacity, partition, image, signed=False, unsigned=False):
     else:
         raise ValueError("Missing partition table MD5")
     require(rows == expected, "Unexpected single-app partition layout")
-    marker = b"BKIM" + bytes((1, 1, layout, 0))
+    marker = b"SKIM" + bytes((1, 1, layout, 0))
     require(image[:1] == b"\xe9" and image[12:14] == struct.pack("<H", CHIP_ID[target])
             and image[288:300] == marker + struct.pack("<I", capacity),
             "Image does not identify itself as the matching single-app layout")

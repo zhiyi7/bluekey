@@ -22,26 +22,26 @@ set(ppuat_sources
     record/record_utils.c record/settings_record.c record/shortcut_record.c
     record/totp_record.c record/u2f_record.c record/usb_otp_record.c)
 list(TRANSFORM ppuat_sources PREPEND "${ppuat_main}/")
-add_executable(bluekey_ctap_ppuat_host
+add_executable(steadkey_ctap_ppuat_host
     "${CMAKE_CURRENT_LIST_DIR}/ctap_ppuat_test.c" ${ppuat_sources}
     "${ppuat_main}/../platform/common/crypto_psa.c"
     "${ppuat_main}/../platform/esp-idf/protection_bonds_nvs.c"
-    ${BLUEKEY_HOST_BOARD_GPIO} ${BLUEKEY_HOST_BOARD_STORAGE} ${BLUEKEY_HOST_BOARD_SECURITY})
+    ${STEADKEY_HOST_BOARD_GPIO} ${STEADKEY_HOST_BOARD_STORAGE} ${STEADKEY_HOST_BOARD_SECURITY})
 include("${ppuat_main}/../cmake/curve25519.cmake")
-bluekey_add_curve25519(bluekey_ctap_ppuat_host "${ppuat_main}")
-target_include_directories(bluekey_ctap_ppuat_host PRIVATE
+steadkey_add_curve25519(steadkey_ctap_ppuat_host "${ppuat_main}")
+target_include_directories(steadkey_ctap_ppuat_host PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/include" "${ppuat_main}" "${ppuat_main}/../boards"
-    "${BLUEKEY_HOST_BOARD_DIR}"
+    "${STEADKEY_HOST_BOARD_DIR}"
     "${TF_PSA_CRYPTO_SOURCE}/drivers/builtin/include"
     "${TF_PSA_CRYPTO_SOURCE}/platform/include")
 # Model the dual-stack board with SecureNote enabled for reset admission.
-target_compile_definitions(bluekey_ctap_ppuat_host PRIVATE BLUEKEY_SECURE_NOTES=1 BLUEKEY_USB_U2F=1)
-target_compile_options(bluekey_ctap_ppuat_host PRIVATE -UNDEBUG -ffunction-sections -fdata-sections)
-target_link_libraries(bluekey_ctap_ppuat_host PRIVATE tfpsacrypto)
+target_compile_definitions(steadkey_ctap_ppuat_host PRIVATE STEADKEY_SECURE_NOTES=1 STEADKEY_USB_U2F=1)
+target_compile_options(steadkey_ctap_ppuat_host PRIVATE -UNDEBUG -ffunction-sections -fdata-sections)
+target_link_libraries(steadkey_ctap_ppuat_host PRIVATE tfpsacrypto)
 if(APPLE)
-    target_link_options(bluekey_ctap_ppuat_host PRIVATE -Wl,-dead_strip)
+    target_link_options(steadkey_ctap_ppuat_host PRIVATE -Wl,-dead_strip)
 else()
-    target_link_options(bluekey_ctap_ppuat_host PRIVATE -Wl,--gc-sections)
+    target_link_options(steadkey_ctap_ppuat_host PRIVATE -Wl,--gc-sections)
 endif()
 unset(ppuat_sources)
 unset(ppuat_main)

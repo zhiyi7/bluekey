@@ -3,7 +3,7 @@
 #include "hal/usb_platform.h"
 #include "device/dcd.h"
 #include "device/usbd_pvt.h"
-#ifdef BLUEKEY_USB_CCID
+#ifdef STEADKEY_USB_CCID
 #include "usb_ccid.h"
 #endif
 
@@ -37,22 +37,22 @@ void tud_event_hook_cb(uint8_t port, uint32_t event, bool in_isr)
     usb_platform_bus_event(reset, event == DCD_EVENT_UNPLUGGED || event == DCD_EVENT_SUSPEND, in_isr);
 }
 
-void tud_mount_cb(void) { bluekey_usb_on_mount(); }
-void tud_umount_cb(void) { bluekey_usb_on_umount(); }
+void tud_mount_cb(void) { steadkey_usb_on_mount(); }
+void tud_umount_cb(void) { steadkey_usb_on_umount(); }
 
 void tud_suspend_cb(bool remote_wakeup)
 {
     (void)remote_wakeup;
-    bluekey_usb_on_suspend();
-#ifdef BLUEKEY_USB_CCID
+    steadkey_usb_on_suspend();
+#ifdef STEADKEY_USB_CCID
     usb_ccid_suspend();
 #endif
 }
 
 void tud_resume_cb(void)
 {
-    bluekey_usb_on_resume();
-#ifdef BLUEKEY_USB_CCID
+    steadkey_usb_on_resume();
+#ifdef STEADKEY_USB_CCID
     usb_ccid_resume();
 #endif
 }
@@ -60,14 +60,14 @@ void tud_resume_cb(void)
 uint16_t tud_hid_get_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_t type,
                                uint8_t *buffer, uint16_t capacity)
 {
-    return bluekey_usb_on_hid_get_report(instance, report_id, type == HID_REPORT_TYPE_FEATURE,
+    return steadkey_usb_on_hid_get_report(instance, report_id, type == HID_REPORT_TYPE_FEATURE,
                                          buffer, capacity);
 }
 
 void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_t type,
                            const uint8_t *buffer, uint16_t length)
 {
-    bluekey_usb_on_hid_set_report(instance, report_id, type == HID_REPORT_TYPE_FEATURE,
+    steadkey_usb_on_hid_set_report(instance, report_id, type == HID_REPORT_TYPE_FEATURE,
                                   type == HID_REPORT_TYPE_OUTPUT || type == HID_REPORT_TYPE_INVALID,
                                   buffer, length);
 }

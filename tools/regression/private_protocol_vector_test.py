@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import struct
 
-from bluekey_protocol_generated import is_native_vault_id
+from steadkey_protocol_generated import is_native_vault_id
 from pathlib import Path
 
 
@@ -57,8 +57,8 @@ def envelope(vector: dict) -> bytes:
 
 
 def main() -> int:
-    spec = json.loads((ROOT / "protocol/bluekey-private.json").read_text())
-    vectors = json.loads((ROOT / "protocol/bluekey-private-vectors.json").read_text())
+    spec = json.loads((ROOT / "protocol/steadkey-private.json").read_text())
+    vectors = json.loads((ROOT / "protocol/steadkey-private-vectors.json").read_text())
     assert is_native_vault_id(b"0abcdefghijklm2")
     assert not is_native_vault_id(b"0abcdefghijklm2-")
     assert not is_native_vault_id(b"0Abcdefghijklm2")

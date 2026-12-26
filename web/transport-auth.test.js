@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { BlueKeyOp } from "./bluekey_protocol.generated.js";
+import { SteadKeyOp } from "./steadkey_protocol.generated.js";
 import { Board, encodeCbor, fields, isPINConfigured, join, pinConfirmationArguments, setPIN, unlock } from "./transport.js";
 
 const identityToken = new Uint8Array(16).fill(0x97);
@@ -45,7 +45,7 @@ test("device reset ignores case and whitespace locally and submits only the four
     }
     assert.equal(calls.length, 0);
     await board.submitDeviceReset(1, challenge, " \tCLEAR\u3000Data\n0 427 ", "Clear Data", managementToken);
-    assert.deepEqual(calls, [[BlueKeyOp.device_reset_submit,
+    assert.deepEqual(calls, [[SteadKeyOp.device_reset_submit,
         fields([2, 1], [3, confirmationId], [4, "0427"], [99, managementToken], [97, identityToken])]]);
 });
 
@@ -65,7 +65,7 @@ test("PIN login and completion carry the current identity token without changing
         if (operation === "pin.getAgreement") {
             return new Map([[1, new Map([[-2, devicePublic.slice(1, 33)], [-3, devicePublic.slice(33)]])]]);
         }
-        if (operation === BlueKeyOp.pin_login) {
+        if (operation === SteadKeyOp.pin_login) {
             assert.deepEqual([...args.keys()].sort((a, b) => a - b), [1, 2, 3, 6, 97, 98]);
             const clientPublic = join(Uint8Array.of(4), args.get(3).get(-2), args.get(3).get(-3));
             const imported = await crypto.subtle.importKey("raw", clientPublic,
@@ -79,9 +79,9 @@ test("PIN login and completion carry the current identity token without changing
             board.mockHmac = hmac;
             return new Map([[90, confirmationId.slice()], [91, 60000], [92, false]]);
         }
-        if (operation === BlueKeyOp.pin_confirm_login) {
+        if (operation === SteadKeyOp.pin_confirm_login) {
             assert.deepEqual(args, new Map([[2, 14], [3, confirmationId], [97, identityToken]]));
-            const label = new TextEncoder().encode("BlueKey management token wrap v1");
+            const label = new TextEncoder().encode("SteadKey management token wrap v1");
             const rawWrapKey = new Uint8Array(await crypto.subtle.sign("HMAC", board.mockHmac, label));
             const wrapKey = await crypto.subtle.importKey("raw", rawWrapKey, "AES-GCM", false, ["encrypt"]);
             const nonce = new Uint8Array(12).fill(0x42);
@@ -102,14 +102,14 @@ test("PIN login and completion carry the current identity token without changing
     });
 
     assert.deepEqual(result, managementToken);
-    const login = calls.find((call) => call.operation === BlueKeyOp.pin_login);
+    const login = calls.find((call) => call.operation === SteadKeyOp.pin_login);
     assert.deepEqual(login.args.get(97), identityToken);
     assert.deepEqual(login.args.get(98), confirmationId);
     assert.equal(login.args.get(99), undefined);
     assert.equal(board.pinEntry, undefined);
     assert.deepEqual(board.managementIdentityToken, identityToken);
-    assert.equal(calls.filter((call) => call.operation === BlueKeyOp.pin_login).length, 1);
-    assert.equal(calls.filter((call) => call.operation === BlueKeyOp.pin_confirm_login).length, 1);
+    assert.equal(calls.filter((call) => call.operation === SteadKeyOp.pin_login).length, 1);
+    assert.equal(calls.filter((call) => call.operation === SteadKeyOp.pin_confirm_login).length, 1);
 });
 
 test("replacing an entry during key agreement cannot send the old login or clear the new ticket", async () => {
@@ -121,7 +121,7 @@ test("replacing an entry during key agreement cannot send the old login or clear
     const nextIdentity = new Uint8Array(16).fill(0x7a);
     const nextTicket = new Uint8Array(16).fill(0x6b);
     board.send = async (operation) => {
-        assert.equal(operation, BlueKeyOp.pin_getagreement);
+        assert.equal(operation, SteadKeyOp.pin_getagreement);
         board.setManagementIdentityToken(nextIdentity);
         board.pinEntry = nextTicket;
         return new Map([[1, new Map([[-2, devicePublic.slice(1, 33)], [-3, devicePublic.slice(33)]])]]);
@@ -139,10 +139,10 @@ test("first PIN setup authenticates the current entry with a protocol-1 proof an
     board.pinEntry = confirmationId.slice();
     let setups = 0;
     board.send = async (operation, args) => {
-        if (operation === BlueKeyOp.pin_getagreement) {
+        if (operation === SteadKeyOp.pin_getagreement) {
             return new Map([[1, new Map([[-2, devicePublic.slice(1, 33)], [-3, devicePublic.slice(33)]])]]);
         }
-        assert.equal(operation, BlueKeyOp.pin_set);
+        assert.equal(operation, SteadKeyOp.pin_set);
         setups++;
         assert.deepEqual([...args.keys()].sort((a, b) => a - b), [1, 2, 3, 4, 5, 97, 98]);
         assert.equal(args.get(1), 1);
@@ -179,7 +179,7 @@ test("first PIN setup does not send against a missing or replaced physical entry
     const devicePublic = new Uint8Array(await crypto.subtle.exportKey("raw", deviceKey.publicKey));
     board.send = async (operation) => {
         operations.push(operation);
-        assert.equal(operation, BlueKeyOp.pin_getagreement);
+        assert.equal(operation, SteadKeyOp.pin_getagreement);
         board.setManagementIdentityToken(new Uint8Array(16).fill(0x12));
         board.pinEntry = new Uint8Array(16).fill(0x34);
         return new Map([[1, new Map([[-2, devicePublic.slice(1, 33)], [-3, devicePublic.slice(33)]])]]);
@@ -189,7 +189,7 @@ test("first PIN setup does not send against a missing or replaced physical entry
     board.setManagementIdentityToken(identityToken);
     board.pinEntry = confirmationId.slice();
     await assert.rejects(setPIN(board, "1234"), /PIN 输入请求已失效/);
-    assert.deepEqual(operations, [BlueKeyOp.pin_getagreement]);
+    assert.deepEqual(operations, [SteadKeyOp.pin_getagreement]);
 });
 
 test("poll, cancel, and confirmed management wrappers retain identity and management tokens", async () => {
@@ -207,7 +207,7 @@ test("poll, cancel, and confirmed management wrappers retain identity and manage
     board.send = async (operation, args) => {
         calls.push({ operation, args });
         if (operation === "item.view.open") return new Map([[90, confirmationId], [91, 5000], [92, false]]);
-        if (operation === BlueKeyOp.pin_confirm_continue) return new Map([[1, "approved"]]);
+        if (operation === SteadKeyOp.pin_confirm_continue) return new Map([[1, "approved"]]);
         throw Error("unexpected operation " + operation);
     };
     const result = await board.confirm("item.view.open", fields([1, 17], [99, managementToken], [2, 1]),
@@ -238,12 +238,12 @@ test("management requests add key 97 once and retain existing operation fields",
     let count = 0;
     board.send = async (operation, args) => {
         count++;
-        assert.equal(operation, BlueKeyOp.item_save);
+        assert.equal(operation, SteadKeyOp.item_save);
         return args;
     };
     const stableId = new Uint8Array(16).fill(0x44);
     const args = fields([99, managementToken], [8, stableId], [5, new Map([[11, "password"]])]);
-    const sent = await board.sendManagement(BlueKeyOp.item_save, args);
+    const sent = await board.sendManagement(SteadKeyOp.item_save, args);
     assert.equal(count, 1);
     assert.deepEqual(sent.get(97), identityToken);
     assert.deepEqual(sent.get(99), managementToken);
@@ -257,7 +257,7 @@ test("disconnect and reconnect setup erase connection-bound identity and PIN con
     const storageDescriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
     const board = new Board();
     const device = {
-        id: "mock-device", name: "BlueKey", listeners: new Map(),
+        id: "mock-device", name: "SteadKey", listeners: new Map(),
         addEventListener(name, callback) { this.listeners.set(name, callback); },
         removeEventListener(name) { this.listeners.delete(name); },
         gatt: {
@@ -278,7 +278,7 @@ test("disconnect and reconnect setup erase connection-bound identity and PIN con
     board.pinEntry = confirmationId.slice();
     board.pinEntryUntil = Date.now() + 10000;
     board.device = device;
-    board.sendPlain = async () => new Map([[1, "BlueKey"], [2, 20], [3, 0]]);
+    board.sendPlain = async () => new Map([[1, "SteadKey"], [2, 20], [3, 0]]);
     board.openPrivateChannel = async () => {};
     Object.defineProperty(globalThis, "navigator", { configurable: true, value: { bluetooth: {} } });
     Object.defineProperty(globalThis, "localStorage", {
@@ -317,7 +317,7 @@ test("isPINConfigured reads CTAP GetInfo clientPin option over ctap.forward", as
 
     reply = join(Uint8Array.of(0), encodeCbor(new Map([[4, new Map([["clientPin", false]])]])));
     assert.equal(await isPINConfigured(board), false);
-    assert.equal(sent[0].operation, BlueKeyOp.ctap_forward);
+    assert.equal(sent[0].operation, SteadKeyOp.ctap_forward);
     assert.deepEqual(Array.from(sent[0].request), [0x04]);
 
     reply = join(Uint8Array.of(0), encodeCbor(new Map([[4, new Map([["clientPin", true]])]])));

@@ -70,9 +70,9 @@ static void der_spki(der_buf *d, uint8_t alg, const uint8_t *pub, size_t pub_len
     static const uint8_t alg_rsa[] = {6, 9, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 1, 1, 1, 5, 0};
     uint8_t inner[560], bitstr[528];
     der_buf b = {inner, 0, sizeof(inner), false};
-    if (alg == BLUEKEY_PIV_ED25519) der_tlv(&b, 0x30, alg_ed25519, sizeof(alg_ed25519));
-    else if (alg == BLUEKEY_PIV_X25519) der_tlv(&b, 0x30, alg_x25519, sizeof(alg_x25519));
-    else if (alg == BLUEKEY_PIV_P384) der_tlv(&b, 0x30, alg_p384, sizeof(alg_p384));
+    if (alg == STEADKEY_PIV_ED25519) der_tlv(&b, 0x30, alg_ed25519, sizeof(alg_ed25519));
+    else if (alg == STEADKEY_PIV_X25519) der_tlv(&b, 0x30, alg_x25519, sizeof(alg_x25519));
+    else if (alg == STEADKEY_PIV_P384) der_tlv(&b, 0x30, alg_p384, sizeof(alg_p384));
     else if (piv_rsa_bytes(alg)) {
         if (pub_len != piv_rsa_bytes(alg)) { d->bad = true; return; }
         der_tlv(&b, 0x30, alg_rsa, sizeof(alg_rsa));
@@ -109,7 +109,7 @@ static void der_ext(der_buf *d, const uint8_t oid_last, const uint8_t *val, size
     der_tlv(d, 0x30, s.buf, s.len);
 }
 
-bluekey_result piv_certificate_encode(uint8_t signer_alg, piv_certificate_sign sign, const void *context,
+steadkey_result piv_certificate_encode(uint8_t signer_alg, piv_certificate_sign sign, const void *context,
     bool self_signed, uint8_t target_slot, uint8_t target_alg, const uint8_t *target_pub, size_t target_pub_len,
     uint8_t pin_pol, uint8_t touch_pol, uint32_t serial_num, const uint8_t serial[16],
     uint8_t *out, size_t capacity, size_t *out_len)
@@ -118,30 +118,30 @@ bluekey_result piv_certificate_encode(uint8_t signer_alg, piv_certificate_sign s
     static const uint8_t sig_ed25519[] = {0x06, 3, 0x2b, 0x65, 0x70};
     static const uint8_t sig_rsa[] = {6, 9, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 1, 1, 11, 5, 0};
     const size_t rsa = piv_rsa_bytes(signer_alg);
-    const bool ed = signer_alg == BLUEKEY_PIV_ED25519;
+    const bool ed = signer_alg == STEADKEY_PIV_ED25519;
     const uint8_t *sig_oid = rsa ? sig_rsa : ed ? sig_ed25519 : sig_p256;
     const size_t oid_len = rsa ? sizeof(sig_rsa) : ed ? sizeof(sig_ed25519) : sizeof(sig_p256);
-    if (!rsa && !ed && signer_alg != BLUEKEY_PIV_P256 && signer_alg != BLUEKEY_PIV_P384)
-        return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (!rsa && !ed && signer_alg != STEADKEY_PIV_P256 && signer_alg != STEADKEY_PIV_P384)
+        return STEADKEY_ERR_INVALID_ARGUMENT;
     uint8_t tbs_inner[896], tbs[900];
     der_buf t = {tbs_inner, 0, sizeof(tbs_inner), false};
     static const uint8_t v3[] = {0x02, 1, 2};
     der_tlv(&t, 0xa0, v3, sizeof(v3));
     der_tlv(&t, 0x02, serial, 16);
     der_tlv(&t, 0x30, sig_oid, oid_len);
-    der_cn(&t, "BlueKey PIV Attestation");
+    der_cn(&t, "SteadKey PIV Attestation");
     static const uint8_t validity[] = {
         0x17, 13, '2','0','0','1','0','1','0','0','0','0','0','0','Z',
         0x18, 15, '2','0','9','9','1','2','3','1','2','3','5','9','5','9','Z',
     };
     der_tlv(&t, 0x30, validity, sizeof(validity));
     if (self_signed) {
-        der_cn(&t, "BlueKey PIV Attestation");
+        der_cn(&t, "SteadKey PIV Attestation");
     } else {
         static const char hex[] = "0123456789ABCDEF";
-        char subj[] = "BlueKey PIV Slot XX";
-        subj[17] = hex[target_slot >> 4];
-        subj[18] = hex[target_slot & 15];
+        char subj[] = "SteadKey PIV Slot XX";
+        subj[18] = hex[target_slot >> 4];
+        subj[19] = hex[target_slot & 15];
         der_cn(&t, subj);
     }
     der_spki(&t, target_alg, target_pub, target_pub_len);
@@ -156,7 +156,7 @@ bluekey_result piv_certificate_encode(uint8_t signer_alg, piv_certificate_sign s
     } else {
         uint8_t exts[128], exts_seq[140];
         der_buf e = {exts, 0, sizeof(exts), false}, es = {exts_seq, 0, sizeof(exts_seq), false};
-        static const uint8_t fw[3] = {BLUEKEY_CARD_VERSION_BYTES};
+        static const uint8_t fw[3] = {STEADKEY_CARD_VERSION_BYTES};
         der_ext(&e, 3, fw, sizeof(fw));
         uint8_t ser_der[8];
         der_buf sd = {ser_der, 0, sizeof(ser_der), false};
@@ -164,26 +164,26 @@ bluekey_result piv_certificate_encode(uint8_t signer_alg, piv_certificate_sign s
         der_ext(&e, 7, sd.buf, sd.len);
         const uint8_t pol[2] = {pin_pol, touch_pol};
         der_ext(&e, 8, pol, sizeof(pol));
-        const uint8_t ff[1] = {BLUEKEY_CARD_FORM_FACTOR};
+        const uint8_t ff[1] = {STEADKEY_CARD_FORM_FACTOR};
         der_ext(&e, 9, ff, sizeof(ff));
         der_tlv(&es, 0x30, e.buf, e.len);
-        if (e.bad || sd.bad || es.bad) return BLUEKEY_ERR_BUFFER_TOO_SMALL;
+        if (e.bad || sd.bad || es.bad) return STEADKEY_ERR_BUFFER_TOO_SMALL;
         der_tlv(&t, 0xa3, es.buf, es.len);
     }
-    if (t.bad) return BLUEKEY_ERR_BUFFER_TOO_SMALL;
+    if (t.bad) return STEADKEY_ERR_BUFFER_TOO_SMALL;
     der_buf tb = {tbs, 0, sizeof(tbs), false};
     der_tlv(&tb, 0x30, t.buf, t.len);
-    if (tb.bad) return BLUEKEY_ERR_BUFFER_TOO_SMALL;
+    if (tb.bad) return STEADKEY_ERR_BUFFER_TOO_SMALL;
 
     uint8_t raw[512], sig_bytes[513];
-    const bluekey_result rc = sign(context, tb.buf, tb.len, raw);
-    if (rc != BLUEKEY_OK) return rc;
+    const steadkey_result rc = sign(context, tb.buf, tb.len, raw);
+    if (rc != STEADKEY_OK) return rc;
     size_t sig_len;
     if (rsa || ed) {
         sig_len = rsa ? rsa : 64;
         memcpy(sig_bytes + 1, raw, sig_len);
     } else {
-        sig_len = bluekey_ecdsa_encode_der(sig_bytes + 1, raw, signer_alg == BLUEKEY_PIV_P384 ? 48 : 32);
+        sig_len = steadkey_ecdsa_encode_der(sig_bytes + 1, raw, signer_alg == STEADKEY_PIV_P384 ? 48 : 32);
     }
     sig_bytes[0] = 0;
 
@@ -192,15 +192,15 @@ bluekey_result piv_certificate_encode(uint8_t signer_alg, piv_certificate_sign s
     der_put_bytes(&ci, tb.buf, tb.len);
     der_tlv(&ci, 0x30, sig_oid, oid_len);
     der_tlv(&ci, 0x03, sig_bytes, sig_len + 1);
-    if (ci.bad) return BLUEKEY_ERR_BUFFER_TOO_SMALL;
+    if (ci.bad) return STEADKEY_ERR_BUFFER_TOO_SMALL;
     der_buf final_out = {out, 0, capacity, false};
     der_tlv(&final_out, 0x30, ci.buf, ci.len);
-    if (final_out.bad) return BLUEKEY_ERR_BUFFER_TOO_SMALL;
+    if (final_out.bad) return STEADKEY_ERR_BUFFER_TOO_SMALL;
     *out_len = final_out.len;
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
-bluekey_result piv_certificate_object(const uint8_t *der, size_t length,
+steadkey_result piv_certificate_object(const uint8_t *der, size_t length,
     uint8_t *out, size_t capacity, size_t *written)
 {
     uint8_t contents[528];
@@ -209,9 +209,9 @@ bluekey_result piv_certificate_object(const uint8_t *der, size_t length,
     der_tlv(&inner, 0x70, der, length);
     der_tlv(&inner, 0x71, &zero, 1);
     der_tlv(&inner, 0xfe, NULL, 0);
-    if (inner.bad) return BLUEKEY_ERR_BUFFER_TOO_SMALL;
+    if (inner.bad) return STEADKEY_ERR_BUFFER_TOO_SMALL;
     der_tlv(&wrap, 0x53, inner.buf, inner.len);
-    if (wrap.bad) return BLUEKEY_ERR_BUFFER_TOO_SMALL;
+    if (wrap.bad) return STEADKEY_ERR_BUFFER_TOO_SMALL;
     *written = wrap.len;
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }

@@ -1,5 +1,5 @@
 #include "protocol/ble_frames.h"
-#include "protocol/bluekey_status.h"
+#include "protocol/steadkey_status.h"
 #include "protocol/usb_ctaphid_link.h"
 #include "transport/ble.h"
 #include "transport/usb.h"
@@ -22,52 +22,52 @@ bool ble_platform_link_live(uint16_t conn, uint32_t generation, bool fido, bool 
     assert(conn == 0 && generation == 1 && fido == allow_cancelled);
     return true;
 }
-int bluekey_ble_notify(uint16_t conn, uint16_t attr, const void *p, size_t n)
+int steadkey_ble_notify(uint16_t conn, uint16_t attr, const void *p, size_t n)
 {
     assert(!conn && attr && p && n);
-    return ++attempts <= busy ? BLUEKEY_BLE_TX_BUSY : BLUEKEY_BLE_TX_OK;
+    return ++attempts <= busy ? STEADKEY_BLE_TX_BUSY : STEADKEY_BLE_TX_OK;
 }
 
 static void ble(void)
 {
-    bluekey_ble_rx rx = {0};
+    steadkey_ble_rx rx = {0};
     const uint8_t first[] = {0x83, 0, 2, 1}, last[] = {0, 2};
-    assert(!bluekey_ble_receive_fido(&rx, first, sizeof(first), false, 1));
-    assert(bluekey_ble_receive_fido(&rx, last, sizeof(last), false, 3000001) ==
-           BLUEKEY_FIDO_TRANSPORT_ERR_MESSAGE_TIMEOUT);
-    assert(!rx.incoming[0] && !bluekey_ble_message_ready(&rx));
+    assert(!steadkey_ble_receive_fido(&rx, first, sizeof(first), false, 1));
+    assert(steadkey_ble_receive_fido(&rx, last, sizeof(last), false, 3000001) ==
+           STEADKEY_FIDO_TRANSPORT_ERR_MESSAGE_TIMEOUT);
+    assert(!rx.incoming[0] && !steadkey_ble_message_ready(&rx));
     uint8_t private_part[] = {1,0,0,0,1,0,2,0,0,1};
-    assert(bluekey_ble_receive_private(&rx, private_part, sizeof(private_part), false, 1) == BLUEKEY_OK);
+    assert(steadkey_ble_receive_private(&rx, private_part, sizeof(private_part), false, 1) == STEADKEY_OK);
     private_part[8] = 1;
-    assert(bluekey_ble_receive_private(&rx, private_part, sizeof(private_part), false, 3000001) ==
-           BLUEKEY_ERR_BLE_PRIVATE_FRAME_INVALID);
-    uint8_t frame[BLUEKEY_BLE_PRIVATE_VALUE_LIMIT];
-    bluekey_ble_tx tx = {0};
-    assert(bluekey_ble_next_frame(&tx, 23, 0x81, 3, 0, NULL, 0, frame) == 3);
-    assert(!bluekey_ble_receive_fido(&rx, frame, 3, false, 1));
-    assert(bluekey_ble_message_ready(&rx) && bluekey_ble_message_is_ping(&rx));
-    bluekey_ble_invalidate_rx(&rx, true);
+    assert(steadkey_ble_receive_private(&rx, private_part, sizeof(private_part), false, 3000001) ==
+           STEADKEY_ERR_BLE_PRIVATE_FRAME_INVALID);
+    uint8_t frame[STEADKEY_BLE_PRIVATE_VALUE_LIMIT];
+    steadkey_ble_tx tx = {0};
+    assert(steadkey_ble_next_frame(&tx, 23, 0x81, 3, 0, NULL, 0, frame) == 3);
+    assert(!steadkey_ble_receive_fido(&rx, frame, 3, false, 1));
+    assert(steadkey_ble_message_ready(&rx) && steadkey_ble_message_is_ping(&rx));
+    steadkey_ble_invalidate_rx(&rx, true);
     assert(rx.cancelled);
-    bluekey_ble_invalidate_rx(&rx, false);
-    assert(!bluekey_ble_message_ready(&rx));
+    steadkey_ble_invalidate_rx(&rx, false);
+    assert(!steadkey_ble_message_ready(&rx));
     uint8_t record[CTAP_LIMIT];
     for (size_t i = 0; i < sizeof(record); ++i) record[i] = (uint8_t)i;
-    tx = (bluekey_ble_tx){0};
+    tx = (steadkey_ble_tx){0};
     while (tx.offset < sizeof(record)) {
-        size_t n = bluekey_private_next_frame(&tx, 1, 42, record, sizeof(record), frame, 63);
+        size_t n = steadkey_private_next_frame(&tx, 1, 42, record, sizeof(record), frame, 63);
         assert(n > 9 && n <= 63);
-        assert(bluekey_ble_receive_private(&rx, frame, n, false, 1) == BLUEKEY_OK);
+        assert(steadkey_ble_receive_private(&rx, frame, n, false, 1) == STEADKEY_OK);
     }
-    assert(bluekey_ble_message_ready(&rx) && rx.request_id == 42 &&
+    assert(steadkey_ble_message_ready(&rx) && rx.request_id == 42 &&
            !memcmp(record, rx.incoming, sizeof(record)));
-    bluekey_ble_clear_request(&rx);
+    steadkey_ble_clear_request(&rx);
     busy = 6;
-    assert(!bluekey_ble_send_frame(0, 1, false, frame, 3, false, NULL));
+    assert(!steadkey_ble_send_frame(0, 1, false, frame, 3, false, NULL));
     assert(attempts == 1 && !now);
-    assert(bluekey_ble_send_frame(0, 1, true, frame, 3, true, NULL));
+    assert(steadkey_ble_send_frame(0, 1, true, frame, 3, true, NULL));
     assert(attempts == 7 && now == 100000);
     busy = 1000;
-    assert(!bluekey_ble_send_frame(0, 1, true, frame, 3, true, NULL));
+    assert(!steadkey_ble_send_frame(0, 1, true, frame, 3, true, NULL));
     assert(now >= 350000 && now <= 370000);
 }
 
@@ -82,7 +82,7 @@ bool usb_hid_send(uint8_t iface, uint8_t id, const uint8_t *p, uint16_t n, int64
     assert(!iface && !id && n == 64 && timeout > 0);
     if (testing_web) return web_test_report(p);
     assert(p[4] == USB_HID_ERROR);
-    assert(p[7] == BLUEKEY_FIDO_TRANSPORT_ERR_MESSAGE_TIMEOUT);
+    assert(p[7] == STEADKEY_FIDO_TRANSPORT_ERR_MESSAGE_TIMEOUT);
     errors++;
     return true;
 }

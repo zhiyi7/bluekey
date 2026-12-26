@@ -6,10 +6,10 @@
 enum { OATH_APP_ID_BYTES = 8 };
 typedef struct { uint8_t bytes[OATH_APP_ID_BYTES]; } oath_application_id;
 
-bluekey_result oath_id_find_unique(oath_application_id *out);
-bluekey_result oath_id_upsert(const oath_application_id *id);
+steadkey_result oath_id_find_unique(oath_application_id *out);
+steadkey_result oath_id_upsert(const oath_application_id *id);
 
-bluekey_result oath_id_delete(void);
+steadkey_result oath_id_delete(void);
 
 typedef struct {
     uint8_t area, has_password, access_key[OATH_AUTH_KEY_BYTES];
@@ -22,9 +22,9 @@ typedef struct {
     oath_check_record next;
 } oath_change_record;
 
-bluekey_result oath_check_find_unique(oath_check_record *out);
-bluekey_result oath_check_upsert(const oath_check_record *data);
-bluekey_result oath_check_delete(void);
-bluekey_result oath_change_find_unique(bool next, oath_change_record *out);
-bluekey_result oath_change_create(bool next, const oath_change_record *data);
-bluekey_result oath_change_delete(bool next);
+steadkey_result oath_check_find_unique(oath_check_record *out);
+steadkey_result oath_check_upsert(const oath_check_record *data);
+steadkey_result oath_check_delete(void);
+steadkey_result oath_change_find_unique(bool next, oath_change_record *out);
+steadkey_result oath_change_create(bool next, const oath_change_record *data);
+steadkey_result oath_change_delete(bool next);

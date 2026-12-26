@@ -1,10 +1,10 @@
-config BLUEKEY_TRANSPORT_BLE
-    bool "Enable BLE transport (standard FIDO BLE and BlueKey management)"
+config STEADKEY_TRANSPORT_BLE
+    bool "Enable BLE transport (standard FIDO BLE and SteadKey management)"
     default y
     help
         Enable NimBLE FIDO2 over BLE, Web Bluetooth management and macOS relay.
 
-config BLUEKEY_TRANSPORT_USB
+config STEADKEY_TRANSPORT_USB
     bool "Enable native USB transport on ESP32-S3"
     depends on IDF_TARGET_ESP32S3
     default y
@@ -12,20 +12,20 @@ config BLUEKEY_TRANSPORT_USB
         Enable the S3 USB OTG device transport. Use BLE and USB together by
         default, or disable one transport for an explicitly single-use build.
 
-config BLUEKEY_OBSERVABILITY
+config STEADKEY_OBSERVABILITY
     bool "Emit additional timing observations"
     default n
 
-config BLUEKEY_BLE_REGRESSION
+config STEADKEY_BLE_REGRESSION
     bool "Use a separate Bluetooth identity on a regression board"
     default n
     help
         Use a distinct BLE name and address to keep test host bonds separate.
         The GPIO, pairing, management and FIDO behavior are unchanged.
 
-config BLUEKEY_RESET_KEEP_BONDS_FIXTURE
+config STEADKEY_RESET_KEEP_BONDS_FIXTURE
     bool "Keep existing Bluetooth bonds in the device reset acceptance fixture"
-    depends on BLUEKEY_OBSERVABILITY
+    depends on STEADKEY_OBSERVABILITY
     default n
     help
         Only for the reset acceptance image. Preserve the existing BLE

@@ -36,14 +36,14 @@ static bool valid_pin_state(const pgp_storage_state *state)
 
 static openpgp_outcome save(const pgp_storage_state *state)
 {
-    if (pgp_state_upsert(state) == BLUEKEY_OK) return OPENPGP_OK;
+    if (pgp_state_upsert(state) == STEADKEY_OK) return OPENPGP_OK;
     return OPENPGP_STORAGE_FAILURE;
 }
 
-bluekey_result bluekey_openpgp_clear_records(void)
+steadkey_result steadkey_openpgp_clear_records(void)
 {
-    const bluekey_result rc = pgp_state_delete();
-    return rc == BLUEKEY_ERR_OPENPGP_STATE_NOT_FOUND ? BLUEKEY_OK : rc;
+    const steadkey_result rc = pgp_state_delete();
+    return rc == STEADKEY_ERR_OPENPGP_STATE_NOT_FOUND ? STEADKEY_OK : rc;
 }
 
 static openpgp_outcome retry(pgp_storage_state *state, uint8_t *remaining, openpgp_response *out)
@@ -306,7 +306,7 @@ static openpgp_outcome public_key(pgp_storage_state *state, openpgp_role role, b
     if (rsa) {
         if (capacity < rsa + 9) return OPENPGP_BAD_LENGTH;
         if (!generate && !slot->origin) return OPENPGP_NOT_FOUND;
-        if (generate && bluekey_rsa_generate(rsa, slot->scalar))
+        if (generate && steadkey_rsa_generate(rsa, slot->scalar))
             return OPENPGP_STORAGE_FAILURE;
         memcpy(out->data.key, slot->scalar, rsa);
         out->key_length = rsa;
@@ -318,42 +318,42 @@ static openpgp_outcome public_key(pgp_storage_state *state, openpgp_role role, b
     if (capacity < out->key_length + (width == 66 ? 2 : 0)) return OPENPGP_BAD_LENGTH;
     if (width > 32) {
         if (!generate && !slot->origin) return OPENPGP_NOT_FOUND;
-        if (bluekey_nist_public(width, generate ? NULL : slot->scalar,
+        if (steadkey_nist_public(width, generate ? NULL : slot->scalar,
                                 generate ? slot->scalar : NULL, out->data.key))
             return OPENPGP_STORAGE_FAILURE;
         return generate ? replace_key(state, role, slot, PGP_KEY_GENERATED) : OPENPGP_OK;
     }
     if (generate) {
-        bluekey_result rc;
+        steadkey_result rc;
         if (slot->algorithm == PGP_ALG_ED25519) {
-            rc = bluekey_ed25519_generate(slot->scalar, out->data.key);
+            rc = steadkey_ed25519_generate(slot->scalar, out->data.key);
             out->key_length = 32;
         } else if (slot->algorithm == PGP_ALG_X25519) {
-            rc = bluekey_x25519_generate(slot->scalar, out->data.key);
+            rc = steadkey_x25519_generate(slot->scalar, out->data.key);
             out->key_length = 32;
         } else {
-            rc = bluekey_p256_generate(slot->scalar, out->data.key);
+            rc = steadkey_p256_generate(slot->scalar, out->data.key);
             out->key_length = 65;
         }
-        if (rc != BLUEKEY_OK) return OPENPGP_STORAGE_FAILURE;
+        if (rc != STEADKEY_OK) return OPENPGP_STORAGE_FAILURE;
         return replace_key(state, role, slot, PGP_KEY_GENERATED);
     }
     if (!slot->origin) return OPENPGP_NOT_FOUND;
     if (slot->algorithm == PGP_ALG_ED25519) {
         out->key_length = 32;
-        return bluekey_ed25519_public_key(slot->scalar, out->data.key) == BLUEKEY_OK ?
+        return steadkey_ed25519_public_key(slot->scalar, out->data.key) == STEADKEY_OK ?
             OPENPGP_OK : OPENPGP_STORAGE_FAILURE;
     }
     if (slot->algorithm == PGP_ALG_X25519) {
         out->key_length = 32;
-        return bluekey_x25519_public_key(slot->scalar, out->data.key) == BLUEKEY_OK ?
+        return steadkey_x25519_public_key(slot->scalar, out->data.key) == STEADKEY_OK ?
             OPENPGP_OK : OPENPGP_STORAGE_FAILURE;
     }
     out->key_length = 65;
-    bluekey_p256_key key = {0};
-    const bool okay = !bluekey_p256_key_import(&key, role == OPENPGP_DECRYPTION ? BK_P256_DERIVE : BK_P256_SIGN_HASH,
-        slot->scalar, 32) && !bluekey_p256_key_public(&key, out->data.key);
-    bluekey_p256_key_clear(&key);
+    steadkey_p256_key key = {0};
+    const bool okay = !steadkey_p256_key_import(&key, role == OPENPGP_DECRYPTION ? BK_P256_DERIVE : BK_P256_SIGN_HASH,
+        slot->scalar, 32) && !steadkey_p256_key_public(&key, out->data.key);
+    steadkey_p256_key_clear(&key);
     return okay ? OPENPGP_OK : OPENPGP_STORAGE_FAILURE;
 }
 
@@ -364,7 +364,7 @@ static openpgp_outcome import_key(pgp_storage_state *state, const openpgp_reques
     if (!slot) return OPENPGP_BAD_DATA;
     const size_t rsa = pgp_rsa_bytes(slot->algorithm);
     if (rsa) {
-        if (request->length != rsa || bluekey_rsa_import(rsa, request->value, request->length, slot->scalar))
+        if (request->length != rsa || steadkey_rsa_import(rsa, request->value, request->length, slot->scalar))
             return OPENPGP_BAD_DATA;
     } else if (slot->algorithm == PGP_ALG_ED25519) {
         if (request->length != 32) return OPENPGP_BAD_DATA;
@@ -380,12 +380,12 @@ static openpgp_outcome import_key(pgp_storage_state *state, const openpgp_reques
         memcpy(scalar + width - request->length, request->value, request->length);
         bool valid;
         if (width > 32) {
-            valid = !bluekey_nist_public(width, scalar, NULL, NULL);
+            valid = !steadkey_nist_public(width, scalar, NULL, NULL);
         } else {
-            bluekey_p256_key test = {0};
-            valid = !bluekey_p256_key_import(&test,
+            steadkey_p256_key test = {0};
+            valid = !steadkey_p256_key_import(&test,
                 request->role == OPENPGP_DECRYPTION ? BK_P256_DERIVE : BK_P256_SIGN_HASH, scalar, width);
-            bluekey_p256_key_clear(&test);
+            steadkey_p256_key_clear(&test);
         }
         if (!valid) {
             mbedtls_platform_zeroize(scalar, sizeof(scalar));
@@ -425,25 +425,25 @@ static openpgp_outcome private_operation(pgp_storage_state *state, const openpgp
     out->key_length = result_size;
     if (rsa) {
         out->key_length = rsa;
-        okay = !bluekey_rsa_use(agreement ? BK_RSA_DECRYPT : BK_RSA_SIGN, rsa, slot->scalar,
+        okay = !steadkey_rsa_use(agreement ? BK_RSA_DECRYPT : BK_RSA_SIGN, rsa, slot->scalar,
             request->value, request->length, agreement ? out->data.agreement : out->data.signature, &out->key_length);
     } else if (slot->algorithm == PGP_ALG_X25519) {
-        okay = bluekey_x25519_agree(slot->scalar, request->value, out->data.agreement) == BLUEKEY_OK;
+        okay = steadkey_x25519_agree(slot->scalar, request->value, out->data.agreement) == STEADKEY_OK;
     } else if (slot->algorithm == PGP_ALG_ED25519) {
-        okay = bluekey_ed25519_sign(slot->scalar, request->value, request->length, out->data.signature) == BLUEKEY_OK;
+        okay = steadkey_ed25519_sign(slot->scalar, request->value, request->length, out->data.signature) == STEADKEY_OK;
     } else if (width > 32) {
-        okay = !bluekey_nist_use(width, slot->scalar, agreement, request->value, request->length,
+        okay = !steadkey_nist_use(width, slot->scalar, agreement, request->value, request->length,
                                  agreement ? out->data.agreement : out->data.signature);
     } else {
-        bluekey_p256_key key = {0};
-        if (bluekey_p256_key_import(&key, agreement ? BK_P256_DERIVE : BK_P256_SIGN_HASH,
+        steadkey_p256_key key = {0};
+        if (steadkey_p256_key_import(&key, agreement ? BK_P256_DERIVE : BK_P256_SIGN_HASH,
                                     slot->scalar, 32)) {
-            bluekey_p256_key_clear(&key);
+            steadkey_p256_key_clear(&key);
             return OPENPGP_NOT_FOUND;
         }
-        okay = agreement ? !bluekey_p256_key_agree(&key, request->value, out->data.agreement) :
-                           !bluekey_p256_key_sign_hash(&key, request->value, out->data.signature);
-        bluekey_p256_key_clear(&key);
+        okay = agreement ? !steadkey_p256_key_agree(&key, request->value, out->data.agreement) :
+                           !steadkey_p256_key_sign_hash(&key, request->value, out->data.signature);
+        steadkey_p256_key_clear(&key);
     }
     if (!okay) return agreement ? OPENPGP_BAD_DATA : OPENPGP_STORAGE_FAILURE;
     if (sign && !state->pw1_valid_once) session_effect(out, OPENPGP_SESSION_REVOKE_PIN, OPENPGP_PIN_SIGN);
@@ -461,7 +461,7 @@ static openpgp_outcome run(pgp_storage_state *state, const openpgp_request *requ
         if (request->operation == OPENPGP_SELECT) return OPENPGP_TERMINATED;
         if (request->operation != OPENPGP_ACTIVATE) return OPENPGP_WRONG_STATE;
         out->session_action = OPENPGP_SESSION_RESET;
-        return bluekey_openpgp_clear_records() == BLUEKEY_OK ? OPENPGP_OK : OPENPGP_STORAGE_FAILURE;
+        return steadkey_openpgp_clear_records() == STEADKEY_OK ? OPENPGP_OK : OPENPGP_STORAGE_FAILURE;
     }
     switch (request->operation) {
     case OPENPGP_SELECT: out->session_action = OPENPGP_SESSION_RESET; return OPENPGP_OK;
@@ -491,17 +491,17 @@ static openpgp_outcome run(pgp_storage_state *state, const openpgp_request *requ
     }
 }
 
-openpgp_outcome bluekey_openpgp_execute(const openpgp_request *request, openpgp_grant_snapshot grants, openpgp_response *out)
+openpgp_outcome steadkey_openpgp_execute(const openpgp_request *request, openpgp_grant_snapshot grants, openpgp_response *out)
 {
     if (!out) return OPENPGP_BAD_DATA;
     *out = (openpgp_response){0};
     if (!request || (request->length && !request->value)) return OPENPGP_BAD_DATA;
     pgp_storage_state *state = calloc(1, sizeof(*state));
     if (!state) { out->session_action = OPENPGP_SESSION_RESET; return OPENPGP_STORAGE_FAILURE; }
-    const bluekey_result rc = pgp_state_find_unique(state);
-    if (rc == BLUEKEY_ERR_OPENPGP_STATE_NOT_FOUND) defaults(state);
+    const steadkey_result rc = pgp_state_find_unique(state);
+    if (rc == STEADKEY_ERR_OPENPGP_STATE_NOT_FOUND) defaults(state);
     openpgp_outcome status = OPENPGP_STORAGE_FAILURE;
-    if ((rc == BLUEKEY_OK || rc == BLUEKEY_ERR_OPENPGP_STATE_NOT_FOUND) && valid_pin_state(state))
+    if ((rc == STEADKEY_OK || rc == STEADKEY_ERR_OPENPGP_STATE_NOT_FOUND) && valid_pin_state(state))
         status = run(state, request, grants, out);
     if (status == OPENPGP_STORAGE_FAILURE) out->session_action = OPENPGP_SESSION_RESET;
     if (status != OPENPGP_OK) mbedtls_platform_zeroize(&out->data, sizeof(out->data));

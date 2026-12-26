@@ -1,4 +1,4 @@
-#include "protocol/bluekey_status.h"
+#include "protocol/steadkey_status.h"
 #include "ctap_wire.h"
 
 #include <string.h>
@@ -37,16 +37,16 @@ uint8_t ctap_wire_decode_mac_catalog(cbor_item args, size_t rp_max, uint16_t cap
 {
     const cbor_item rp = cbor_key(args, 1), start = cbor_key(args, 2), proof = cbor_key(args, 3);
     const cbor_item revision = cbor_key(args, 4);
-    if (!start.data || !proof.data || !revision.data) return BLUEKEY_CTAP_STATUS_MISSING_PARAMETER;
+    if (!start.data || !proof.data || !revision.data) return STEADKEY_CTAP_STATUS_MISSING_PARAMETER;
     if ((rp.data && (rp.type != 3 || !rp.length || rp.length > rp_max)) ||
         start.type != 0 || start.value > capacity ||
-        revision.type != 0 || revision.value > UINT32_MAX) return BLUEKEY_CTAP_STATUS_UNEXPECTED_TYPE;
+        revision.type != 0 || revision.value > UINT32_MAX) return STEADKEY_CTAP_STATUS_UNEXPECTED_TYPE;
     *out = (ctap_wire_mac_catalog_request){
         .rp = rp.data, .rp_length = rp.length, .start = (uint16_t)start.value,
         .revision = (uint32_t)revision.value,
         .proof = proof.type == 2 ? proof.data : NULL, .proof_length = proof.length,
     };
-    return BLUEKEY_CTAP_STATUS_OK;
+    return STEADKEY_CTAP_STATUS_OK;
 }
 
 void ctap_wire_cose_key(cbor_writer *writer, int algorithm, const uint8_t *public_key)
@@ -229,17 +229,17 @@ uint8_t ctap_wire_decode_make_credential(cbor_item args, size_t rp_max, size_t b
     cbor_item user_entity = cbor_key(args, 3), user = cbor_field(user_entity, "id");
     cbor_item name = cbor_field(user_entity, "name"), algorithms = cbor_key(args, 4);
     cbor_item exclude = cbor_key(args, 5), extensions = cbor_key(args, 6), options = cbor_key(args, 7);
-    if (!hash.data || !rp.data || !user.data || !algorithms.data) return BLUEKEY_CTAP_STATUS_MISSING_PARAMETER;
+    if (!hash.data || !rp.data || !user.data || !algorithms.data) return STEADKEY_CTAP_STATUS_MISSING_PARAMETER;
     if (!cbor_bytes_of(hash, 32) || rp.type != 3 || !rp.length || rp.length > rp_max ||
         user.type != 2 || !user.length || user.length > 64 ||
         algorithms.type != 4 || (exclude.data && exclude.type != 4) ||
-        (extensions.data && extensions.type != 5) || (options.data && options.type != 5)) return BLUEKEY_CTAP_STATUS_UNEXPECTED_TYPE;
+        (extensions.data && extensions.type != 5) || (options.data && options.type != 5)) return STEADKEY_CTAP_STATUS_UNEXPECTED_TYPE;
     const int algorithm = ctap_wire_select_algorithm(algorithms);
-    if (!algorithm) return BLUEKEY_CTAP_STATUS_UNSUPPORTED_ALGORITHM;
+    if (!algorithm) return STEADKEY_CTAP_STATUS_UNSUPPORTED_ALGORITHM;
     cbor_item up = cbor_field(options, "up");
-    if (up.data) return BLUEKEY_CTAP_STATUS_INVALID_OPTION;
+    if (up.data) return STEADKEY_CTAP_STATUS_INVALID_OPTION;
     cbor_item uv = cbor_field(options, "uv");
-    if (uv.data && cbor_flag(options, "uv")) return BLUEKEY_CTAP_STATUS_UNSUPPORTED_OPTION;
+    if (uv.data && cbor_flag(options, "uv")) return STEADKEY_CTAP_STATUS_UNSUPPORTED_OPTION;
     cbor_item protection = cbor_field(extensions, "credProtect");
     cbor_item hmac_secret = cbor_field(extensions, "hmac-secret");
     cbor_item hmac_mc = cbor_field(extensions, "hmac-secret-mc");
@@ -247,20 +247,20 @@ uint8_t ctap_wire_decode_make_credential(cbor_item args, size_t rp_max, size_t b
     cbor_item large_blob_ext = cbor_field(extensions, "largeBlobKey");
     cbor_item min_pin_ext = cbor_field(extensions, "minPinLength");
     if (protection.data && (protection.type != 0 || protection.value < 1 || protection.value > 3))
-        return BLUEKEY_CTAP_STATUS_INVALID_PARAMETER;
+        return STEADKEY_CTAP_STATUS_INVALID_PARAMETER;
     if (hmac_secret.data && (hmac_secret.type != 7 || hmac_secret.value < 20 || hmac_secret.value > 21))
-        return BLUEKEY_CTAP_STATUS_INVALID_PARAMETER;
+        return STEADKEY_CTAP_STATUS_INVALID_PARAMETER;
     if (hmac_mc.data && hmac_mc.type != 5)
-        return BLUEKEY_CTAP_STATUS_INVALID_PARAMETER;
-    if (cred_blob.data && cred_blob.type != 2) return BLUEKEY_CTAP_STATUS_INVALID_PARAMETER;
+        return STEADKEY_CTAP_STATUS_INVALID_PARAMETER;
+    if (cred_blob.data && cred_blob.type != 2) return STEADKEY_CTAP_STATUS_INVALID_PARAMETER;
     if (large_blob_ext.data && (large_blob_ext.type != 7 || large_blob_ext.value < 20 || large_blob_ext.value > 21))
-        return BLUEKEY_CTAP_STATUS_INVALID_PARAMETER;
+        return STEADKEY_CTAP_STATUS_INVALID_PARAMETER;
     if (min_pin_ext.data && (min_pin_ext.type != 7 || min_pin_ext.value < 20 || min_pin_ext.value > 21))
-        return BLUEKEY_CTAP_STATUS_INVALID_PARAMETER;
+        return STEADKEY_CTAP_STATUS_INVALID_PARAMETER;
     bool rk_enabled = cbor_flag(options, "rk");
     bool hmac_enabled = cbor_flag(extensions, "hmac-secret");
     bool large_blob_enabled = cbor_flag(extensions, "largeBlobKey");
-    if (large_blob_enabled && !rk_enabled) return BLUEKEY_CTAP_STATUS_INVALID_OPTION;
+    if (large_blob_enabled && !rk_enabled) return STEADKEY_CTAP_STATUS_INVALID_OPTION;
     bool cred_blob_ok = cred_blob.data && cred_blob.length > 0 && cred_blob.length <= blob_max;
     bool min_pin_requested = cbor_flag(extensions, "minPinLength");
     *out = (ctap_wire_make_request){
@@ -272,7 +272,7 @@ uint8_t ctap_wire_decode_make_credential(cbor_item args, size_t rp_max, size_t b
         .hmac_secret = hmac_enabled, .large_blob_key = large_blob_enabled,
         .cred_blob_ok = cred_blob_ok, .min_pin_requested = min_pin_requested,
     };
-    return BLUEKEY_CTAP_STATUS_OK;
+    return STEADKEY_CTAP_STATUS_OK;
 }
 
 void ctap_wire_write_make_response(cbor_writer *writer, const ctap_wire_make_request *request,
@@ -317,12 +317,12 @@ uint8_t ctap_wire_decode_get_assertion(cbor_item args, size_t rp_max, ctap_wire_
     bool want_large_blob_key = cbor_flag(extensions, "largeBlobKey");
     cbor_item options = cbor_key(args, 5), up = cbor_field(options, "up"), uv = cbor_field(options, "uv");
     bool touch = !up.data || cbor_flag(options, "up");
-    if (!rp.data || !hash.data) return BLUEKEY_CTAP_STATUS_MISSING_PARAMETER;
+    if (!rp.data || !hash.data) return STEADKEY_CTAP_STATUS_MISSING_PARAMETER;
     if (rp.type != 3 || !rp.length || rp.length > rp_max ||
         !cbor_bytes_of(hash, 32) || (allow.data && allow.type != 4) ||
         (extensions.data && extensions.type != 5) ||
         (options.data && options.type != 5) || (up.data && (up.type != 7 || up.value < 20 || up.value > 21)) ||
-        (uv.data && (uv.type != 7 || uv.value < 20 || uv.value > 21))) return BLUEKEY_CTAP_STATUS_UNEXPECTED_TYPE;
+        (uv.data && (uv.type != 7 || uv.value < 20 || uv.value > 21))) return STEADKEY_CTAP_STATUS_UNEXPECTED_TYPE;
     cbor_item auth = cbor_key(args, 6);
     *out = (ctap_wire_assertion_request){
         .rp = rp, .hash = hash, .allow = allow, .hmac_input = hmac_input,
@@ -330,7 +330,7 @@ uint8_t ctap_wire_decode_get_assertion(cbor_item args, size_t rp_max, ctap_wire_
         .touch = touch, .uv = cbor_flag(options, "uv"),
         .get_cred_blob = get_cred_blob, .want_large_blob_key = want_large_blob_key,
     };
-    return BLUEKEY_CTAP_STATUS_OK;
+    return STEADKEY_CTAP_STATUS_OK;
 }
 
 bool ctap_wire_assertion_extension_valid(const ctap_wire_assertion_request *request, size_t max)
@@ -368,18 +368,18 @@ void ctap_wire_write_assertion_response(cbor_writer *writer, const ctap_wire_ass
 uint8_t ctap_wire_decode_pin(cbor_item args, bool mac_resume, bool management, bool standard_pin, ctap_wire_pin_request *out)
 {
     const cbor_item version = cbor_key(args, 1), command = cbor_key(args, 2);
-    if (!version.data || !command.data) return BLUEKEY_CTAP_STATUS_MISSING_PARAMETER;
+    if (!version.data || !command.data) return STEADKEY_CTAP_STATUS_MISSING_PARAMETER;
     if ((!cbor_int_is(version, 1) && !(standard_pin && cbor_int_is(version, 2))) ||
-        command.type != 0) return BLUEKEY_CTAP_STATUS_INVALID_OPTION;
-    if (mac_resume && command.value != 5 && command.value != 6) return BLUEKEY_CTAP_STATUS_INVALID_COMMAND;
+        command.type != 0) return STEADKEY_CTAP_STATUS_INVALID_OPTION;
+    if (mac_resume && command.value != 5 && command.value != 6) return STEADKEY_CTAP_STATUS_INVALID_COMMAND;
     if (command.value < 1 || (command.value > (mac_resume ? 6 : 5) &&
-        (mac_resume || management || command.value != 9))) return BLUEKEY_CTAP_STATUS_INVALID_COMMAND;
+        (mac_resume || management || command.value != 9))) return STEADKEY_CTAP_STATUS_INVALID_COMMAND;
     const cbor_item peer = cbor_key(args, 3);
-    if (command.value >= 3 && !peer.data) return BLUEKEY_CTAP_STATUS_MISSING_PARAMETER;
+    if (command.value >= 3 && !peer.data) return STEADKEY_CTAP_STATUS_MISSING_PARAMETER;
     *out = (ctap_wire_pin_request){.protocol = (uint8_t)version.value, .command = (uint8_t)command.value,
         .peer = peer, .old_pin = cbor_key(args, 6), .new_pin = cbor_key(args, 5),
         .proof = cbor_key(args, 4), .permissions = cbor_key(args, 9), .rp = cbor_key(args, 10)};
-    return BLUEKEY_CTAP_STATUS_OK;
+    return STEADKEY_CTAP_STATUS_OK;
 }
 
 void ctap_wire_write_pin_retries(cbor_writer *writer, uint32_t retries)
@@ -403,26 +403,26 @@ void ctap_wire_write_pin_token(cbor_writer *writer, const uint8_t *encrypted, si
 uint8_t ctap_wire_decode_management(cbor_item args, ctap_wire_privileged_request *out)
 {
     const cbor_item sub = cbor_key(args, 1);
-    if (sub.type != 0 || !sub.data) return BLUEKEY_CTAP_STATUS_MISSING_PARAMETER;
-    if (sub.value < 1 || sub.value > 7) return BLUEKEY_CTAP_STATUS_INVALID_COMMAND;
+    if (sub.type != 0 || !sub.data) return STEADKEY_CTAP_STATUS_MISSING_PARAMETER;
+    if (sub.value < 1 || sub.value > 7) return STEADKEY_CTAP_STATUS_INVALID_COMMAND;
     const cbor_item params = cbor_key(args, 2);
-    if (params.data && params.type != 5) return BLUEKEY_CTAP_STATUS_UNEXPECTED_TYPE;
+    if (params.data && params.type != 5) return STEADKEY_CTAP_STATUS_UNEXPECTED_TYPE;
     const cbor_item hash = cbor_key(params, 1);
     if ((sub.value == 4 || hash.data) && !cbor_bytes_of(hash, 32))
-        return BLUEKEY_CTAP_STATUS_INVALID_PARAMETER;
+        return STEADKEY_CTAP_STATUS_INVALID_PARAMETER;
     *out = (ctap_wire_privileged_request){.command = (uint8_t)sub.value, .params = params,
         .protocol = cbor_key(args, 3), .proof = cbor_key(args, 4)};
-    return BLUEKEY_CTAP_STATUS_OK;
+    return STEADKEY_CTAP_STATUS_OK;
 }
 
 uint8_t ctap_wire_decode_config(cbor_item args, ctap_wire_privileged_request *out)
 {
     const cbor_item sub = cbor_key(args, 1), params = cbor_key(args, 2);
-    if (!sub.data || sub.type != 0 || sub.value > UINT8_MAX) return BLUEKEY_CTAP_STATUS_MISSING_PARAMETER;
-    if (params.data && params.type != 5) return BLUEKEY_CTAP_STATUS_UNEXPECTED_TYPE;
+    if (!sub.data || sub.type != 0 || sub.value > UINT8_MAX) return STEADKEY_CTAP_STATUS_MISSING_PARAMETER;
+    if (params.data && params.type != 5) return STEADKEY_CTAP_STATUS_UNEXPECTED_TYPE;
     *out = (ctap_wire_privileged_request){.command = (uint8_t)sub.value, .params = params,
         .protocol = cbor_key(args, 3), .proof = cbor_key(args, 4)};
-    return BLUEKEY_CTAP_STATUS_OK;
+    return STEADKEY_CTAP_STATUS_OK;
 }
 
 bool ctap_wire_decode_descriptor(cbor_item descriptor, cbor_item *id)
@@ -438,8 +438,8 @@ uint8_t ctap_wire_decode_user_update(cbor_item params, size_t max, cbor_item *id
     *id = cbor_field(user, "id");
     *name = cbor_field(user, "name");
     if (id->type != 2 || !id->length || id->length > max ||
-        (name->data && (name->type != 3 || name->length > max))) return BLUEKEY_CTAP_STATUS_INVALID_PARAMETER;
-    return BLUEKEY_CTAP_STATUS_OK;
+        (name->data && (name->type != 3 || name->length > max))) return STEADKEY_CTAP_STATUS_INVALID_PARAMETER;
+    return STEADKEY_CTAP_STATUS_OK;
 }
 
 void ctap_wire_write_cm_count(cbor_writer *writer, size_t resident, size_t remaining)
@@ -481,26 +481,26 @@ uint8_t ctap_wire_decode_large_blob(cbor_item args, size_t maximum, ctap_wire_bl
     const cbor_item get = cbor_key(args, 1), set = cbor_key(args, 2), offset = cbor_key(args, 3);
     const cbor_item total = cbor_key(args, 4), proof = cbor_key(args, 5), protocol = cbor_key(args, 6);
     if ((get.data != NULL) == (set.data != NULL) || !offset.data || offset.type != 0)
-        return BLUEKEY_CTAP_STATUS_INVALID_PARAMETER;
+        return STEADKEY_CTAP_STATUS_INVALID_PARAMETER;
     if (get.data) {
         if (get.type != 0 || total.data || proof.data || protocol.data)
-            return BLUEKEY_CTAP_STATUS_INVALID_PARAMETER;
+            return STEADKEY_CTAP_STATUS_INVALID_PARAMETER;
     } else if (set.type != 2 || !set.length) {
-        return BLUEKEY_CTAP_STATUS_INVALID_PARAMETER;
+        return STEADKEY_CTAP_STATUS_INVALID_PARAMETER;
     }
     /* CTAP 2.1 §6.10 reserves 64 bytes for CBOR and authentication overhead. */
     if ((get.data ? get.value : set.length) > CTAP_LIMIT - 64)
-        return BLUEKEY_CTAP_STATUS_INVALID_LENGTH;
-    if (offset.value > maximum) return BLUEKEY_CTAP_STATUS_INVALID_PARAMETER;
+        return STEADKEY_CTAP_STATUS_INVALID_LENGTH;
+    if (offset.value > maximum) return STEADKEY_CTAP_STATUS_INVALID_PARAMETER;
     if (set.data) {
         if (!offset.value && total.data && total.type == 0 && total.value > maximum)
-            return BLUEKEY_CTAP_STATUS_LARGE_BLOB_STORAGE_FULL;
+            return STEADKEY_CTAP_STATUS_LARGE_BLOB_STORAGE_FULL;
         if (offset.value ? total.data != NULL : !ctap_wire_blob_start_length(total, maximum))
-            return BLUEKEY_CTAP_STATUS_INVALID_PARAMETER;
+            return STEADKEY_CTAP_STATUS_INVALID_PARAMETER;
     }
     *out = (ctap_wire_blob_request){.offset = (uint32_t)offset.value, .get = get, .set = set,
         .total = total, .proof = proof, .protocol = protocol};
-    return BLUEKEY_CTAP_STATUS_OK;
+    return STEADKEY_CTAP_STATUS_OK;
 }
 
 bool ctap_wire_blob_start_length(cbor_item item, size_t maximum)
@@ -519,17 +519,17 @@ uint8_t ctap_wire_decode_hmac_secret(cbor_item input, ctap_wire_hmac_secret_requ
     const cbor_item peer = cbor_key(input, 1), encrypted = cbor_key(input, 2), proof = cbor_key(input, 3);
     const cbor_item version = cbor_key(input, 4);
     if (input.type != 5 || peer.type != 5 ||
-        (version.data && !cbor_int_is(version, 1) && !cbor_int_is(version, 2))) return BLUEKEY_CTAP_STATUS_INVALID_PARAMETER;
+        (version.data && !cbor_int_is(version, 1) && !cbor_int_is(version, 2))) return STEADKEY_CTAP_STATUS_INVALID_PARAMETER;
     const uint8_t protocol = version.data ? (uint8_t)version.value : 1;
     const size_t iv = protocol == 2 ? 16 : 0;
-    if (!cbor_bytes_of(proof, protocol == 2 ? 32 : 16)) return BLUEKEY_CTAP_STATUS_PIN_AUTH_INVALID;
+    if (!cbor_bytes_of(proof, protocol == 2 ? 32 : 16)) return STEADKEY_CTAP_STATUS_PIN_AUTH_INVALID;
     size_t salts;
     if (cbor_bytes_of(encrypted, 32 + iv)) salts = 32;
     else if (cbor_bytes_of(encrypted, 64 + iv)) salts = 64;
-    else return BLUEKEY_CTAP_STATUS_INVALID_LENGTH;
+    else return STEADKEY_CTAP_STATUS_INVALID_LENGTH;
     *out = (ctap_wire_hmac_secret_request){.peer = peer, .encrypted = encrypted, .proof = proof,
         .protocol = protocol, .salt_length = salts};
-    return BLUEKEY_CTAP_STATUS_OK;
+    return STEADKEY_CTAP_STATUS_OK;
 }
 
 void ctap_wire_write_hmac_secret(cbor_writer *writer, const uint8_t *encrypted, size_t length)

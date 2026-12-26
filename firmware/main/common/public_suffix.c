@@ -5,12 +5,12 @@
 
 #include "public_suffix.generated.inc"
 
-bool bluekey_dns_normalize(const char *input, size_t length,
-                                char output[BLUEKEY_DNS_MAX + 1])
+bool steadkey_dns_normalize(const char *input, size_t length,
+                                char output[STEADKEY_DNS_MAX + 1])
 {
-    if (!input || !output || !length || length > BLUEKEY_DNS_MAX + 1) return false;
+    if (!input || !output || !length || length > STEADKEY_DNS_MAX + 1) return false;
     if (input[length - 1] == '.') --length;
-    if (!length || length > BLUEKEY_DNS_MAX) return false;
+    if (!length || length > STEADKEY_DNS_MAX) return false;
     size_t label = 0;
     bool nonnumeric = false;
     for (size_t i = 0; i < length; ++i) {
@@ -57,18 +57,18 @@ static bool psl_contains(const char *key)
     return (*node & 0x80) != 0;
 }
 
-bool bluekey_registrable_domain(const char *input, size_t length,
-                                     char output[BLUEKEY_DNS_MAX + 1])
+bool steadkey_registrable_domain(const char *input, size_t length,
+                                     char output[STEADKEY_DNS_MAX + 1])
 {
-    char host[BLUEKEY_DNS_MAX + 1];
-    if (!output || !bluekey_dns_normalize(input, length, host)) return false;
+    char host[STEADKEY_DNS_MAX + 1];
+    if (!output || !steadkey_dns_normalize(input, length, host)) return false;
 
     const char *registrable = NULL;
     size_t best_suffix = 0;
     const char *previous = NULL;
     for (const char *suffix = host; ; ) {
         size_t size = strlen(suffix);
-        char rule[BLUEKEY_DNS_MAX + 3];
+        char rule[STEADKEY_DNS_MAX + 3];
         rule[0] = '!';
         memcpy(rule + 1, suffix, size + 1);
         if (psl_contains(rule)) {

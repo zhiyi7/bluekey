@@ -14,7 +14,7 @@
 static int rng(void *context, unsigned char *out, size_t n)
 {
     (void)context;
-#ifdef BLUEKEY_USB_CCID
+#ifdef STEADKEY_USB_CCID
     /* Prime searches can run for many CCID time-extension intervals. */
     platform_wait_service();
     if (platform_link_reset_pending() || !usb_ccid_card_active()) return -1;
@@ -47,22 +47,22 @@ static bool transfer(mbedtls_rsa_context *ctx, size_t bytes, const uint8_t *src,
     return pos == card_rsa_key_size(bytes);
 }
 
-bluekey_result bluekey_rsa_generate(size_t bytes, uint8_t *key)
+steadkey_result steadkey_rsa_generate(size_t bytes, uint8_t *key)
 {
-    if (!supported(bytes) || !key) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (!supported(bytes) || !key) return STEADKEY_ERR_INVALID_ARGUMENT;
     mbedtls_rsa_context ctx;
     mbedtls_rsa_init(&ctx);
     bool ok = !mbedtls_rsa_gen_key(&ctx, rng, NULL, bytes * 8, 65537) &&
         transfer(&ctx, bytes, NULL, key);
     mbedtls_rsa_free(&ctx);
     if (!ok) mbedtls_platform_zeroize(key, card_rsa_key_size(bytes));
-    return ok ? BLUEKEY_OK : BLUEKEY_ERR_CRYPTO_OPERATION_FAILED;
+    return ok ? STEADKEY_OK : STEADKEY_ERR_CRYPTO_OPERATION_FAILED;
 }
 
-bluekey_result bluekey_rsa_import(size_t bytes, const uint8_t *components, size_t length, uint8_t *key)
+steadkey_result steadkey_rsa_import(size_t bytes, const uint8_t *components, size_t length, uint8_t *key)
 {
     if (!supported(bytes) || !components || !key || (length != bytes && length != 5 * bytes / 2))
-        return BLUEKEY_ERR_INVALID_ARGUMENT;
+        return STEADKEY_ERR_INVALID_ARGUMENT;
     const size_t half = bytes / 2;
     mbedtls_rsa_context ctx;
     mbedtls_rsa_init(&ctx);
@@ -79,13 +79,13 @@ bluekey_result bluekey_rsa_import(size_t bytes, const uint8_t *components, size_
         !mbedtls_rsa_validate_params(&ctx.N, &ctx.P, &ctx.Q, &ctx.D, &ctx.E, rng, NULL);
     mbedtls_rsa_free(&ctx);
     if (!ok) mbedtls_platform_zeroize(key, card_rsa_key_size(bytes));
-    return ok ? BLUEKEY_OK : BLUEKEY_ERR_INVALID_ARGUMENT;
+    return ok ? STEADKEY_OK : STEADKEY_ERR_INVALID_ARGUMENT;
 }
 
-bluekey_result bluekey_rsa_use(bluekey_rsa_operation op, size_t bytes, const uint8_t *key,
+steadkey_result steadkey_rsa_use(steadkey_rsa_operation op, size_t bytes, const uint8_t *key,
     const uint8_t *input, size_t length, uint8_t *output, size_t *written)
 {
-    if (!supported(bytes) || !key || !output || !input) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (!supported(bytes) || !key || !output || !input) return STEADKEY_ERR_INVALID_ARGUMENT;
     mbedtls_rsa_context ctx;
     mbedtls_rsa_init(&ctx);
     bool ok = false;
@@ -114,5 +114,5 @@ bluekey_result bluekey_rsa_use(bluekey_rsa_operation op, size_t bytes, const uin
     }
     mbedtls_rsa_free(&ctx);
     if (!ok) mbedtls_platform_zeroize(output, bytes);
-    return ok ? BLUEKEY_OK : BLUEKEY_ERR_CRYPTO_OPERATION_FAILED;
+    return ok ? STEADKEY_OK : STEADKEY_ERR_CRYPTO_OPERATION_FAILED;
 }

@@ -3,7 +3,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "bluekey_errors.h"
+#include "steadkey_errors.h"
 #include "hal/button_event.h"
 
 typedef struct {
@@ -38,14 +38,14 @@ typedef struct {
  * retain an event pointer, or recursively dispatch events or process deadlines.
  * Callbacks must remain valid for their registration's lifetime.
  */
-bluekey_result button_dispatch_register(button_spec spec, button_callback callback,
+steadkey_result button_dispatch_register(button_spec spec, button_callback callback,
                                         uint32_t timeout_ms, button_end_action end,
                                         button_binding *out);
 /* Used by the route owner when an already timestamped transition is delivered late. */
-bluekey_result button_dispatch_register_at(button_spec spec, button_callback callback,
+steadkey_result button_dispatch_register_at(button_spec spec, button_callback callback,
     int64_t after_us, button_end_action end, button_binding *out);
-bluekey_result button_dispatch_finish(button_binding binding);
-bluekey_result button_dispatch_clear(button_binding binding);
+steadkey_result button_dispatch_finish(button_binding binding);
+steadkey_result button_dispatch_clear(button_binding binding);
 
 /* Platform integration drives these hooks; -1 means no pending deadline. */
 int64_t button_dispatch_next_deadline_us(void);

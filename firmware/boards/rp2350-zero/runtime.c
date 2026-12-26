@@ -24,7 +24,7 @@ void platform_random_lock_release(void) {}
 void platform_private_link_lock(void) {}
 void platform_private_link_unlock(void) {}
 
-bluekey_result platform_device_id(uint8_t id[6])
+steadkey_result platform_device_id(uint8_t id[6])
 {
     const volatile uint16_t *otp_ecc = (const volatile uint16_t *)OTP_DATA_BASE;
     bool all_zero = true, all_ff = true;
@@ -37,9 +37,9 @@ bluekey_result platform_device_id(uint8_t id[6])
     }
     if (all_zero || all_ff) {
         memset(id, 0, 6);
-        return BLUEKEY_ERR_IO_FAILURE;
+        return STEADKEY_ERR_IO_FAILURE;
     }
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
 void platform_read_device_info(platform_device_info *info)
@@ -84,7 +84,7 @@ static bool trng_sample(unsigned source, uint32_t words[6])
     return valid;
 }
 
-bluekey_result platform_hardware_entropy(uint8_t output[32])
+steadkey_result platform_hardware_entropy(uint8_t output[32])
 {
     unreset_block_wait(RESETS_RESET_TRNG_BITS);
     uint32_t first[6], next[6];
@@ -106,19 +106,19 @@ bluekey_result platform_hardware_entropy(uint8_t output[32])
     mbedtls_platform_zeroize(first, sizeof(first));
     mbedtls_platform_zeroize(next, sizeof(next));
     return accepted == 2 || board_entropy_fallback_read(output, false, 0) == ESP_OK
-        ? BLUEKEY_OK : BLUEKEY_ERR_RANDOM_GENERATION_FAILED;
+        ? STEADKEY_OK : STEADKEY_ERR_RANDOM_GENERATION_FAILED;
 }
 
-void platform_report_startup(bluekey_startup_event event, long detail)
+void platform_report_startup(steadkey_startup_event event, long detail)
 {
     (void)event;
     (void)detail;
 }
 
-void platform_report_reset_failure(uint8_t stage, bluekey_result result)
+void platform_report_reset_failure(uint8_t stage, steadkey_result result)
 { (void)stage; (void)result; }
 
-bool platform_secure_notes_supported(void) { return BLUEKEY_SECURE_NOTES; }
+bool platform_secure_notes_supported(void) { return STEADKEY_SECURE_NOTES; }
 unsigned platform_credential_capacity(void)
 {
 #ifdef CREDENTIAL_CAPACITY

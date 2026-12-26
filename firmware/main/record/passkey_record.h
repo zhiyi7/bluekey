@@ -76,33 +76,33 @@ typedef struct {
     passkey_uv_policy uv_policy;
 } passkey_readonly_summary;
 
-bluekey_result passkey_find_unique(const passkey_record_context *storage,
+steadkey_result passkey_find_unique(const passkey_record_context *storage,
     const passkey_credential_id *id, const passkey_rp_query *expected_rp, passkey_item_data *out);
 /* For a generated ID, registration_rp_hash may supply the digest already
  * computed over data->rp_id by CTAP. Explicit IDs always rehash the stored RP. */
-bluekey_result passkey_create(const passkey_record_context *storage, const passkey_credential_id *id,
+steadkey_result passkey_create(const passkey_record_context *storage, const passkey_credential_id *id,
     const passkey_item_data *data, const uint8_t registration_rp_hash[32],
     const passkey_public_key *summary_public_key, passkey_credential_id *saved_id);
 /* Re-registration alone rotates the handle within the existing storage slot. */
-bluekey_result passkey_replace(const passkey_record_context *storage, const passkey_credential_id *id,
+steadkey_result passkey_replace(const passkey_record_context *storage, const passkey_credential_id *id,
     const passkey_item_data *data, const passkey_public_key *public_key, bool publish_summary,
     passkey_credential_id *saved_id);
-bluekey_result passkey_update(const passkey_record_context *storage, const passkey_credential_id *id,
+steadkey_result passkey_update(const passkey_record_context *storage, const passkey_credential_id *id,
     const passkey_item_data *data, const passkey_public_key *summary_public_key,
     passkey_credential_id *saved_id);
 /* The explicit ID is board-owned, never an unverified ID from a wire request.
  * If absent, create with this exact ID, not a different generated ID. */
-bluekey_result passkey_upsert(const passkey_record_context *storage, const passkey_credential_id *id,
+steadkey_result passkey_upsert(const passkey_record_context *storage, const passkey_credential_id *id,
     const passkey_item_data *data, const passkey_public_key *summary_public_key,
     passkey_credential_id *saved_id);
-bluekey_result passkey_delete(const passkey_record_context *storage, const passkey_credential_id *id);
-bluekey_result passkey_find_many(const passkey_record_context *storage,
+steadkey_result passkey_delete(const passkey_record_context *storage, const passkey_credential_id *id);
+steadkey_result passkey_find_many(const passkey_record_context *storage,
     const passkey_rp_query *expected_rp, vault_item_cursor *cursor, passkey_credential_id *out);
-bluekey_result passkey_probe_item(const passkey_record_context *storage,
+steadkey_result passkey_probe_item(const passkey_record_context *storage,
     const passkey_credential_id *id, const passkey_rp_query *expected_rp, passkey_uv_policy *out_uv_policy);
-bluekey_result passkey_summary_find_unique(const passkey_record_context *storage,
+steadkey_result passkey_summary_find_unique(const passkey_record_context *storage,
     const passkey_credential_id *id, passkey_readonly_summary *out);
-bluekey_result passkey_refresh_readonly_summary(const passkey_record_context *storage,
+steadkey_result passkey_refresh_readonly_summary(const passkey_record_context *storage,
     const passkey_credential_id *id, const passkey_public_key *public_key);
 
 /* Maximum plaintext sizes of the serialized passkey records. */

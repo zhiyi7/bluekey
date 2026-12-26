@@ -4,11 +4,11 @@
 #include "common/settings_state.h"
 #include <stddef.h>
 
-static int64_t event_at[BLUEKEY_LIGHT_EVENTS];
+static int64_t event_at[STEADKEY_LIGHT_EVENTS];
 
 void board_event(uint8_t event)
 {
-    if (event < BLUEKEY_LIGHT_EVENTS) event_at[event] = platform_time_us();
+    if (event < STEADKEY_LIGHT_EVENTS) event_at[event] = platform_time_us();
 }
 
 void board_success(void)
@@ -26,7 +26,7 @@ static int64_t test_started;
 
 void board_test_light(int event)
 {
-    if (event < 0 || event >= BLUEKEY_LIGHT_EVENTS) {
+    if (event < 0 || event >= STEADKEY_LIGHT_EVENTS) {
         test_event = -1;
         return;
     }
@@ -39,7 +39,7 @@ void board_test_stop(void)
     test_event = -1;
 }
 
-static uint8_t light_mask(const bluekey_light_sequence *sequence, int64_t now, int64_t start, bool *active)
+static uint8_t light_mask(const steadkey_light_sequence *sequence, int64_t now, int64_t start, bool *active)
 {
     if (active) *active = false;
     if (!start || !sequence->count) return 0;
@@ -53,7 +53,7 @@ static uint8_t light_mask(const bluekey_light_sequence *sequence, int64_t now, i
     if (active) *active = true;
     uint64_t position = elapsed % cycle;
     for (uint8_t step = 0; step < sequence->count; step++) {
-        const bluekey_light_step *effect = &sequence->steps[step];
+        const steadkey_light_step *effect = &sequence->steps[step];
         if (position < effect->on_ms) return 1U << effect->color;
         position -= effect->on_ms;
         if (position < effect->off_ms) return 0;
@@ -96,7 +96,7 @@ static void render_lights(int64_t now)
     event_at[LIGHT_PIN_ENTRY] = event_start(event_at[LIGHT_PIN_ENTRY], now, pin_entry && !waiting);
     uint8_t mask = 0;
     if (test_event >= 0) {
-        mask = light_mask(&bluekey_config.lights[test_event], now, test_started, NULL);
+        mask = light_mask(&steadkey_config.lights[test_event], now, test_started, NULL);
     } else {
         if (board_hardware_lights_exclusive()) {
             /* One pixel cannot show two effects independently. Keep the winning
@@ -109,18 +109,18 @@ static void render_lights(int64_t now)
             for (size_t i = 0; i < sizeof(priority); ++i) {
                 const uint8_t event = priority[i];
                 bool active;
-                mask = light_mask(&bluekey_config.lights[event], now, event_at[event], &active);
+                mask = light_mask(&steadkey_config.lights[event], now, event_at[event], &active);
                 if (active) break;
             }
         } else {
-            for (uint8_t event = 0; event < BLUEKEY_LIGHT_EVENTS; event++) {
-                mask |= light_mask(&bluekey_config.lights[event], now, event_at[event], NULL);
+            for (uint8_t event = 0; event < STEADKEY_LIGHT_EVENTS; event++) {
+                mask |= light_mask(&steadkey_config.lights[event], now, event_at[event], NULL);
             }
         }
-        static const bluekey_light_sequence startup_ble_on = {1, 2, {
+        static const steadkey_light_sequence startup_ble_on = {1, 2, {
             {LIGHT_BLUE, 150, 150}, {LIGHT_BLUE, 150, 0}
         }};
-        static const bluekey_light_sequence startup_ble_off = {1, 2, {
+        static const steadkey_light_sequence startup_ble_off = {1, 2, {
             {LIGHT_WHITE, 150, 150}, {LIGHT_WHITE, 150, 0}
         }};
         bool startup_effect_active = false;
@@ -130,7 +130,7 @@ static void render_lights(int64_t now)
         else if (!mask) mask = startup_mask;
     }
     if (radio_light_started) {
-        static const bluekey_light_sequence radio_off = {1, 4, {
+        static const steadkey_light_sequence radio_off = {1, 4, {
             {LIGHT_BLUE, 1500, 500}, {LIGHT_BLUE, 300, 500}, {LIGHT_BLUE, 300, 500}, {LIGHT_BLUE, 300, 0}
         }};
         bool radio_effect_active;

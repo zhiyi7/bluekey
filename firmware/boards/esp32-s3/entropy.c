@@ -10,7 +10,7 @@
 #endif
 #include "soc/apb_saradc_reg.h"
 #include "soc/soc.h"
-#if CONFIG_BLUEKEY_TRANSPORT_BLE && CONFIG_BLUEKEY_TRANSPORT_USB
+#if CONFIG_STEADKEY_TRANSPORT_BLE && CONFIG_STEADKEY_TRANSPORT_USB
 #include "s3_radio_entropy.h"
 #endif
 
@@ -45,9 +45,9 @@ static esp_err_t hardware_entropy(uint8_t output[32])
     return ESP_ERR_INVALID_STATE;
 }
 
-bluekey_result platform_hardware_entropy(uint8_t output[32])
+steadkey_result platform_hardware_entropy(uint8_t output[32])
 {
-#if CONFIG_BLUEKEY_TRANSPORT_BLE && CONFIG_BLUEKEY_TRANSPORT_USB
+#if CONFIG_STEADKEY_TRANSPORT_BLE && CONFIG_STEADKEY_TRANSPORT_USB
     esp_err_t rc = ESP_ERR_INVALID_STATE;
     if (s3_radio_entropy_claim()) {
         rc = hardware_entropy(output);
@@ -57,5 +57,5 @@ bluekey_result platform_hardware_entropy(uint8_t output[32])
     const esp_err_t rc = hardware_entropy(output);
 #endif
     return rc == ESP_OK || board_entropy_fallback_read(output, true, esp_cpu_get_cycle_count()) == ESP_OK
-        ? BLUEKEY_OK : BLUEKEY_ERR_RANDOM_GENERATION_FAILED;
+        ? STEADKEY_OK : STEADKEY_ERR_RANDOM_GENERATION_FAILED;
 }

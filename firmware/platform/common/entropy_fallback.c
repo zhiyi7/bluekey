@@ -34,19 +34,19 @@ esp_err_t board_entropy_fallback_read(uint8_t output[32], bool have_cycles, uint
     memset(output, 0, 32);
     const uint64_t millis = (uint64_t)platform_time_us() / 1000;
     uint8_t input[CONTEXT_BYTES + 6 + COUNTER_BYTES], record[RECORD_BYTES];
-    if (platform_device_id(input + CONTEXT_BYTES) != BLUEKEY_OK) return ESP_ERR_INVALID_STATE;
+    if (platform_device_id(input + CONTEXT_BYTES) != STEADKEY_OK) return ESP_ERR_INVALID_STATE;
 
     bool committed = false;
     entropy_seed_counter seed;
-    const bluekey_result saved = entropy_seed_counter_find_unique(&seed);
-    if (saved == BLUEKEY_ERR_ENTROPY_SEED_COUNTER_NOT_FOUND) {
+    const steadkey_result saved = entropy_seed_counter_find_unique(&seed);
+    if (saved == STEADKEY_ERR_ENTROPY_SEED_COUNTER_NOT_FOUND) {
         clock_context(record, have_cycles, cycles, millis);
         memcpy(seed.initial_material, record, CONTEXT_BYTES);
         memcpy(seed.counter_be, record + CONTEXT_BYTES, COUNTER_BYTES);
     }
-    if ((saved == BLUEKEY_ERR_ENTROPY_SEED_COUNTER_NOT_FOUND || saved == BLUEKEY_OK) &&
+    if ((saved == STEADKEY_ERR_ENTROPY_SEED_COUNTER_NOT_FOUND || saved == STEADKEY_OK) &&
         advance_counter(seed.counter_be)) {
-        committed = entropy_seed_counter_upsert(&seed) == BLUEKEY_OK;
+        committed = entropy_seed_counter_upsert(&seed) == STEADKEY_OK;
         if (committed) {
             memcpy(record, seed.initial_material, CONTEXT_BYTES);
             memcpy(record + CONTEXT_BYTES, seed.counter_be, COUNTER_BYTES);
@@ -62,9 +62,9 @@ esp_err_t board_entropy_fallback_read(uint8_t output[32], bool have_cycles, uint
     }
     memcpy(input, record, CONTEXT_BYTES);
     memcpy(input + CONTEXT_BYTES + 6, record + CONTEXT_BYTES, COUNTER_BYTES);
-    const bluekey_result mac = root_service_entropy_mac(input, sizeof(input), output);
-    if (mac == BLUEKEY_OK ||
-        (mac == BLUEKEY_ERR_RANDOM_GENERATION_FAILED && bluekey_sha256(input, sizeof(input), output) == BLUEKEY_OK))
+    const steadkey_result mac = root_service_entropy_mac(input, sizeof(input), output);
+    if (mac == STEADKEY_OK ||
+        (mac == STEADKEY_ERR_RANDOM_GENERATION_FAILED && steadkey_sha256(input, sizeof(input), output) == STEADKEY_OK))
         return ESP_OK;
     mbedtls_platform_zeroize(output, 32);
     return ESP_ERR_INVALID_STATE;

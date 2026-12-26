@@ -1,4 +1,4 @@
-# BlueKey
+# SteadKey
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
@@ -13,19 +13,19 @@
 
 ## 快速体验
 
-打开 **[BlueKey 在线入口](https://bluekey-flasher.zhiyi-25c.workers.dev)**（建议使用 Chrome / Edge 等 Chromium 浏览器），可直接进入以下两个网页工具：
+打开 **[SteadKey 在线入口](https://bluekey-flasher.zhiyi-25c.workers.dev)**（建议使用 Chrome / Edge 等 Chromium 浏览器），可直接进入以下两个网页工具：
 
-- **[网页管理（蓝牙 / USB）](https://bluekey-flasher.zhiyi-25c.workers.dev/manage/)**：快速五击 `BOOT` 打开管理窗口，通过 Web Bluetooth（ESP32-S3）或 WebHID USB（`BlueKey Management`，支持 ESP32-S3 与 RP2350-Zero）连接，管理通行密钥、TOTP 验证码、登录信息、支付卡、安全笔记、快捷输入（蓝牙）、灯效、PIN 设置与加密备份（支持中英双语）。
+- **[网页管理（蓝牙 / USB）](https://bluekey-flasher.zhiyi-25c.workers.dev/manage/)**：快速五击 `BOOT` 打开管理窗口，通过 Web Bluetooth（ESP32-S3）或 WebHID USB（`SteadKey Management`，支持 ESP32-S3 与 RP2350-Zero）连接，管理通行密钥、TOTP 验证码、登录信息、支付卡、安全笔记、快捷输入（蓝牙）、灯效、PIN 设置与加密备份（支持中英双语）。
 - **[在线网页刷机工具（USB）](https://bluekey-flasher.zhiyi-25c.workers.dev/flash/)**：无需安装工具链即可在浏览器内刷入固件：
 
 1. 选择开发板与 Flash 容量：**ESP32-S3 SuperMini（4 MiB / 8 MiB）** 或 **RP2350-Zero（2 MiB / 4 MiB）**。
 2. 将开发板进入下载模式：
-   - **ESP32-S3**：按住 `BOOT` → 短按 `RESET` → 松开 `BOOT`，通过 Web Serial 选择设备。全新板或从其他固件迁入时选「**首次全分区刷写**」，已有对应 BlueKey 分区布局、只想升级固件并保留数据时选「**仅刷应用固件**」。
+   - **ESP32-S3**：按住 `BOOT` → 短按 `RESET` → 松开 `BOOT`，通过 Web Serial 选择设备。全新板或从其他固件迁入时选「**首次全分区刷写**」，已有对应 SteadKey 分区布局、只想升级固件并保留数据时选「**仅刷应用固件**」。
    - **RP2350-Zero**：按住 `BOOTSEL` 插入 USB，出现 `RP2350` 盘符后直接在网页选择盘符写入（或下载 `.uf2` 文件手动拖入）。
 3. 刷写完成后按页面提示复位或重新连接即可体验；也支持「本地导入」自编译的 `.bin` / `.uf2` 镜像文件。
 
 > **安全提醒**：在线刷机工具现提供**社区签名版**与**无签名测试版**两种公开构建：
-> - **社区签名版**：由 GitHub Actions 从本开源仓库自动编译，使用独立社区密钥对签名（公钥公开在 [`bluekey-web-flasher/keys/`](https://github.com/zhiyi7/bluekey-web-flasher/tree/main/keys)），浏览器在刷写前会校验 SHA-256。可用于核验来源与完整性，并兼容 Secure Boot / bootkey 验证；但仍需信任 CI 构建链路，且不会自动开启硬件级保护。
+> - **社区签名版**：由 GitHub Actions 从本开源仓库自动编译，使用独立社区密钥对签名（公钥公开在 [`steadkey-web-flasher/keys/`](https://github.com/zhiyi7/steadkey-web-flasher/tree/main/keys)），浏览器在刷写前会校验 SHA-256。可用于核验来源与完整性，并兼容 Secure Boot / bootkey 验证；但仍需信任 CI 构建链路，且不会自动开启硬件级保护。
 > - **无签名测试版**：仅限在未开启硬件保护的开发板上体验和测试，**不提供任何安全性或来源真实性保证**，切勿存放真实凭据。
 >
 > 工具不会烧写任何 eFuse / OTP 永久安全位，并会自动拒绝已启用 Secure Boot 或 Flash Encryption 的设备。若希望零第三方信任用于正式日用，请自行编译、签名并开启硬件级保护（见下方[快速开始](#快速开始)）。
@@ -86,7 +86,7 @@
 | 开发板 | 说明 |
 | --- | --- |
 | **优先：[NoLogo ESP32-S3 SuperMini](docs/design/platforms/esp32-s3/README.md)** | 支持触摸确认、原生 USB 与蓝牙双栈，4 MiB（默认）或 8 MiB Flash，带 GPIO0 `BOOT` 键和 GPIO48 状态灯 |
-| **备选：[Waveshare RP2350-Zero](docs/design/platforms/rp2350/bluekey-production-protection-design.md)** | 手头已有时可直接作为纯 USB 安全密钥使用，2 或 4 MiB 外置 Flash；如计划启用芯片级物理保护，优先选择 A4 步进芯片 |
+| **备选：[Waveshare RP2350-Zero](docs/design/platforms/rp2350/steadkey-production-protection-design.md)** | 手头已有时可直接作为纯 USB 安全密钥使用，2 或 4 MiB 外置 Flash；如计划启用芯片级物理保护，优先选择 A4 步进芯片 |
 
 基础使用**无需焊接**，直接用板载 `BOOT` 键即可完成确认；ESP32-S3 外接一根触摸电极（默认 GPIO7）即可获得接近 YubiKey 5C 的轻触体验。另备一根支持数据传输的 USB 线即可开始。
 
@@ -95,19 +95,19 @@
 ### 1. 编译、签名与刷入开发板
 
 1. 按[固件构建与 SDK 配置](docs/design/platforms/firmware-build.md#首次构建)准备工具链，编译并用你自己的密钥签名和验签（S3 编译需要公钥，无板测试无需密钥）。
-2. 按 [ESP32-S3 手册](docs/design/platforms/esp32-s3/README.md)或 [RP2350 手册](docs/design/platforms/rp2350/bluekey-production-protection-design.md)刷入固件并启动。**日常体验无需烧写 eFuse / OTP 永久保护位**，可随时重新刷写升级。
+2. 按 [ESP32-S3 手册](docs/design/platforms/esp32-s3/README.md)或 [RP2350 手册](docs/design/platforms/rp2350/steadkey-production-protection-design.md)刷入固件并启动。**日常体验无需烧写 eFuse / OTP 永久保护位**，可随时重新刷写升级。
 3. 在网站上注册一枚通行密钥，即可体验接近 YubiKey 5C 的一键登录流程（Windows 上还可直接通过蓝牙配对 ESP32-S3 作为 Passkey）。
 
 ### 2. 运行无板回归测试
 
 ```sh
-python3 tools/bluekey_regression.py
+python3 tools/steadkey_regression.py
 ```
 
 默认运行五组无板回归（固件分层、协议绑定、Python、Web、主机 C）。更多实机测试入口见[文档索引](docs/README.md#s3-双栈回归入口)。
 
 ---
 
-[文档索引](docs/README.md) · [分层设计](docs/design/bluekey%20layer%20design.md) · [安全说明](SECURITY.zh-CN.md) · [协作约定](AGENTS.md)
+[文档索引](docs/README.md) · [分层设计](docs/design/steadkey%20layer%20design.md) · [安全说明](SECURITY.zh-CN.md) · [协作约定](AGENTS.md)
 
-BlueKey 自有代码采用 [Apache License 2.0](LICENSE) 开源许可，第三方组件沿用各自原有许可。BlueKey 为独立开源项目，与 Yubico AB 及其他厂商无隶属关系，文中商标归各自所有者所有，仅用于说明兼容性与功能目标。项目尚未经过第三方正式安全审计，重要账户建议保留备用安全密钥或离线恢复码。
+SteadKey 自有代码采用 [Apache License 2.0](LICENSE) 开源许可，第三方组件沿用各自原有许可。SteadKey 为独立开源项目，与 Yubico AB 及其他厂商无隶属关系，文中商标归各自所有者所有，仅用于说明兼容性与功能目标。项目尚未经过第三方正式安全审计，重要账户建议保留备用安全密钥或离线恢复码。

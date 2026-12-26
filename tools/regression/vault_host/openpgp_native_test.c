@@ -8,7 +8,7 @@
 #include "protocol/ccid_dispatch.h"
 #include "protocol/usb_device.h"
 
-uint16_t bluekey_settings_usb_enabled_apps(void) { return 8; }
+uint16_t steadkey_settings_usb_enabled_apps(void) { return 8; }
 size_t usb_device_get_info(uint8_t output[USB_DEVICE_INFO_BYTES]) { (void)output; return 0; }
 uint16_t usb_device_write_config(const uint8_t *data, size_t length) { (void)data; (void)length; return 0; }
 #include "record/pgp_record.h"
@@ -21,8 +21,8 @@ uint16_t usb_device_write_config(const uint8_t *data, size_t length) { (void)dat
 #include <stdio.h>
 #include <string.h>
 
-bool bluekey_runtime_read_only(void) { return false; }
-bool bluekey_device_backup_active(int64_t now) { (void)now; return false; }
+bool steadkey_runtime_read_only(void) { return false; }
+bool steadkey_device_backup_active(int64_t now) { (void)now; return false; }
 static int64_t fake_time_us;
 int64_t platform_time_us(void) { return fake_time_us; }
 
@@ -30,107 +30,107 @@ static struct { uint8_t data[8192]; size_t length; } vault;
 static bool fail_write, fail_next_read;
 static unsigned reads, writes;
 
-bluekey_result record_prepare_root_key(bk_scope scope, const char *name, vault_item_key *key)
+steadkey_result record_prepare_root_key(bk_scope scope, const char *name, vault_item_key *key)
 {
     assert(scope == BK_SCOPE_OPENPGP && !name);
     memset(key, 0x29, sizeof(*key));
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
-bluekey_result vault_read_item(const char *path, const vault_item_key *key, uint8_t *out, size_t capacity, size_t *length)
+steadkey_result vault_read_item(const char *path, const vault_item_key *key, uint8_t *out, size_t capacity, size_t *length)
 {
     assert(!strcmp(path, "state/pgp_state") && key->bytes[0] == 0x29);
     ++reads;
-    if (fail_next_read) { fail_next_read = false; return BLUEKEY_ERR_IO_FAILURE; }
-    if (!vault.length) return BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND;
+    if (fail_next_read) { fail_next_read = false; return STEADKEY_ERR_IO_FAILURE; }
+    if (!vault.length) return STEADKEY_ERR_VAULT_ITEM_NOT_FOUND;
     *length = vault.length;
-    if (capacity < vault.length) return BLUEKEY_ERR_BUFFER_TOO_SMALL;
+    if (capacity < vault.length) return STEADKEY_ERR_BUFFER_TOO_SMALL;
     memcpy(out, vault.data, vault.length);
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
-bluekey_result vault_read_item_limited(const char *path, const vault_item_key *key,
+steadkey_result vault_read_item_limited(const char *path, const vault_item_key *key,
     uint8_t *out, size_t capacity, size_t limit, size_t *length)
 {
-    const bluekey_result rc = vault_read_item(path, key, out, capacity, length);
-    if ((rc == BLUEKEY_OK || rc == BLUEKEY_ERR_BUFFER_TOO_SMALL) && *length > limit) {
+    const steadkey_result rc = vault_read_item(path, key, out, capacity, length);
+    if ((rc == STEADKEY_OK || rc == STEADKEY_ERR_BUFFER_TOO_SMALL) && *length > limit) {
         *length = 0;
-        return BLUEKEY_ERR_RECORD_FORMAT_INVALID;
+        return STEADKEY_ERR_RECORD_FORMAT_INVALID;
     }
     return rc;
 }
 
-bluekey_result record_read_exact(const char *path, const vault_item_key *key, uint8_t *wire,
-    size_t length, bluekey_result absent)
+steadkey_result record_read_exact(const char *path, const vault_item_key *key, uint8_t *wire,
+    size_t length, steadkey_result absent)
 {
     assert(!strcmp(path, "state/pgp_state") && key->bytes[0] == 0x29);
     if (!vault.length) return absent;
     assert(length == vault.length);
     memcpy(wire, vault.data, length);
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
-bluekey_result vault_write_item(const char *path, const vault_item_key *key, const uint8_t *wire, size_t length)
+steadkey_result vault_write_item(const char *path, const vault_item_key *key, const uint8_t *wire, size_t length)
 {
     assert(!strcmp(path, "state/pgp_state") && key->bytes[0] == 0x29 && length <= sizeof(vault.data));
     ++writes;
-    if (fail_write) return BLUEKEY_ERR_IO_FAILURE;
+    if (fail_write) return STEADKEY_ERR_IO_FAILURE;
     memcpy(vault.data, wire, length);
     vault.length = length;
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
-bluekey_result vault_delete_item(const char *path)
+steadkey_result vault_delete_item(const char *path)
 {
     assert(!strcmp(path, "state/pgp_state"));
-    if (!vault.length) return BLUEKEY_ERR_VAULT_ITEM_NOT_FOUND;
+    if (!vault.length) return STEADKEY_ERR_VAULT_ITEM_NOT_FOUND;
     memset(&vault, 0, sizeof(vault));
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
 uint32_t usb_device_serial(void) { return 0x12345678; }
 
-bluekey_result bluekey_p256_generate(uint8_t scalar[32], uint8_t point[65])
+steadkey_result steadkey_p256_generate(uint8_t scalar[32], uint8_t point[65])
 {
     memset(scalar, 0x33, 32);
     memset(point, 0x44, 65);
     point[0] = 4;
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
-bluekey_result bluekey_p256_key_import(bluekey_p256_key *key, bluekey_p256_usage use,
+steadkey_result steadkey_p256_key_import(steadkey_p256_key *key, steadkey_p256_usage use,
     const uint8_t *scalar, size_t length)
 {
     assert(scalar[0] == 0x33 && length == 32);
     assert(use == BK_P256_DERIVE || use == BK_P256_SIGN_HASH);
     key->opaque = use + 1;
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
-void bluekey_p256_key_clear(bluekey_p256_key *key) { key->opaque = 0; }
+void steadkey_p256_key_clear(steadkey_p256_key *key) { key->opaque = 0; }
 
-bluekey_result bluekey_p256_key_public(const bluekey_p256_key *key, uint8_t point[65])
+steadkey_result steadkey_p256_key_public(const steadkey_p256_key *key, uint8_t point[65])
 {
     assert(key->opaque);
     memset(point, 0x44, 65);
     point[0] = 4;
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
-bluekey_result bluekey_p256_key_sign_hash(const bluekey_p256_key *key,
+steadkey_result steadkey_p256_key_sign_hash(const steadkey_p256_key *key,
     const uint8_t hash[32], uint8_t signature[64])
 {
     assert(key->opaque == BK_P256_SIGN_HASH + 1 && !hash[0]);
     memset(signature, 0x5a, 64);
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
-bluekey_result bluekey_p256_key_agree(const bluekey_p256_key *key,
+steadkey_result steadkey_p256_key_agree(const steadkey_p256_key *key,
     const uint8_t point[65], uint8_t output[32])
 {
     assert(key->opaque == BK_P256_DERIVE + 1 && point[0] == 4);
     memset(output, 0x5b, 32);
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
 static uint8_t last_x25519_scalar[32];
@@ -145,59 +145,59 @@ bool usb_card_confirm_touch(int64_t timeout, bool (*valid)(uint32_t), uint32_t e
     return touch_allow && valid(epoch);
 }
 
-bluekey_result bluekey_ed25519_generate(uint8_t seed[32], uint8_t pub[32])
+steadkey_result steadkey_ed25519_generate(uint8_t seed[32], uint8_t pub[32])
 {
     memset(seed, 0x61, 32);
     memset(pub, 0x62, 32);
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
-bluekey_result bluekey_ed25519_public_key(const uint8_t seed[32], uint8_t pub[32])
+steadkey_result steadkey_ed25519_public_key(const uint8_t seed[32], uint8_t pub[32])
 {
     memset(pub, (uint8_t)(seed[0] + 1), 32);
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
-bluekey_result bluekey_ed25519_sign(const uint8_t seed[32], const uint8_t *msg, size_t len, uint8_t sig[64])
+steadkey_result steadkey_ed25519_sign(const uint8_t seed[32], const uint8_t *msg, size_t len, uint8_t sig[64])
 {
     (void)msg; (void)len;
     memset(sig, seed[0], 64);
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
-bluekey_result bluekey_x25519_generate(uint8_t scalar[32], uint8_t pub[32])
+steadkey_result steadkey_x25519_generate(uint8_t scalar[32], uint8_t pub[32])
 {
     memset(scalar, 0x71, 32);
     memset(pub, 0x72, 32);
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
-bluekey_result bluekey_x25519_public_key(const uint8_t scalar[32], uint8_t pub[32])
+steadkey_result steadkey_x25519_public_key(const uint8_t scalar[32], uint8_t pub[32])
 {
     memcpy(last_x25519_scalar, scalar, 32);
     memset(pub, 0x72, 32);
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
-bluekey_result bluekey_x25519_agree(const uint8_t scalar[32], const uint8_t peer[32], uint8_t shared[32])
+steadkey_result steadkey_x25519_agree(const uint8_t scalar[32], const uint8_t peer[32], uint8_t shared[32])
 {
     memcpy(last_x25519_scalar, scalar, 32);
     (void)peer;
     memset(shared, 0x73, 32);
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
 static unsigned random_calls, fail_random_call;
 
-bluekey_result random_bytes(void *output, size_t length)
+steadkey_result random_bytes(void *output, size_t length)
 {
     if (!output || !length || length > RANDOM_BYTES_MAX || ++random_calls == fail_random_call)
-        return BLUEKEY_ERR_INVALID_ARGUMENT;
+        return STEADKEY_ERR_INVALID_ARGUMENT;
     memset(output, 0xaa, length);
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
-bluekey_result bluekey_aes_block(const uint8_t *key, size_t key_length,
+steadkey_result steadkey_aes_block(const uint8_t *key, size_t key_length,
     const uint8_t input[16], uint8_t output[16])
 {
     (void)key; (void)key_length; (void)input; (void)output;
     assert(!"OpenPGP must not use the PIV AES path");
-    return BLUEKEY_ERR_CRYPTO_OPERATION_FAILED;
+    return STEADKEY_ERR_CRYPTO_OPERATION_FAILED;
 }
 
 static uint8_t reply[600];
@@ -218,35 +218,35 @@ int main(int argc, char **argv)
     const uint8_t aid[] = {0xd2, 0x76, 0, 1, 0x24, 1};
     assert(usb_ccid_openpgp_matches(aid, sizeof(aid)));
     uint8_t select[] = {0, 0xa4, 4, 0, 6, 0xd2, 0x76, 0, 1, 0x24, 1};
-    assert(bluekey_ccid_dispatch_apdu(select, sizeof(select), reply, sizeof(reply)) >= 2);
+    assert(steadkey_ccid_dispatch_apdu(select, sizeof(select), reply, sizeof(reply)) >= 2);
     select[2] = 0;
-    assert(bluekey_ccid_dispatch_apdu(select, sizeof(select), reply, sizeof(reply)) == 2);
+    assert(steadkey_ccid_dispatch_apdu(select, sizeof(select), reply, sizeof(reply)) == 2);
     assert(reply[0] == 0x6a && reply[1] == 0x86);
     uint8_t extended[] = {0, 0x84, 0, 0, 0, 1, 0};
-    assert(bluekey_ccid_dispatch_apdu(extended, sizeof(extended), reply, sizeof(reply)) == 258);
+    assert(steadkey_ccid_dispatch_apdu(extended, sizeof(extended), reply, sizeof(reply)) == 258);
     assert(reply[256] == 0x90 && !reply[257]);
     extended[6] = 1;
-    assert(bluekey_ccid_dispatch_apdu(extended, sizeof(extended), reply, sizeof(reply)) == 2);
+    assert(steadkey_ccid_dispatch_apdu(extended, sizeof(extended), reply, sizeof(reply)) == 2);
     assert(reply[0] == 0x67 && !reply[1]);
     for (unsigned n = 1; n <= 256; ++n) {
         uint8_t challenge[] = {0, 0x84, 0, 0, (uint8_t)n};
         memset(reply, 0, sizeof(reply));
-        assert(bluekey_ccid_dispatch_apdu(challenge, sizeof(challenge), reply, sizeof(reply)) == n + 2);
+        assert(steadkey_ccid_dispatch_apdu(challenge, sizeof(challenge), reply, sizeof(reply)) == n + 2);
         for (unsigned i = 0; i < n; ++i) assert(reply[i] == 0xaa);
         assert(reply[n] == 0x90 && !reply[n + 1]);
     }
     fail_random_call = random_calls + 2;
     uint8_t fail_challenge[] = {0, 0x84, 0, 0, 129};
-    assert(bluekey_ccid_dispatch_apdu(fail_challenge, sizeof(fail_challenge), reply, sizeof(reply)) == 2);
+    assert(steadkey_ccid_dispatch_apdu(fail_challenge, sizeof(fail_challenge), reply, sizeof(reply)) == 2);
     assert(reply[0] == 0x6f && !reply[1] && random_calls == fail_random_call);
     fail_random_call = 0;
     uint8_t get_aid[] = {0, 0xca, 0, 0x4f, 5}, more[] = {0, 0xc0, 0, 0, 0};
-    assert(bluekey_ccid_dispatch_apdu(get_aid, 5, reply, sizeof(reply)) == 7 && reply[5] == 0x61 && reply[6] == 11);
-    assert(bluekey_ccid_dispatch_apdu(more, 5, reply, sizeof(reply)) == 13 && reply[11] == 0x90);
+    assert(steadkey_ccid_dispatch_apdu(get_aid, 5, reply, sizeof(reply)) == 7 && reply[5] == 0x61 && reply[6] == 11);
+    assert(steadkey_ccid_dispatch_apdu(more, 5, reply, sizeof(reply)) == 13 && reply[11] == 0x90);
     uint8_t first[] = {0x10, 0x20, 0, 0x83, 4, '1','2','3','4'};
     uint8_t last[] = {0, 0x20, 0, 0x83, 4, '5','6','7','8'};
-    assert(bluekey_ccid_dispatch_apdu(first, sizeof(first), reply, sizeof(reply)) == 2 && reply[0] == 0x90);
-    assert(bluekey_ccid_dispatch_apdu(last, sizeof(last), reply, sizeof(reply)) == 2 && reply[0] == 0x90);
+    assert(steadkey_ccid_dispatch_apdu(first, sizeof(first), reply, sizeof(reply)) == 2 && reply[0] == 0x90);
+    assert(steadkey_ccid_dispatch_apdu(last, sizeof(last), reply, sizeof(reply)) == 2 && reply[0] == 0x90);
     usb_ccid_openpgp_reset();
     checked(0xa4, 0, 0, NULL, 0, 0x9000);
     assert(checked(0xf1, 0, 0, NULL, 0, 0x9000) == 3 && reply[0] == 5);
@@ -266,7 +266,7 @@ int main(int argc, char **argv)
     const uint8_t ts[] = {1, 2, 3, 4};
     checked(0xda, 0, 0xce, ts, sizeof(ts), 0x9000);
     pgp_storage_state saved;
-    assert(pgp_state_find_unique(&saved) == BLUEKEY_OK && saved.signature.origin == PGP_KEY_ABSENT &&
+    assert(pgp_state_find_unique(&saved) == STEADKEY_OK && saved.signature.origin == PGP_KEY_ABSENT &&
         !memcmp(saved.signature.timestamp, ts, sizeof(ts)));
     checked(0xda, 0, 0xc4, (const uint8_t[]){0}, 1, 0x9000);
     checked(0xda, 0, 0xd3, "reset123", 8, 0x9000);
@@ -287,7 +287,7 @@ int main(int argc, char **argv)
     }
     memmove(vault.data + 182, vault.data + 188, vault.length - 188);
     vault.length -= 6;
-    assert(pgp_state_find_unique(&saved) == BLUEKEY_OK && saved.signature.origin == PGP_KEY_GENERATED &&
+    assert(pgp_state_find_unique(&saved) == STEADKEY_OK && saved.signature.origin == PGP_KEY_GENERATED &&
            saved.signature.algorithm == PGP_ALG_P256 && saved.signature.scalar[0] == 0x33 &&
            saved.signature.uif == 0 && saved.pw1_length == 6);
     checked(0x47, 0x80, 0, decrypt_reference, sizeof(decrypt_reference), 0x9000);
@@ -315,15 +315,15 @@ int main(int argc, char **argv)
     fail_write = false;
     assert(checked(0xca, 0, 0x7a, NULL, 0, 0x9000) == 7 && reply[6] == 1);
 
-    bluekey_piv_pin_result(true, true);
+    steadkey_piv_pin_result(true, true);
     checked(0xe6, 0, 0, NULL, 0, 0x6982);
     checked(0x20, 0, 0x83, "12345678", 8, 0x9000);
     checked(0xe6, 0, 0, NULL, 0, 0x9000);
     checked(0xa4, 0, 0, NULL, 0, 0x6285);
     checked(0xff, 0, 0, NULL, 0, 0x6985);
     checked(0x44, 0, 0, NULL, 0, 0x9000);
-    assert(bluekey_piv_pin_granted(true));
-    assert(!vault.length && bluekey_openpgp_clear_records() == BLUEKEY_OK);
+    assert(steadkey_piv_pin_granted(true));
+    assert(!vault.length && steadkey_openpgp_clear_records() == STEADKEY_OK);
     checked(0x20, 0, 0x81, "123456", 6, 0x9000);
     checked(0x47, 0x81, 0, sign_reference, sizeof(sign_reference), 0x6a88);
 
@@ -396,7 +396,7 @@ int main(int argc, char **argv)
     checked(0xda, 0, 0xc9, fingerprint, sizeof(fingerprint), 0x9000);
     checked(0xda, 0, 0xd0, ts, sizeof(ts), 0x9000);
     checked(0xdb, 0x3f, 0xff, imp_ed, sizeof(imp_ed), 0x9000);
-    assert(pgp_state_find_unique(&saved) == BLUEKEY_OK && saved.authentication.origin == PGP_KEY_IMPORTED &&
+    assert(pgp_state_find_unique(&saved) == STEADKEY_OK && saved.authentication.origin == PGP_KEY_IMPORTED &&
            !memcmp(saved.authentication.fingerprint, (uint8_t[20]){0}, 20) &&
            !memcmp(saved.authentication.timestamp, (uint8_t[4]){0}, 4));
     assert(checked(0x88, 0, 0, msg48, sizeof(msg48), 0x9000) == 64 && reply[0] == 0x88);
@@ -453,7 +453,7 @@ int main(int argc, char **argv)
     /* Exercise OpenPGP RSA-2048 generation (0x47 0x80), readback, and signing. */
     {
         assert(psa_crypto_init() == PSA_SUCCESS);
-        assert(!bluekey_openpgp_clear_records());
+        assert(!steadkey_openpgp_clear_records());
         usb_ccid_openpgp_reset();
         checked(0x20, 0, 0x83, "12345678", 8, 0x9000);
         const uint8_t rsa2048_attr[] = {1, 8, 0, 0, 17, 0};
@@ -464,7 +464,7 @@ int main(int argc, char **argv)
         memcpy(generated_pub, reply, sizeof(generated_pub));
         assert(checked(0x47, 0x81, 0, sign_reference, sizeof(sign_reference), 0x9000) == 270);
         assert(!memcmp(reply, generated_pub, sizeof(generated_pub)));
-        assert(pgp_state_find_unique(&saved) == BLUEKEY_OK &&
+        assert(pgp_state_find_unique(&saved) == STEADKEY_OK &&
                saved.signature.origin == PGP_KEY_GENERATED && saved.signature.algorithm == PGP_ALG_RSA2048);
         checked(0x20, 0, 0x81, "123456", 6, 0x9000);
         const uint8_t digest_info[] = {
@@ -476,7 +476,7 @@ int main(int argc, char **argv)
         assert(checked(0x2a, 0x9e, 0x9a, digest_info, sizeof(digest_info), 0x9000) == 256);
     }
     for (unsigned width = 48; width <= 66; width += 18) {
-        assert(!bluekey_openpgp_clear_records());
+        assert(!steadkey_openpgp_clear_records());
         usb_ccid_openpgp_reset();
         checked(0x20, 0, 0x83, "12345678", 8, 0x9000);
         const uint8_t attr[] = {0x13, 0x2b, 0x81, 4, 0, width == 48 ? 0x22 : 0x23};
@@ -521,13 +521,13 @@ int main(int argc, char **argv)
         if (prefix == 3) request[1] = 0x81;
         request[prefix - 1] = point + header;
         memcpy(request + prefix, pub, header);
-        assert(!bluekey_nist_public(width, one, NULL, request + prefix + header));
+        assert(!steadkey_nist_public(width, one, NULL, request + prefix + header));
         checked(0x20, 0, 0x82, "123456", 6, 0x9000);
         assert(checked(0x2a, 0x80, 0x86, request, prefix + header + point, 0x9000) == width);
         assert(!memcmp(reply, pub + header + 1, width));
     }
     if (argc == 2 && !strcmp(argv[1], "--vectors")) {
-        assert(!bluekey_openpgp_clear_records());
+        assert(!steadkey_openpgp_clear_records());
         usb_ccid_openpgp_reset();
         card_vectors(usb_ccid_openpgp_apdu);
     }

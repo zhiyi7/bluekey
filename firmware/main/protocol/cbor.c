@@ -7,7 +7,7 @@ enum { CBOR_MAX_MAP_KEYS = 32 };
 
 bool cbor_valid_utf8(const uint8_t *data, size_t length)
 {
-    return bluekey_valid_utf8(data, length);
+    return steadkey_valid_utf8(data, length);
 }
 
 static bool read_item(cbor_reader *reader, cbor_item *item, unsigned depth);

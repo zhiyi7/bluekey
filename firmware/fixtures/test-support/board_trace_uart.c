@@ -61,13 +61,13 @@ void board_trace_leave(bool owner, size_t length)
     xTaskNotifyGive(printer);
 }
 
-extern void __real_bluekey_private_receive(const bluekey_private_link *, const uint8_t *, size_t,
-                                           bluekey_private_dispatch, bluekey_private_send_record, void *);
-void __wrap_bluekey_private_receive(const bluekey_private_link *link, const uint8_t *record, size_t length,
-                                   bluekey_private_dispatch dispatch, bluekey_private_send_record send,
+extern void __real_steadkey_private_receive(const steadkey_private_link *, const uint8_t *, size_t,
+                                           steadkey_private_dispatch, steadkey_private_send_record, void *);
+void __wrap_steadkey_private_receive(const steadkey_private_link *link, const uint8_t *record, size_t length,
+                                   steadkey_private_dispatch dispatch, steadkey_private_send_record send,
                                    void *context)
 {
     bool owner = board_trace_enter("private.receive", length);
-    __real_bluekey_private_receive(link, record, length, dispatch, send, context);
+    __real_steadkey_private_receive(link, record, length, dispatch, send, context);
     board_trace_leave(owner, 0);
 }

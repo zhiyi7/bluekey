@@ -1,7 +1,7 @@
 /* Compact, constant-time, zero-heap FIPS 203 ML-KEM-768 implementation.
  * Firmware builds compile only encapsulation (plus the FIPS 203 §7.2
  * encapsulation-key check) because the client generates ephemeral keypairs.
- * Host/test builds define BLUEKEY_MLKEM768_INCLUDE_DECAPS for full KAT checks. */
+ * Host/test builds define STEADKEY_MLKEM768_INCLUDE_DECAPS for full KAT checks. */
 #include "hal/mlkem768.h"
 #include "hal/random.h"
 #include "mbedtls/constant_time.h"
@@ -173,13 +173,13 @@ static void xof_init(keccak_ctx *ctx, const uint8_t seed[32], uint8_t x, uint8_t
     keccak_finalize(ctx, 0x1f);
 }
 
-#ifdef BLUEKEY_MLKEM768_INCLUDE_DECAPS
-static void shake256_j(uint8_t out[32], const uint8_t z[32], const uint8_t ct[BLUEKEY_MLKEM768_CT_BYTES])
+#ifdef STEADKEY_MLKEM768_INCLUDE_DECAPS
+static void shake256_j(uint8_t out[32], const uint8_t z[32], const uint8_t ct[STEADKEY_MLKEM768_CT_BYTES])
 {
     keccak_ctx ctx;
     keccak_init(&ctx, 136);
     keccak_absorb(&ctx, z, 32);
-    keccak_absorb(&ctx, ct, BLUEKEY_MLKEM768_CT_BYTES);
+    keccak_absorb(&ctx, ct, STEADKEY_MLKEM768_CT_BYTES);
     keccak_finalize(&ctx, 0x1f);
     keccak_squeeze(&ctx, out, 32);
     mbedtls_platform_zeroize(&ctx, sizeof(ctx));
@@ -238,7 +238,7 @@ static void poly_add(poly *r, const poly *a, const poly *b)
     for (unsigned i = 0; i < MLKEM_N; ++i) r->c[i] = (int16_t)(a->c[i] + b->c[i]);
 }
 
-#ifdef BLUEKEY_MLKEM768_INCLUDE_DECAPS
+#ifdef STEADKEY_MLKEM768_INCLUDE_DECAPS
 static void poly_sub(poly *r, const poly *a, const poly *b)
 {
     for (unsigned i = 0; i < MLKEM_N; ++i) r->c[i] = (int16_t)(a->c[i] - b->c[i]);
@@ -304,7 +304,7 @@ static void poly_basemul_acc(poly *acc, const poly *a, const poly *b, bool accum
     }
 }
 
-#ifdef BLUEKEY_MLKEM768_INCLUDE_DECAPS
+#ifdef STEADKEY_MLKEM768_INCLUDE_DECAPS
 static void poly_tomont(poly *p)
 {
     for (unsigned i = 0; i < MLKEM_N; ++i) p->c[i] = fqmul(p->c[i], MLKEM_MONT_SQ);
@@ -403,8 +403,8 @@ static void poly_compress_4(uint8_t out[MLKEM_POLY_COMP_V], const poly *p)
 
 /* K-PKE.Encrypt with streamed matrix generation to keep stack usage tiny. */
 static bool kpke_encrypt(
-    uint8_t ct[BLUEKEY_MLKEM768_CT_BYTES],
-    const uint8_t ek[BLUEKEY_MLKEM768_PK_BYTES],
+    uint8_t ct[STEADKEY_MLKEM768_CT_BYTES],
+    const uint8_t ek[STEADKEY_MLKEM768_PK_BYTES],
     const uint8_t msg[32],
     const uint8_t coins[32],
     bool check_ek)
@@ -457,45 +457,45 @@ cleanup:
     return ok;
 }
 
-bluekey_result bluekey_mlkem768_encaps_derand(
-    uint8_t ciphertext[BLUEKEY_MLKEM768_CT_BYTES],
-    uint8_t shared_secret[BLUEKEY_MLKEM768_SS_BYTES],
-    const uint8_t encapsulation_key[BLUEKEY_MLKEM768_PK_BYTES],
+steadkey_result steadkey_mlkem768_encaps_derand(
+    uint8_t ciphertext[STEADKEY_MLKEM768_CT_BYTES],
+    uint8_t shared_secret[STEADKEY_MLKEM768_SS_BYTES],
+    const uint8_t encapsulation_key[STEADKEY_MLKEM768_PK_BYTES],
     const uint8_t coins[32])
 {
     if (!ciphertext || !shared_secret || !encapsulation_key || !coins)
-        return BLUEKEY_ERR_INVALID_ARGUMENT;
+        return STEADKEY_ERR_INVALID_ARGUMENT;
     uint8_t ek_hash[32], kr[64];
-    sha3_256(ek_hash, encapsulation_key, BLUEKEY_MLKEM768_PK_BYTES);
+    sha3_256(ek_hash, encapsulation_key, STEADKEY_MLKEM768_PK_BYTES);
     sha3_512_pair(kr, coins, 32, ek_hash, sizeof(ek_hash));
     const bool ok = kpke_encrypt(ciphertext, encapsulation_key, coins, kr + 32, true);
     if (ok) {
-        memcpy(shared_secret, kr, BLUEKEY_MLKEM768_SS_BYTES);
+        memcpy(shared_secret, kr, STEADKEY_MLKEM768_SS_BYTES);
     } else {
-        mbedtls_platform_zeroize(ciphertext, BLUEKEY_MLKEM768_CT_BYTES);
-        mbedtls_platform_zeroize(shared_secret, BLUEKEY_MLKEM768_SS_BYTES);
+        mbedtls_platform_zeroize(ciphertext, STEADKEY_MLKEM768_CT_BYTES);
+        mbedtls_platform_zeroize(shared_secret, STEADKEY_MLKEM768_SS_BYTES);
     }
     mbedtls_platform_zeroize(ek_hash, sizeof(ek_hash));
     mbedtls_platform_zeroize(kr, sizeof(kr));
-    return ok ? BLUEKEY_OK : BLUEKEY_ERR_CRYPTO_DATA_INVALID;
+    return ok ? STEADKEY_OK : STEADKEY_ERR_CRYPTO_DATA_INVALID;
 }
 
-bluekey_result bluekey_mlkem768_encaps(
-    uint8_t ciphertext[BLUEKEY_MLKEM768_CT_BYTES],
-    uint8_t shared_secret[BLUEKEY_MLKEM768_SS_BYTES],
-    const uint8_t encapsulation_key[BLUEKEY_MLKEM768_PK_BYTES])
+steadkey_result steadkey_mlkem768_encaps(
+    uint8_t ciphertext[STEADKEY_MLKEM768_CT_BYTES],
+    uint8_t shared_secret[STEADKEY_MLKEM768_SS_BYTES],
+    const uint8_t encapsulation_key[STEADKEY_MLKEM768_PK_BYTES])
 {
     if (!ciphertext || !shared_secret || !encapsulation_key)
-        return BLUEKEY_ERR_INVALID_ARGUMENT;
+        return STEADKEY_ERR_INVALID_ARGUMENT;
     uint8_t coins[32];
-    bluekey_result rc = random_bytes(coins, sizeof(coins));
-    if (rc == BLUEKEY_OK)
-        rc = bluekey_mlkem768_encaps_derand(ciphertext, shared_secret, encapsulation_key, coins);
+    steadkey_result rc = random_bytes(coins, sizeof(coins));
+    if (rc == STEADKEY_OK)
+        rc = steadkey_mlkem768_encaps_derand(ciphertext, shared_secret, encapsulation_key, coins);
     mbedtls_platform_zeroize(coins, sizeof(coins));
     return rc;
 }
 
-#ifdef BLUEKEY_MLKEM768_INCLUDE_DECAPS
+#ifdef STEADKEY_MLKEM768_INCLUDE_DECAPS
 static void poly_tobytes_12(uint8_t out[MLKEM_POLY_BYTES], const poly *p)
 {
     for (unsigned i = 0; i < MLKEM_N / 2; ++i) {
@@ -540,13 +540,13 @@ static void poly_tomsg(uint8_t msg[32], const poly *p)
     }
 }
 
-bluekey_result bluekey_mlkem768_keypair_derand(
-    uint8_t ek[BLUEKEY_MLKEM768_PK_BYTES],
-    uint8_t dk[BLUEKEY_MLKEM768_SK_BYTES],
+steadkey_result steadkey_mlkem768_keypair_derand(
+    uint8_t ek[STEADKEY_MLKEM768_PK_BYTES],
+    uint8_t dk[STEADKEY_MLKEM768_SK_BYTES],
     const uint8_t d[32],
     const uint8_t z[32])
 {
-    if (!ek || !dk || !d || !z) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (!ek || !dk || !d || !z) return STEADKEY_ERR_INVALID_ARGUMENT;
     uint8_t k_byte = MLKEM_K;
     uint8_t seed_buf[64];
     sha3_512_pair(seed_buf, d, 32, &k_byte, 1);
@@ -571,29 +571,29 @@ bluekey_result bluekey_mlkem768_keypair_derand(
         poly_tobytes_12(ek + i * MLKEM_POLY_BYTES, &acc);
     }
     memcpy(ek + MLKEM_POLY_VEC_BYTES, rho, 32);
-    memcpy(dk + MLKEM_POLY_VEC_BYTES, ek, BLUEKEY_MLKEM768_PK_BYTES);
-    sha3_256(dk + MLKEM_POLY_VEC_BYTES + BLUEKEY_MLKEM768_PK_BYTES, ek, BLUEKEY_MLKEM768_PK_BYTES);
-    memcpy(dk + MLKEM_POLY_VEC_BYTES + BLUEKEY_MLKEM768_PK_BYTES + 32, z, 32);
+    memcpy(dk + MLKEM_POLY_VEC_BYTES, ek, STEADKEY_MLKEM768_PK_BYTES);
+    sha3_256(dk + MLKEM_POLY_VEC_BYTES + STEADKEY_MLKEM768_PK_BYTES, ek, STEADKEY_MLKEM768_PK_BYTES);
+    memcpy(dk + MLKEM_POLY_VEC_BYTES + STEADKEY_MLKEM768_PK_BYTES + 32, z, 32);
 
     mbedtls_platform_zeroize(seed_buf, sizeof(seed_buf));
     mbedtls_platform_zeroize(s, sizeof(s));
     mbedtls_platform_zeroize(&acc, sizeof(acc));
     mbedtls_platform_zeroize(&a, sizeof(a));
     mbedtls_platform_zeroize(&e, sizeof(e));
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 
-bluekey_result bluekey_mlkem768_decaps(
-    uint8_t shared_secret[BLUEKEY_MLKEM768_SS_BYTES],
-    const uint8_t ciphertext[BLUEKEY_MLKEM768_CT_BYTES],
-    const uint8_t dk[BLUEKEY_MLKEM768_SK_BYTES])
+steadkey_result steadkey_mlkem768_decaps(
+    uint8_t shared_secret[STEADKEY_MLKEM768_SS_BYTES],
+    const uint8_t ciphertext[STEADKEY_MLKEM768_CT_BYTES],
+    const uint8_t dk[STEADKEY_MLKEM768_SK_BYTES])
 {
-    if (!shared_secret || !ciphertext || !dk) return BLUEKEY_ERR_INVALID_ARGUMENT;
+    if (!shared_secret || !ciphertext || !dk) return STEADKEY_ERR_INVALID_ARGUMENT;
     const uint8_t *ek = dk + MLKEM_POLY_VEC_BYTES;
-    const uint8_t *h = ek + BLUEKEY_MLKEM768_PK_BYTES;
+    const uint8_t *h = ek + STEADKEY_MLKEM768_PK_BYTES;
     const uint8_t *z = h + 32;
     poly s, u, acc;
-    uint8_t msg[32], kr[64], kbar[32], c_check[BLUEKEY_MLKEM768_CT_BYTES];
+    uint8_t msg[32], kr[64], kbar[32], c_check[STEADKEY_MLKEM768_CT_BYTES];
 
     for (unsigned i = 0; i < MLKEM_K; ++i) {
         poly_frombytes_12(&s, dk + i * MLKEM_POLY_BYTES, false);
@@ -612,9 +612,9 @@ bluekey_result bluekey_mlkem768_decaps(
 
     /* Constant-time implicit rejection: choose kbar if c_check != ciphertext. */
     uint8_t diff = 0;
-    for (unsigned i = 0; i < BLUEKEY_MLKEM768_CT_BYTES; ++i) diff |= (uint8_t)(ciphertext[i] ^ c_check[i]);
+    for (unsigned i = 0; i < STEADKEY_MLKEM768_CT_BYTES; ++i) diff |= (uint8_t)(ciphertext[i] ^ c_check[i]);
     uint8_t mask = (uint8_t)(-((int)((diff | (uint8_t)(-diff)) >> 7)));
-    for (unsigned i = 0; i < BLUEKEY_MLKEM768_SS_BYTES; ++i)
+    for (unsigned i = 0; i < STEADKEY_MLKEM768_SS_BYTES; ++i)
         shared_secret[i] = (uint8_t)(kr[i] ^ (mask & (kr[i] ^ kbar[i])));
 
     mbedtls_platform_zeroize(&s, sizeof(s));
@@ -624,6 +624,6 @@ bluekey_result bluekey_mlkem768_decaps(
     mbedtls_platform_zeroize(kr, sizeof(kr));
     mbedtls_platform_zeroize(kbar, sizeof(kbar));
     mbedtls_platform_zeroize(c_check, sizeof(c_check));
-    return BLUEKEY_OK;
+    return STEADKEY_OK;
 }
 #endif
