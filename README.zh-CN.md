@@ -13,10 +13,10 @@
 
 ## 快速体验
 
-打开 **[SteadKey 在线入口](https://steadkey-flasher.zhiyi-25c.workers.dev)**（建议使用 Chrome / Edge 等 Chromium 浏览器），可直接进入以下两个网页工具：
+打开 **[SteadKey 在线入口](https://steadkey.zhiyi-25c.workers.dev)**（建议使用 Chrome / Edge 等 Chromium 浏览器），可直接进入以下两个网页工具：
 
-- **[网页管理（蓝牙 / USB）](https://steadkey-flasher.zhiyi-25c.workers.dev/manage/)**：快速五击 `BOOT` 打开管理窗口，通过 Web Bluetooth（ESP32-S3）或 WebHID USB（`SteadKey Management`，支持 ESP32-S3 与 RP2350-Zero）连接，管理通行密钥、TOTP 验证码、登录信息、支付卡、安全笔记、快捷输入（蓝牙）、灯效、PIN 设置与加密备份（支持中英双语）。
-- **[在线网页刷机工具（USB）](https://steadkey-flasher.zhiyi-25c.workers.dev/flash/)**：无需安装工具链即可在浏览器内刷入固件：
+- **[网页管理（蓝牙 / USB）](https://steadkey.zhiyi-25c.workers.dev/manage/)**：快速五击 `BOOT` 打开管理窗口，通过 Web Bluetooth（ESP32-S3）或 WebHID USB（`SteadKey Management`，支持 ESP32-S3 与 RP2350-Zero）连接，管理通行密钥、TOTP 验证码、登录信息、支付卡、安全笔记、快捷输入（蓝牙）、灯效、PIN 设置与加密备份（支持中英双语）。
+- **[在线网页刷机工具（USB）](https://steadkey.zhiyi-25c.workers.dev/flash/)**：无需安装工具链即可在浏览器内刷入固件：
 
 1. 选择开发板与 Flash 容量：**ESP32-S3 SuperMini（4 MiB / 8 MiB）** 或 **RP2350-Zero（2 MiB / 4 MiB）**。
 2. 将开发板进入下载模式：

@@ -30,7 +30,7 @@ test("web flash UI and assets are removed and home entry links to external web f
 
     assert.match(
         html,
-        /<a id="flash-entry"[^>]*href="https:\/\/steadkey-flasher\.zhiyi-25c\.workers\.dev\/flash\/"[^>]*target="_blank"[^>]*rel="noopener noreferrer"/
+        /<a id="flash-entry"[^>]*href="https:\/\/steadkey\.zhiyi-25c\.workers\.dev\/flash\/"[^>]*target="_blank"[^>]*rel="noopener noreferrer"/
     );
     assert.match(html, /<div class="topbar-right">[\s\S]*?<button id="lang-toggle"[^>]*>[\s\S]*?<\/div>/);
 });

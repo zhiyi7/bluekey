@@ -13,10 +13,10 @@ Turn a common development board into a pocket security key: plug it into USB for
 
 ## Quick Try
 
-Open the **[SteadKey Web Portal](https://steadkey-flasher.zhiyi-25c.workers.dev)** (Chrome / Edge or another Chromium-based browser recommended) to jump straight into either tool:
+Open the **[SteadKey Web Portal](https://steadkey.zhiyi-25c.workers.dev)** (Chrome / Edge or another Chromium-based browser recommended) to jump straight into either tool:
 
-- **[Web Manager (Bluetooth / USB)](https://steadkey-flasher.zhiyi-25c.workers.dev/manage/)**: Press `BOOT` five times quickly to open the management window, then connect over Web Bluetooth (ESP32-S3) or WebHID USB (`SteadKey Management`, ESP32-S3 and RP2350-Zero) to manage passkeys, TOTP codes, logins, cards, secure notes, shortcuts (BLE), LED effects, PIN settings, and encrypted backups (bilingual EN / 中文).
-- **[Web Flasher (USB)](https://steadkey-flasher.zhiyi-25c.workers.dev/flash/)**: Flash firmware directly from your browser without installing a build toolchain:
+- **[Web Manager (Bluetooth / USB)](https://steadkey.zhiyi-25c.workers.dev/manage/)**: Press `BOOT` five times quickly to open the management window, then connect over Web Bluetooth (ESP32-S3) or WebHID USB (`SteadKey Management`, ESP32-S3 and RP2350-Zero) to manage passkeys, TOTP codes, logins, cards, secure notes, shortcuts (BLE), LED effects, PIN settings, and encrypted backups (bilingual EN / 中文).
+- **[Web Flasher (USB)](https://steadkey.zhiyi-25c.workers.dev/flash/)**: Flash firmware directly from your browser without installing a build toolchain:
 
 1. Pick your board and flash size: **ESP32-S3 SuperMini (4 MiB / 8 MiB)** or **RP2350-Zero (2 MiB / 4 MiB)**.
 2. Put the board into download mode:
