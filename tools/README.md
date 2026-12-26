@@ -10,6 +10,6 @@
 | `steadkey_shared/` | 多个入口共享的 Python 参数解析、宿主执行、Docker、板型、签名和验签实现，不是 CLI。 |
 | `build_checks/` | 固件 CMake 或产物校验调用：查分区、禁止自动开通硬件保护、检查发布产物隔离。 |
 | `generators/` | 维护者用的协议绑定和公共后缀表生成器。回归 `bindings` 调用协议生成器的只读检查。 |
-| `utilities/` | 独立小工具，例如离线 RFC 6238 TOTP 计算，不属于三条流水线。 |
+| `utilities/` | 独立小工具，例如离线 RFC 6238 TOTP 计算（`totp_rfc6238.py`）和旧版 BlueKey v10 备份转 SteadKey v10 工具（`convert_bluekey_backup.py`），不属于三条流水线。 |
 
 容器构建继续把整个 `tools/` 只读挂在 `/tools`；不要只挂某个子目录。测试用的本地 C 工程与桩在 `regression/`，不参与生产固件链接。

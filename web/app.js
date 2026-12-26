@@ -2623,7 +2623,7 @@ submit("#restore", async (form) => {
         t("开始恢复", "Start restore")
     ))) return;
     status(t("正在派生备份密钥", "Deriving backup key"));
-    const key = await backupKey(password, ciphertext.subarray(8, 24));
+    const key = await backupKey(password, ciphertext.subarray(9, 25));
     let started = false, oathGrant;
     let resultUnknown = false;
     const epoch = visibilityEpoch;
