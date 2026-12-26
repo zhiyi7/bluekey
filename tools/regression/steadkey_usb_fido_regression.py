@@ -106,6 +106,13 @@ def check_pin_agreement(ctap):
     print("PASS ClientPIN protocols 1 and 2, retry reporting and safe rejection of an unknown version", flush=True)
 
 
+def sealed_credential_data(registration):
+    credential = registration.auth_data.credential_data
+    require(credential is not None and credential.credential_id.startswith(b"SKNR"),
+            "Expected a SteadKey non-resident credential ID")
+    return credential
+
+
 def make_credential(ctap, pin, callback, event=None, extensions=None, algorithm=-7, rk=True):
     protocol = PinProtocolV2()
     token = ClientPin(ctap, protocol).get_pin_token(pin, ClientPin.PERMISSION.MAKE_CREDENTIAL, RP)
@@ -269,8 +276,8 @@ def check_ed25519_touch(ctap, pin):
 
     print("Ed25519 3/4: registering non-resident (sealed) credential", flush=True)
     registered_nr = make_credential(ctap, pin, touch_prompt, algorithm=-8, rk=False)
-    credential_nr = registered_nr.auth_data.credential_data
-    require(credential_nr is not None and isinstance(credential_nr.public_key, EdDSA) and
+    credential_nr = sealed_credential_data(registered_nr)
+    require(isinstance(credential_nr.public_key, EdDSA) and
             len(credential_nr.public_key[-2]) == 32, "Missing Ed25519 non-resident credential data")
     public_nr = ed25519.Ed25519PublicKey.from_public_bytes(credential_nr.public_key[-2])
 
@@ -331,8 +338,8 @@ def check_rfc9864_touch(ctap, pin):
 
     print("RFC9864 3/4: registering non-resident Ed25519 (-19) credential", flush=True)
     registered_nr = make_credential(ctap, pin, touch_prompt, algorithm=-19, rk=False)
-    credential_nr = registered_nr.auth_data.credential_data
-    require(credential_nr is not None and credential_nr.public_key[1] == 1 and
+    credential_nr = sealed_credential_data(registered_nr)
+    require(credential_nr.public_key[1] == 1 and
             credential_nr.public_key[3] == -19 and credential_nr.public_key[-1] == 6 and
             len(credential_nr.public_key[-2]) == 32, "Missing Ed25519 (-19) non-resident credential data")
     public_nr = ed25519.Ed25519PublicKey.from_public_bytes(credential_nr.public_key[-2])
@@ -395,8 +402,8 @@ def check_es384_touch(ctap, pin):
 
     print("ES384 3/4: registering non-resident ES384 (-35) credential", flush=True)
     registered_nr = make_credential(ctap, pin, touch_prompt, algorithm=-35, rk=False)
-    credential_nr = registered_nr.auth_data.credential_data
-    require(credential_nr is not None and credential_nr.public_key[1] == 2 and
+    credential_nr = sealed_credential_data(registered_nr)
+    require(credential_nr.public_key[1] == 2 and
             credential_nr.public_key[3] == -35 and credential_nr.public_key[-1] == 2 and
             len(credential_nr.public_key[-2]) == 48 and len(credential_nr.public_key[-3]) == 48,
             "Missing ES384 (-35) non-resident credential data")

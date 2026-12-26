@@ -52,8 +52,9 @@ static steadkey_result open_records(bool need_pin, fido_records *out)
 }
 
 enum { NR_HEADER = 5, NR_NONCE = 12, NR_TAG = 16, NR_BODY = 33 };
-/* Part of existing non-resident credential IDs. Keep stable across brand changes. */
-static const uint8_t nr_magic[] = {'B', 'K', 'N', 'R'};
+/* The prefix and algorithm tag form the authenticated credential ID header. */
+static const uint8_t nr_magic[] = {'S', 'K', 'N', 'R'};
+_Static_assert(sizeof(nr_magic) + 1 == NR_HEADER, "sealed ID header");
 _Static_assert(FIDO_SEALED_ID_MIN == NR_HEADER + NR_NONCE + NR_BODY + NR_TAG, "sealed ID minimum");
 _Static_assert(FIDO_SEALED_ID_MAX == FIDO_SEALED_ID_MIN + PASSKEY_KEY_MATERIAL_BYTES - 32 + PASSKEY_CRED_BLOB_MAX, "sealed ID maximum");
 

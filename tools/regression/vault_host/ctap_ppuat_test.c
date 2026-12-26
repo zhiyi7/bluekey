@@ -1122,7 +1122,7 @@ static void test_ed25519_nonresident(void)
         size_t length;
         passkey_public_key key;
         assert(!fido_register(&row, rp.bytes, false, id, &length, &key, NULL));
-        assert(length == 66 && !memcmp(id, "BKNR", 4) && id[4] == tag);
+        assert(length == 66 && !memcmp(id, "SKNR", 4) && id[4] == tag);
         assert(!fido_find(id, length, &rp, true, &row) && row.algorithm == alg);
         assert(!fido_sign_eddsa(row.key_material, id, length, sig));
         if (!i) {
@@ -1395,7 +1395,7 @@ static void run_ctap_ppuat_test(void)
     size_t esp_len;
     assert(!register_non_resident(-9, &usb, "1111", "nr.example", NULL, 0, 0, NULL, esp_id, &esp_len, esp_pub));
     assert(esp_id[4] == 3 && !assert_with_id(&usb, "1111", "nr.example", esp_id, esp_len, false, false, esp_pub, NULL));
-    assert(nr_len == 66 && memcmp(nr_id, "BKNR\x01", 5) == 0);
+    assert(nr_len == 66 && memcmp(nr_id, "SKNR\x01", 5) == 0);
     assert(register_non_resident(-7, &usb, "1111", "nr.example", NULL, 0, 3, "nr-blob",
                                  nr_prot_id, &nr_prot_len, nr_prot_pub) == 0x00);
     assert(nr_prot_len == 66 + 7);
@@ -1411,6 +1411,9 @@ static void run_ctap_ppuat_test(void)
     assert(assert_with_id(&usb, "1111", "nr.example", nr_id, nr_len, true, false, NULL, NULL) == 0x00);
     assert(assert_with_id(&usb, "1111", "other.example", nr_id, nr_len, true, false, NULL, NULL) == 0x2e);
     assert(assert_with_id(&usb, "1111", "nr.example", nr_prot_id, nr_prot_len, true, false, NULL, NULL) == 0x2e);
+    nr_id[0] = 'B';
+    assert(assert_with_id(&usb, "1111", "nr.example", nr_id, nr_len, true, false, NULL, NULL) == 0x2e);
+    nr_id[0] = 'S';
     nr_id[nr_len - 1] ^= 0x01;
     assert(assert_with_id(&usb, "1111", "nr.example", nr_id, nr_len, true, false, NULL, NULL) == 0x2e);
     nr_id[nr_len - 1] ^= 0x01;

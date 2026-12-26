@@ -168,7 +168,7 @@ class UsbFidoDriverTest(unittest.TestCase):
             extensions={"hmac-secret": True, "hmac-secret-mc": b"enc-out"},
         ))
         reg_nr = SimpleNamespace(auth_data=SimpleNamespace(
-            credential_data=SimpleNamespace(public_key=cose_nr, credential_id=b"nr-id"),
+            credential_data=SimpleNamespace(public_key=cose_nr, credential_id=b"SKNR\x02" + bytes(61)),
             extensions={},
         ))
         ctap = Mock()
@@ -219,7 +219,7 @@ class UsbFidoDriverTest(unittest.TestCase):
             extensions={"hmac-secret": True, "hmac-secret-mc": b"enc-out"},
         ))
         reg_ed = SimpleNamespace(auth_data=SimpleNamespace(
-            credential_data=SimpleNamespace(public_key=cose_ed, credential_id=b"ed19-id"),
+            credential_data=SimpleNamespace(public_key=cose_ed, credential_id=b"SKNR\x04" + bytes(61)),
             extensions={},
         ))
         ctap = Mock()
