@@ -99,12 +99,12 @@ jobs:
         if: matrix.mode == 'signed'
         working-directory: steadkey
         env:
-          BLUEKEY_COMMUNITY_S3_SIGNING_KEY: ${{ secrets.BLUEKEY_COMMUNITY_S3_SIGNING_KEY }}
+          STEADKEY_COMMUNITY_S3_SIGNING_KEY: ${{ secrets.STEADKEY_COMMUNITY_S3_SIGNING_KEY }}
         run: |
           set -euo pipefail
-          test -n "$BLUEKEY_COMMUNITY_S3_SIGNING_KEY"
+          test -n "$STEADKEY_COMMUNITY_S3_SIGNING_KEY"
           PUB="$GITHUB_WORKSPACE/flasher/keys/community-s3.pub.pem"
-          printf '%s' "$BLUEKEY_COMMUNITY_S3_SIGNING_KEY" | \
+          printf '%s' "$STEADKEY_COMMUNITY_S3_SIGNING_KEY" | \
             STEADKEY_S3_SIGNING_KEY=- \
             STEADKEY_S3_SIGNING_PUBKEY="$PUB" \
             python3 tools/steadkey_device.py --board esp32-s3 \
@@ -215,12 +215,12 @@ jobs:
         if: matrix.mode == 'signed'
         working-directory: steadkey
         env:
-          BLUEKEY_COMMUNITY_RP2350_SIGNING_KEY: ${{ secrets.BLUEKEY_COMMUNITY_RP2350_SIGNING_KEY }}
+          STEADKEY_COMMUNITY_RP2350_SIGNING_KEY: ${{ secrets.STEADKEY_COMMUNITY_RP2350_SIGNING_KEY }}
         run: |
           set -euo pipefail
-          test -n "$BLUEKEY_COMMUNITY_RP2350_SIGNING_KEY"
+          test -n "$STEADKEY_COMMUNITY_RP2350_SIGNING_KEY"
           PUB="$GITHUB_WORKSPACE/flasher/keys/community-rp2350.pub.pem"
-          printf '%s' "$BLUEKEY_COMMUNITY_RP2350_SIGNING_KEY" | \
+          printf '%s' "$STEADKEY_COMMUNITY_RP2350_SIGNING_KEY" | \
             STEADKEY_RP2350_SIGNING_KEY=- \
             STEADKEY_RP2350_SIGNING_PUBKEY="$PUB" \
             python3 tools/steadkey_device.py --board rp2350 --flash-mib ${{ matrix.flash_mib }} --picotool /usr/local/bin/picotool \
