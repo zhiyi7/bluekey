@@ -17,7 +17,7 @@ void steadkey_ctap_pin_clear_agreement(void)
 bool steadkey_ctap_pin_agreement_public(uint8_t point[65])
 {
     if (!steadkey_p256_key_ready(&agreement_key) &&
-        steadkey_p256_key_generate(&agreement_key, BK_P256_DERIVE)) return false;
+        steadkey_p256_key_generate(&agreement_key, STEADKEY_P256_DERIVE)) return false;
     return !steadkey_p256_key_public(&agreement_key, point);
 }
 
@@ -27,7 +27,7 @@ bool steadkey_ctap_pin_verify_proof(uint8_t protocol, const uint8_t key[32],
     uint8_t mac[32];
     size_t auth_length = protocol == 2 ? sizeof(mac) : 16;
     bool ok = proof && proof_length == auth_length &&
-              !steadkey_hmac(BK_HASH_SHA256, key, 32, data, length, mac) &&
+              !steadkey_hmac(STEADKEY_HASH_SHA256, key, 32, data, length, mac) &&
               !mbedtls_ct_memcmp(mac, proof, auth_length);
     mbedtls_platform_zeroize(mac, sizeof(mac));
     return ok;
@@ -48,8 +48,8 @@ int steadkey_ctap_ppuat_encrypt_field(const uint8_t ppuat[32], const char *info,
     uint8_t prk[32], okm[32], labeled[32];
     memcpy(labeled, info, info_len);
     labeled[info_len] = 0x01;
-    int rc = steadkey_hmac(BK_HASH_SHA256, salt, sizeof(salt), ppuat, 32, prk);
-    if (!rc) rc = steadkey_hmac(BK_HASH_SHA256, prk, sizeof(prk), labeled, info_len + 1, okm);
+    int rc = steadkey_hmac(STEADKEY_HASH_SHA256, salt, sizeof(salt), ppuat, 32, prk);
+    if (!rc) rc = steadkey_hmac(STEADKEY_HASH_SHA256, prk, sizeof(prk), labeled, info_len + 1, okm);
     if (!rc && random_bytes(out, 16) != STEADKEY_OK) rc = STEADKEY_ERR_RANDOM_GENERATION_FAILED;
     if (!rc) rc = steadkey_aes_cbc(true, okm, 16, out, plain, out + 16, 16);
     mbedtls_platform_zeroize(prk, sizeof(prk));
@@ -85,9 +85,9 @@ static int pin_kdf(uint8_t protocol, const uint8_t raw[32], uint8_t *key)
     static const uint8_t hmac_info[] = "CTAP2 HMAC key\x01";
     static const uint8_t aes_info[] = "CTAP2 AES key\x01";
     uint8_t prk[32];
-    int rc = steadkey_hmac(BK_HASH_SHA256, salt, sizeof(salt), raw, 32, prk);
-    if (!rc) rc = steadkey_hmac(BK_HASH_SHA256, prk, sizeof(prk), hmac_info, sizeof(hmac_info) - 1, key);
-    if (!rc) rc = steadkey_hmac(BK_HASH_SHA256, prk, sizeof(prk), aes_info, sizeof(aes_info) - 1, key + 32);
+    int rc = steadkey_hmac(STEADKEY_HASH_SHA256, salt, sizeof(salt), raw, 32, prk);
+    if (!rc) rc = steadkey_hmac(STEADKEY_HASH_SHA256, prk, sizeof(prk), hmac_info, sizeof(hmac_info) - 1, key);
+    if (!rc) rc = steadkey_hmac(STEADKEY_HASH_SHA256, prk, sizeof(prk), aes_info, sizeof(aes_info) - 1, key + 32);
     mbedtls_platform_zeroize(prk, sizeof(prk));
     return rc;
 }

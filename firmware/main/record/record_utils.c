@@ -88,7 +88,7 @@ bool record_is_alnum(const uint8_t *bytes, size_t length)
     return true;
 }
 
-steadkey_result record_prepare_root_key(bk_scope scope, const char *name, vault_item_key *key)
+steadkey_result record_prepare_root_key(steadkey_scope scope, const char *name, vault_item_key *key)
 {
     const steadkey_result rc = name ? root_service_named_record_key(scope, name, key->bytes) :
         root_service_scope_enc_key(scope, key->bytes);
@@ -186,5 +186,5 @@ steadkey_result record_find_many_banked(const vault_record_context *storage, con
 
 steadkey_result record_mix_key(const vault_item_key *base, const void *info, size_t length, vault_item_key *out)
 {
-    return steadkey_crypto_result(steadkey_hmac(BK_HASH_SHA256, base->bytes, sizeof(base->bytes), info, length, out->bytes));
+    return steadkey_crypto_result(steadkey_hmac(STEADKEY_HASH_SHA256, base->bytes, sizeof(base->bytes), info, length, out->bytes));
 }

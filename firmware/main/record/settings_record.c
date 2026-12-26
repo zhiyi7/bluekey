@@ -36,7 +36,7 @@ steadkey_result settings_find_unique(const char *name, uint8_t *out, size_t capa
     char path[PATH_SIZE];
     if (!setting_path(name, path) || !out_length || (!out && capacity)) return STEADKEY_ERR_INVALID_ARGUMENT;
     vault_item_key key = {0};
-    steadkey_result rc = record_prepare_root_key(BK_SCOPE_DEVICE, name, &key);
+    steadkey_result rc = record_prepare_root_key(STEADKEY_SCOPE_DEVICE, name, &key);
     if (rc == STEADKEY_OK) rc = vault_read_item(path, &key, out, capacity, out_length);
     mbedtls_platform_zeroize(&key, sizeof(key));
     return setting_missing(rc);
@@ -48,7 +48,7 @@ static steadkey_result store(const char *name, const uint8_t *value, size_t leng
     char path[PATH_SIZE];
     if (!setting_path(name, path) || !value || !length) return STEADKEY_ERR_INVALID_ARGUMENT;
     vault_item_key key = {0};
-    steadkey_result rc = record_prepare_root_key(BK_SCOPE_DEVICE, name, &key);
+    steadkey_result rc = record_prepare_root_key(STEADKEY_SCOPE_DEVICE, name, &key);
     if (rc == STEADKEY_OK && op != SET_UPSERT) {
         rc = vault_item_exists(path);
         if (op == SET_CREATE && rc == STEADKEY_OK) rc = STEADKEY_ERR_ALREADY_EXISTS;

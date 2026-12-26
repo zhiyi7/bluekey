@@ -32,7 +32,7 @@ bool steadkey_autofill_selection_seal(const uint8_t key[STEADKEY_AUTOFILL_SELECT
     pack_uint(data + 96, 8, binding->epoch);
     pack_uint(data + 104, 4, binding->revision);
     pack_uint(data + 108, 2, binding->ordinal);
-    bool ok = steadkey_hmac(BK_HASH_SHA256, key, STEADKEY_AUTOFILL_SELECTION_KEY_BYTES, message, sizeof(message), digest) == STEADKEY_OK;
+    bool ok = steadkey_hmac(STEADKEY_HASH_SHA256, key, STEADKEY_AUTOFILL_SELECTION_KEY_BYTES, message, sizeof(message), digest) == STEADKEY_OK;
     if (ok) memcpy(out, digest, STEADKEY_AUTOFILL_SELECTION_BYTES);
     else memset(out, 0, STEADKEY_AUTOFILL_SELECTION_BYTES);
     mbedtls_platform_zeroize(digest, sizeof(digest));

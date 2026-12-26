@@ -17,7 +17,7 @@ static inline steadkey_result steadkey_crypto_result(steadkey_result rc)
     return STEADKEY_ERR_CRYPTO_OPERATION_FAILED;
 }
 
-typedef enum { BK_HASH_SHA1 = 1, BK_HASH_SHA256, BK_HASH_SHA512 } steadkey_hash;
+typedef enum { STEADKEY_HASH_SHA1 = 1, STEADKEY_HASH_SHA256, STEADKEY_HASH_SHA512 } steadkey_hash;
 /* PSA secp384r1 / secp521r1. Width is 48 / 66 bytes. Public points use
  * uncompressed SEC1, signatures use fixed-width r || s. */
 steadkey_result steadkey_nist_public(size_t width, const uint8_t *scalar, uint8_t *generated, uint8_t *point);
@@ -54,8 +54,8 @@ steadkey_result steadkey_pbkdf2_sha256(const uint8_t *password, size_t password_
  * copy while live, and clear on every exit. The field is backend-private. */
 typedef struct { uint64_t opaque; } steadkey_p256_key;
 typedef enum {
-    BK_P256_DERIVE, BK_P256_SIGN_MESSAGE, BK_P256_SIGN_HASH,
-    BK_P256_VERIFY_MESSAGE, BK_P256_EXPORT,
+    STEADKEY_P256_DERIVE, STEADKEY_P256_SIGN_MESSAGE, STEADKEY_P256_SIGN_HASH,
+    STEADKEY_P256_VERIFY_MESSAGE, STEADKEY_P256_EXPORT,
 } steadkey_p256_usage;
 bool steadkey_p256_key_ready(const steadkey_p256_key *key);
 void steadkey_p256_key_clear(steadkey_p256_key *key);

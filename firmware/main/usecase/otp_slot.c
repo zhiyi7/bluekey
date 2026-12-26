@@ -171,7 +171,7 @@ bool steadkey_otp_slot_compute_hmac(unsigned index, const uint8_t *data, size_t 
 {
     if (index >= 2 || !data || !digest || length > 64 || !load_state() ||
         state.slots[index].mode != SLOT_MODE_HMAC) return false;
-    return steadkey_hmac(BK_HASH_SHA1, state.slots[index].hmac_key,
+    return steadkey_hmac(STEADKEY_HASH_SHA1, state.slots[index].hmac_key,
         sizeof(state.slots[index].hmac_key), data, length, digest) == STEADKEY_OK;
 }
 

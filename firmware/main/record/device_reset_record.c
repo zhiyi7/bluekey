@@ -11,7 +11,7 @@ steadkey_result device_reset_record_find_unique(device_reset_record *out)
 {
     if (!out) return STEADKEY_ERR_INVALID_ARGUMENT;
     vault_item_key key;
-    steadkey_result rc = record_prepare_root_key(BK_SCOPE_DEVICE, RESET_KEY, &key);
+    steadkey_result rc = record_prepare_root_key(STEADKEY_SCOPE_DEVICE, RESET_KEY, &key);
     if (rc == STEADKEY_OK)
         rc = record_read_exact(path, &key, (uint8_t *)out, sizeof(*out), STEADKEY_ERR_VAULT_ITEM_NOT_FOUND);
     mbedtls_platform_zeroize(&key, sizeof(key));
@@ -22,7 +22,7 @@ steadkey_result device_reset_record_upsert(const device_reset_record *record)
 {
     if (!record) return STEADKEY_ERR_INVALID_ARGUMENT;
     vault_item_key key;
-    steadkey_result rc = record_prepare_root_key(BK_SCOPE_DEVICE, RESET_KEY, &key);
+    steadkey_result rc = record_prepare_root_key(STEADKEY_SCOPE_DEVICE, RESET_KEY, &key);
     if (rc == STEADKEY_OK)
         rc = vault_write_item(path, &key, (const uint8_t *)record, sizeof(*record));
     mbedtls_platform_zeroize(&key, sizeof(key));

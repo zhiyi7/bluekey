@@ -42,7 +42,7 @@ steadkey_result autofill_client_find_unique(const autofill_client_id *id, autofi
     if (!id || !out) return STEADKEY_ERR_INVALID_ARGUMENT;
     uint8_t wire[FRAME_SIZE];
     vault_item_key key = {0};
-    steadkey_result rc = record_prepare_root_key(BK_SCOPE_DEVICE, STEADKEY_RECORD_KEY_FILL_CLIENTS, &key);
+    steadkey_result rc = record_prepare_root_key(STEADKEY_SCOPE_DEVICE, STEADKEY_RECORD_KEY_FILL_CLIENTS, &key);
     if (rc == STEADKEY_OK) rc = load(&key, wire);
     if (rc == STEADKEY_OK) {
         const size_t i = find(wire, id);
@@ -58,7 +58,7 @@ steadkey_result autofill_client_upsert(const autofill_client_id *id, const autof
     if (!id || !registration) return STEADKEY_ERR_INVALID_ARGUMENT;
     uint8_t wire[FRAME_SIZE];
     vault_item_key key = {0};
-    steadkey_result rc = record_prepare_root_key(BK_SCOPE_DEVICE, STEADKEY_RECORD_KEY_FILL_CLIENTS, &key);
+    steadkey_result rc = record_prepare_root_key(STEADKEY_SCOPE_DEVICE, STEADKEY_RECORD_KEY_FILL_CLIENTS, &key);
     if (rc != STEADKEY_OK) goto done;
     rc = load(&key, wire);
     if (rc == STEADKEY_ERR_FILL_CLIENT_NOT_FOUND) {

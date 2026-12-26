@@ -13,7 +13,7 @@ steadkey_result u2f_state_find_unique(u2f_storage_state *out)
     if (!out) return STEADKEY_ERR_INVALID_ARGUMENT;
     uint8_t wire[WIRE_SIZE];
     vault_item_key key = {0};
-    steadkey_result rc = record_prepare_root_key(BK_SCOPE_FIDO, NULL, &key);
+    steadkey_result rc = record_prepare_root_key(STEADKEY_SCOPE_FIDO, NULL, &key);
     if (rc == STEADKEY_OK) rc = record_read_exact(path, &key, wire, sizeof(wire), STEADKEY_ERR_U2F_STATE_NOT_FOUND);
     mbedtls_platform_zeroize(&key, sizeof(key));
     if (rc == STEADKEY_OK && wire[0] != 1) rc = STEADKEY_ERR_RECORD_FORMAT_INVALID;
@@ -34,7 +34,7 @@ steadkey_result u2f_state_upsert(const u2f_storage_state *state)
     memcpy(wire + SCALAR_POS, state->attestation_scalar, sizeof(state->attestation_scalar));
     steadkey_write_be32(wire + COUNT_POS, state->counter);
     vault_item_key key = {0};
-    steadkey_result rc = record_prepare_root_key(BK_SCOPE_FIDO, NULL, &key);
+    steadkey_result rc = record_prepare_root_key(STEADKEY_SCOPE_FIDO, NULL, &key);
     if (rc == STEADKEY_OK) rc = vault_write_item(path, &key, wire, sizeof(wire));
     mbedtls_platform_zeroize(&key, sizeof(key));
     mbedtls_platform_zeroize(wire, sizeof(wire));

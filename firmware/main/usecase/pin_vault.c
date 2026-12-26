@@ -99,7 +99,7 @@ static uint8_t retries_left(void)
 
 static steadkey_result pin_root_mac(const void *data, size_t length, uint8_t out[KEY_SIZE])
 {
-    return root_service_mac(BK_MAC_PIN_PREKEY, data, length, out);
+    return root_service_mac(STEADKEY_MAC_PIN_PREKEY, data, length, out);
 }
 
 static steadkey_result derive(const pin_input_material *material, vault_keys *keys)

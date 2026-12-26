@@ -20,21 +20,21 @@ static void serial_report(void *unused)
     (void)unused;
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        printf("BKTRACE BEGIN %s input=%zu output=%zu calls=%zu values=%zu complete=%u\n",
+        printf("STEADKEY_TRACE BEGIN %s input=%zu output=%zu calls=%zu values=%zu complete=%u\n",
                entry_name, input_bytes, output_bytes, completed.count, completed.value_count,
                (unsigned)!completed.incomplete);
         for (size_t i = 0; i < completed.count; ++i)
-            printf("BKTRACE CALL %c %08" PRIxPTR "\n", completed.entering[i] ? '+' : '-', completed.functions[i]);
+            printf("STEADKEY_TRACE CALL %c %08" PRIxPTR "\n", completed.entering[i] ? '+' : '-', completed.functions[i]);
         for (size_t i = 0; i < completed.value_count; ++i) {
             const business_value_event *event = &completed.values[i];
             /* The serial sink need not expose credential or session bytes.
              * For CTAP expose the response status rather than the response body. */
-            printf("BKTRACE VALUE %u in=%zu out=%zu ok=%u command=%02x status=%02x\n", event->kind,
+            printf("STEADKEY_TRACE VALUE %u in=%zu out=%zu ok=%u command=%02x status=%02x\n", event->kind,
                    event->input_length, event->output_length, (unsigned)event->success,
                    event->kind == BUSINESS_VALUE_CTAP && event->input_length ? (unsigned)event->input[0] : 0,
                    event->kind == BUSINESS_VALUE_CTAP && event->output_length ? (unsigned)event->output[0] : 0);
         }
-        puts("BKTRACE END");
+        puts("STEADKEY_TRACE END");
         fflush(stdout);
         atomic_flag_clear_explicit(&busy, memory_order_release);
     }
@@ -43,7 +43,7 @@ static void serial_report(void *unused)
 bool board_trace_enter(const char *entry, size_t length)
 {
     if (atomic_flag_test_and_set_explicit(&busy, memory_order_acquire)) return false;
-    if ((!printer && xTaskCreate(serial_report, "bk_trace", 4096, NULL, tskIDLE_PRIORITY + 1, &printer) != pdPASS) ||
+    if ((!printer && xTaskCreate(serial_report, "steadkey_trace", 4096, NULL, tskIDLE_PRIORITY + 1, &printer) != pdPASS) ||
         !business_trace_begin()) {
         atomic_flag_clear_explicit(&busy, memory_order_release);
         return false;

@@ -15,7 +15,7 @@ static steadkey_result expand(const uint8_t master[KEY_SIZE], const uint8_t *lab
     if (length >= sizeof(info)) return STEADKEY_ERR_INVALID_ARGUMENT;
     memcpy(info, label, length);
     info[length] = 1;
-    return steadkey_hmac(BK_HASH_SHA256, master, KEY_SIZE, info, length + 1, key);
+    return steadkey_hmac(STEADKEY_HASH_SHA256, master, KEY_SIZE, info, length + 1, key);
 }
 
 steadkey_result vault_derive(vault_root_mac root_mac, const uint8_t material[PIN_MATERIAL_SIZE],

@@ -62,9 +62,9 @@ class SettingsRegressionTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(board.writes, [59, 60])
 
     def test_capture_expects_exact_key_down_and_up_per_character(self):
-        codes = SimpleNamespace(KEY_B=48, KEY_K=37, KEY_R=19)
-        self.assertEqual(suite.expected_key_events("bkr", codes),
-                         [(48, 1), (48, 0), (37, 1), (37, 0), (19, 1), (19, 0)])
+        codes = SimpleNamespace(KEY_S=31, KEY_K=37, KEY_R=19)
+        self.assertEqual(suite.expected_key_events("skr", codes),
+                         [(31, 1), (31, 0), (37, 1), (37, 0), (19, 1), (19, 0)])
 
 
 if __name__ == "__main__":

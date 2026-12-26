@@ -52,6 +52,7 @@ static steadkey_result open_records(bool need_pin, fido_records *out)
 }
 
 enum { NR_HEADER = 5, NR_NONCE = 12, NR_TAG = 16, NR_BODY = 33 };
+/* Part of existing non-resident credential IDs. Keep stable across brand changes. */
 static const uint8_t nr_magic[] = {'B', 'K', 'N', 'R'};
 _Static_assert(FIDO_SEALED_ID_MIN == NR_HEADER + NR_NONCE + NR_BODY + NR_TAG, "sealed ID minimum");
 _Static_assert(FIDO_SEALED_ID_MAX == FIDO_SEALED_ID_MIN + PASSKEY_KEY_MATERIAL_BYTES - 32 + PASSKEY_CRED_BLOB_MAX, "sealed ID maximum");
@@ -132,7 +133,7 @@ static steadkey_result unseal_credential(const uint8_t *id, size_t length, const
 steadkey_result fido_large_blob_key(const passkey_item_data *row, uint8_t out[32])
 {
     static const uint8_t purpose[] = "SteadKey largeBlobKey v1";
-    return steadkey_crypto_result(steadkey_hmac(BK_HASH_SHA256, row->key_material, passkey_key_bytes(row->algorithm), purpose, sizeof(purpose) - 1, out));
+    return steadkey_crypto_result(steadkey_hmac(STEADKEY_HASH_SHA256, row->key_material, passkey_key_bytes(row->algorithm), purpose, sizeof(purpose) - 1, out));
 }
 
 /* Find the account before writing. Restart after deleting legacy duplicates:
@@ -429,7 +430,7 @@ steadkey_result fido_sign_es384(const uint8_t scalar[48], const uint8_t *message
 steadkey_result fido_sign(const uint8_t scalar[32], const uint8_t *message, size_t length, uint8_t raw[64])
 {
     steadkey_p256_key key = {0};
-    steadkey_result rc = steadkey_p256_key_import(&key, BK_P256_SIGN_MESSAGE, scalar, 32);
+    steadkey_result rc = steadkey_p256_key_import(&key, STEADKEY_P256_SIGN_MESSAGE, scalar, 32);
     if (rc == STEADKEY_OK) rc = steadkey_p256_key_sign_message(&key, message, length, raw);
     steadkey_p256_key_clear(&key);
     return steadkey_crypto_result(rc);
@@ -1063,9 +1064,9 @@ steadkey_result fido_hmac_secret(const passkey_item_data *row, bool verified,
     uint8_t label[] = "SteadKey CredRandom v1";
     label[sizeof(label) - 1] = verified;
     uint8_t secret[32] = {0};
-    steadkey_result rc = steadkey_crypto_result(steadkey_hmac(BK_HASH_SHA256, row->key_material, passkey_key_bytes(row->algorithm), label, sizeof(label), secret));
+    steadkey_result rc = steadkey_crypto_result(steadkey_hmac(STEADKEY_HASH_SHA256, row->key_material, passkey_key_bytes(row->algorithm), label, sizeof(label), secret));
     for (size_t offset = 0; rc == STEADKEY_OK && offset < length; offset += 32)
-        rc = steadkey_crypto_result(steadkey_hmac(BK_HASH_SHA256, secret, sizeof(secret), salts + offset, 32, out + offset));
+        rc = steadkey_crypto_result(steadkey_hmac(STEADKEY_HASH_SHA256, secret, sizeof(secret), salts + offset, 32, out + offset));
     mbedtls_platform_zeroize(secret, sizeof(secret));
     return rc;
 }

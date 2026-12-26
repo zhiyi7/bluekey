@@ -262,7 +262,7 @@ bool steadkey_private_handshake_begin(const steadkey_private_link *link,
                          (int64_t)STEADKEY_PRIVATE_PENDING_HANDSHAKE_MAX_SECONDS * 1000000;
     steadkey_p256_key key = {0};
     uint8_t shared_secret[64];
-    steadkey_result status = steadkey_p256_key_generate(&key, BK_P256_DERIVE);
+    steadkey_result status = steadkey_p256_key_generate(&key, STEADKEY_P256_DERIVE);
     if (!status) status = steadkey_p256_key_public(&key, session.device_public);
     if (!status) status = steadkey_p256_key_agree(&key, client_public, shared_secret);
     steadkey_p256_key_clear(&key);
@@ -298,11 +298,11 @@ bool steadkey_private_handshake_finish(const steadkey_private_link *link,
     if (!owner_matches(link) || !session_id || !proof ||
         mbedtls_ct_memcmp(session.record.session_id, session_id, 16)) return false;
     uint8_t expected[32];
-    bool okay = steadkey_hmac(BK_HASH_SHA256, session.client_finished_key, 32,
+    bool okay = steadkey_hmac(STEADKEY_HASH_SHA256, session.client_finished_key, 32,
                             session.transcript_hash, 32, expected) == STEADKEY_OK &&
                 !mbedtls_ct_memcmp(expected, proof, sizeof(expected));
     if (okay && !session.record.ready) {
-        okay = steadkey_hmac(BK_HASH_SHA256, session.device_finished_key, 32,
+        okay = steadkey_hmac(STEADKEY_HASH_SHA256, session.device_finished_key, 32,
                             session.transcript_hash, 32, session.device_proof) == STEADKEY_OK;
         if (okay) {
             session.record.ready = true;

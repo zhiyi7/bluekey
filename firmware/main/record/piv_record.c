@@ -46,7 +46,7 @@ steadkey_result piv_state_find_unique(piv_storage_state *out)
     uint8_t wire[STATE_SIZE_V2];
     size_t length = 0;
     vault_item_key key = {0};
-    steadkey_result rc = record_prepare_root_key(BK_SCOPE_PIV, NULL, &key);
+    steadkey_result rc = record_prepare_root_key(STEADKEY_SCOPE_PIV, NULL, &key);
     if (rc == STEADKEY_OK) {
         rc = vault_read_item_limited(state_path, &key, wire, sizeof(wire), STATE_SIZE_V2, &length);
         if (rc == STEADKEY_ERR_VAULT_ITEM_NOT_FOUND) rc = STEADKEY_ERR_PIV_STATE_NOT_FOUND;
@@ -82,7 +82,7 @@ steadkey_result piv_state_upsert(const piv_storage_state *row)
     memcpy(wire + 14, row->puk, sizeof(row->puk));
     memcpy(wire + 22, row->management_key, row->management_key_length);
     vault_item_key key = {0};
-    steadkey_result rc = record_prepare_root_key(BK_SCOPE_PIV, NULL, &key);
+    steadkey_result rc = record_prepare_root_key(STEADKEY_SCOPE_PIV, NULL, &key);
     if (rc == STEADKEY_OK) rc = vault_write_item(state_path, &key, wire, sizeof(wire));
     mbedtls_platform_zeroize(&key, sizeof(key));
     mbedtls_platform_zeroize(wire, sizeof(wire));
@@ -294,7 +294,7 @@ steadkey_result piv_slot_delete(const vault_record_context *storage, uint8_t slo
 steadkey_result piv_record_open(vault_item_key *key)
 {
     if (!key) return STEADKEY_ERR_INVALID_ARGUMENT;
-    return record_prepare_root_key(BK_SCOPE_PIV, NULL, key);
+    return record_prepare_root_key(STEADKEY_SCOPE_PIV, NULL, key);
 }
 
 steadkey_result piv_slot_key_find_unique(const vault_record_context *storage, uint8_t slot,

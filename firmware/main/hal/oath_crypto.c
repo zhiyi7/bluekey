@@ -9,7 +9,7 @@ bool oath_make_proof(const uint8_t key[OATH_AUTH_KEY_BYTES],
                      const uint8_t challenge[OATH_CHALLENGE_BYTES], uint8_t proof[OATH_PROOF_BYTES])
 {
     if (!key || !challenge || !proof) return false;
-    if (steadkey_hmac(BK_HASH_SHA1, key, OATH_AUTH_KEY_BYTES, challenge, OATH_CHALLENGE_BYTES,
+    if (steadkey_hmac(STEADKEY_HASH_SHA1, key, OATH_AUTH_KEY_BYTES, challenge, OATH_CHALLENGE_BYTES,
                     proof) == STEADKEY_OK) return true;
     mbedtls_platform_zeroize(proof, OATH_PROOF_BYTES);
     return false;
@@ -30,9 +30,9 @@ steadkey_result oath_verify_proof(const uint8_t key[OATH_AUTH_KEY_BYTES],
 static steadkey_hash oath_hash(uint8_t algorithm)
 {
     switch (algorithm) {
-        case OATH_SHA1: return BK_HASH_SHA1;
-        case OATH_SHA256: return BK_HASH_SHA256;
-        case OATH_SHA512: return BK_HASH_SHA512;
+        case OATH_SHA1: return STEADKEY_HASH_SHA1;
+        case OATH_SHA256: return STEADKEY_HASH_SHA256;
+        case OATH_SHA512: return STEADKEY_HASH_SHA512;
         default: return 0;
     }
 }

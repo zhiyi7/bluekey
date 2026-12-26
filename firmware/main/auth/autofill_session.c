@@ -58,7 +58,7 @@ static bool verify_client(const uint8_t public_key[65], const uint8_t *message, 
 {
     if (!signature) return false;
     steadkey_p256_key key = {0};
-    const bool valid = !steadkey_p256_key_import(&key, BK_P256_VERIFY_MESSAGE, public_key, 65) &&
+    const bool valid = !steadkey_p256_key_import(&key, STEADKEY_P256_VERIFY_MESSAGE, public_key, 65) &&
         !steadkey_p256_key_verify_message(&key, message, length, signature);
     steadkey_p256_key_clear(&key);
     return valid;

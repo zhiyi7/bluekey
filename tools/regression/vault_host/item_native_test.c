@@ -192,7 +192,7 @@ steadkey_result steadkey_sha256(const uint8_t *input, size_t n, uint8_t out[32])
 }
 
 static uint8_t fake_device;
-steadkey_result root_service_named_record_key(bk_scope scope, const char *name, uint8_t out[32])
+steadkey_result root_service_named_record_key(steadkey_scope scope, const char *name, uint8_t out[32])
 {
     if (strlen(name) > VAULT_ITEM_NAME_BYTES) return STEADKEY_ERR_INVALID_ARGUMENT;
     expand(digest((uint32_t)scope + fake_device * 256u, (const uint8_t *)name, strlen(name)), out);
@@ -204,8 +204,8 @@ steadkey_result steadkey_hmac(steadkey_hash hash, const uint8_t *key, size_t k,
 {
     uint8_t data[32];
     expand(digest(digest(hash, key, k), p, size), data);
-    assert(hash != BK_HASH_SHA512);
-    memcpy(out, data, hash == BK_HASH_SHA1 ? 20 : 32);
+    assert(hash != STEADKEY_HASH_SHA512);
+    memcpy(out, data, hash == STEADKEY_HASH_SHA1 ? 20 : 32);
     return STEADKEY_OK;
 }
 
@@ -220,7 +220,7 @@ steadkey_result random_bytes(void *out, size_t n)
 }
 
 
-steadkey_result root_service_scope_enc_key(bk_scope scope, uint8_t out[32])
+steadkey_result root_service_scope_enc_key(steadkey_scope scope, uint8_t out[32])
 {
     return root_service_named_record_key(scope, "", out);
 }

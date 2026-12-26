@@ -280,9 +280,9 @@ steadkey_confirmation_result steadkey_management_finish_login(const ctap_ui *ui,
     memcpy(aad + sizeof(wrap_label) - 1, pending.session, sizeof(pending.session));
     memcpy(aad + sizeof(wrap_label) - 1 + sizeof(pending.session), pending.identity, sizeof(pending.identity));
     steadkey_confirmation_result result;
-    if (steadkey_hmac(BK_HASH_SHA256, pending.secret, sizeof(pending.secret),
+    if (steadkey_hmac(STEADKEY_HASH_SHA256, pending.secret, sizeof(pending.secret),
                      label, sizeof(label) - 1, next_transport) ||
-        steadkey_hmac(BK_HASH_SHA256, pending.secret, sizeof(pending.secret),
+        steadkey_hmac(STEADKEY_HASH_SHA256, pending.secret, sizeof(pending.secret),
                      wrap_label, sizeof(wrap_label) - 1, wrap_key) ||
         random_bytes(next_token, sizeof(next_token)) != STEADKEY_OK ||
         random_bytes(encrypted_token, STEADKEY_MANAGEMENT_TOKEN_NONCE_BYTES) != STEADKEY_OK ||

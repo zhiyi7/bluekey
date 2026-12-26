@@ -23,7 +23,7 @@ void record_banked_item_path(char *out, char area, const char *group,
 bool record_is_alnum(const uint8_t *bytes, size_t length);
 
 /* Resolve a record protection purpose through the shared root service. */
-steadkey_result record_prepare_root_key(bk_scope scope, const char *name, vault_item_key *key);
+steadkey_result record_prepare_root_key(steadkey_scope scope, const char *name, vault_item_key *key);
 /* Read one fixed-length record with the caller's prepared key. */
 steadkey_result record_read_exact(const char *path, const vault_item_key *key, uint8_t *wire,
     size_t size, steadkey_result missing);

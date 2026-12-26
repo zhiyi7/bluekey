@@ -940,7 +940,7 @@ static void expect_confirmation_control(const steadkey_private_link *link, const
         static const uint8_t wrap_label[] = "SteadKey management token wrap v1";
         uint8_t bound_session[16], wrap_key[32], aad[sizeof(wrap_label) - 1 + 16 + STEADKEY_MANAGEMENT_ID_BYTES], plain[STEADKEY_MANAGEMENT_TOKEN_BYTES];
         assert(steadkey_private_session_binding(link, bound_session));
-        assert(steadkey_hmac(BK_HASH_SHA256, NULL, 0, wrap_label, sizeof(wrap_label) - 1, wrap_key) == STEADKEY_OK);
+        assert(steadkey_hmac(STEADKEY_HASH_SHA256, NULL, 0, wrap_label, sizeof(wrap_label) - 1, wrap_key) == STEADKEY_OK);
         memcpy(aad, wrap_label, sizeof(wrap_label) - 1);
         memcpy(aad + sizeof(wrap_label) - 1, bound_session, 16);
         memcpy(aad + sizeof(wrap_label) - 1 + 16, identity, STEADKEY_MANAGEMENT_ID_BYTES);

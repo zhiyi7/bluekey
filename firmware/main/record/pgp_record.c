@@ -132,7 +132,7 @@ steadkey_result pgp_state_upsert(const pgp_storage_state *row)
     write_field(&p, row->login, row->login_length, v4 ? sizeof(row->login) : LEGACY_LOGIN);
     if (wide) write_field(&p, row->kdf, row->kdf_length, sizeof(row->kdf));
     vault_item_key key = {0};
-    steadkey_result rc = record_prepare_root_key(BK_SCOPE_OPENPGP, NULL, &key);
+    steadkey_result rc = record_prepare_root_key(STEADKEY_SCOPE_OPENPGP, NULL, &key);
     if (rc == STEADKEY_OK) rc = vault_write_item(path, &key, wire, p - wire);
     mbedtls_platform_zeroize(&key, sizeof(key));
     mbedtls_platform_zeroize(wire, size);
@@ -147,7 +147,7 @@ steadkey_result pgp_state_find_unique(pgp_storage_state *out)
     if (!wire) return STEADKEY_ERR_NO_MEMORY;
     size_t length = 0;
     vault_item_key key = {0};
-    steadkey_result rc = record_prepare_root_key(BK_SCOPE_OPENPGP, NULL, &key);
+    steadkey_result rc = record_prepare_root_key(STEADKEY_SCOPE_OPENPGP, NULL, &key);
     if (rc == STEADKEY_OK) {
         rc = vault_read_item_limited(path, &key, wire, WIRE_MAX, WIRE_MAX, &length);
         if (rc == STEADKEY_ERR_VAULT_ITEM_NOT_FOUND) rc = STEADKEY_ERR_OPENPGP_STATE_NOT_FOUND;

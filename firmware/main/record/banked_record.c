@@ -41,9 +41,9 @@ steadkey_result record_banked_key(record_banked_group group, const vault_item_ke
 {
     if ((unsigned)group >= RECORD_BANK_GROUP_COUNT || !out) return STEADKEY_ERR_INVALID_ARGUMENT;
     if (group == RECORD_BANK_PASSKEY_SUMMARY)
-        return record_prepare_root_key(BK_SCOPE_FIDO, groups[group], out);
+        return record_prepare_root_key(STEADKEY_SCOPE_FIDO, groups[group], out);
     if (group == RECORD_BANK_LOGIN_WEB || group == RECORD_BANK_LOGIN_ANDROID || group == RECORD_BANK_LOGIN_IOS)
-        return record_prepare_root_key(BK_SCOPE_VAULT, "login-index", out);
+        return record_prepare_root_key(STEADKEY_SCOPE_VAULT, "login-index", out);
     if (!pin_key) return STEADKEY_ERR_INVALID_ARGUMENT;
     return record_mix_key(pin_key, groups[group], strlen(groups[group]), out);
 }
@@ -71,7 +71,7 @@ void record_banked_access_close(record_banked_access *access)
 
 steadkey_result record_passkey_proof_key(vault_item_key *out)
 {
-    return record_prepare_root_key(BK_SCOPE_FIDO, "passkey-proof", out);
+    return record_prepare_root_key(STEADKEY_SCOPE_FIDO, "passkey-proof", out);
 }
 
 steadkey_result record_banked_count(record_banked_group group, char area, uint32_t *count)

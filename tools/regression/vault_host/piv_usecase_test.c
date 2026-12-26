@@ -65,8 +65,8 @@ steadkey_result vault_delete_item(const char *path)
     memset(rows + i, 0, sizeof(rows[i])); return STEADKEY_OK;
 }
 steadkey_result vault_delete_namespace(const char *path) { assert(!strcmp(path,"piv")); return STEADKEY_OK; }
-steadkey_result record_prepare_root_key(bk_scope scope, const char *name, vault_item_key *key)
-{ assert(scope == BK_SCOPE_PIV && !name); key->bytes[0] = 42; return STEADKEY_OK; }
+steadkey_result record_prepare_root_key(steadkey_scope scope, const char *name, vault_item_key *key)
+{ assert(scope == STEADKEY_SCOPE_PIV && !name); key->bytes[0] = 42; return STEADKEY_OK; }
 steadkey_result record_read_exact(const char *p, const vault_item_key *k, uint8_t *wire, size_t n, steadkey_result missing)
 {
     size_t got = 0;

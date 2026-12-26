@@ -17,7 +17,7 @@ steadkey_result fido_config_find_unique(fido_config_data *out)
     uint8_t wire[4 + FIDO_MIN_PIN_RP_MAX * 32];
     size_t length = 0;
     vault_item_key key = {0};
-    steadkey_result rc = record_prepare_root_key(BK_SCOPE_FIDO, NULL, &key);
+    steadkey_result rc = record_prepare_root_key(STEADKEY_SCOPE_FIDO, NULL, &key);
     if (rc == STEADKEY_OK)
         rc = vault_read_item_limited(config_path, &key, wire, sizeof(wire), sizeof(wire), &length);
     mbedtls_platform_zeroize(&key, sizeof(key));
@@ -45,7 +45,7 @@ steadkey_result fido_config_upsert(const fido_config_data *data)
         data->min_pin_length, data->min_pin_rp_count};
     memcpy(wire + 4, data->min_pin_rp_hashes, 32u * wire[3]);
     vault_item_key key = {0};
-    steadkey_result rc = record_prepare_root_key(BK_SCOPE_FIDO, NULL, &key);
+    steadkey_result rc = record_prepare_root_key(STEADKEY_SCOPE_FIDO, NULL, &key);
     if (rc == STEADKEY_OK) rc = vault_write_item(config_path, &key, wire, 4u + 32u * wire[3]);
     mbedtls_platform_zeroize(&key, sizeof(key));
     return rc;
@@ -64,7 +64,7 @@ steadkey_result fido_large_blob_find_unique(uint8_t *out, size_t capacity, size_
 {
     if (!out || !out_length) return STEADKEY_ERR_INVALID_ARGUMENT;
     vault_item_key key = {0};
-    steadkey_result rc = record_prepare_root_key(BK_SCOPE_FIDO, "fido_lblob", &key);
+    steadkey_result rc = record_prepare_root_key(STEADKEY_SCOPE_FIDO, "fido_lblob", &key);
     if (rc == STEADKEY_OK)
         rc = vault_read_item_limited(blob_path, &key, out, capacity, FIDO_LARGE_BLOB_MAX_BYTES, out_length);
     mbedtls_platform_zeroize(&key, sizeof(key));
@@ -88,7 +88,7 @@ steadkey_result fido_large_blob_upsert(const uint8_t *data, size_t length)
     steadkey_result rc = validate_large_blob(data, length);
     if (rc != STEADKEY_OK) return rc;
     vault_item_key key = {0};
-    rc = record_prepare_root_key(BK_SCOPE_FIDO, "fido_lblob", &key);
+    rc = record_prepare_root_key(STEADKEY_SCOPE_FIDO, "fido_lblob", &key);
     if (rc == STEADKEY_OK) rc = vault_write_item(blob_path, &key, data, length);
     mbedtls_platform_zeroize(&key, sizeof(key));
     return rc;
@@ -102,7 +102,7 @@ steadkey_result fido_ppuat_find_unique(fido_ppuat_data *out)
     if (!out) return STEADKEY_ERR_INVALID_ARGUMENT;
     uint8_t wire[PPUAT_SIZE];
     vault_item_key key = {0};
-    steadkey_result rc = record_prepare_root_key(BK_SCOPE_FIDO, NULL, &key);
+    steadkey_result rc = record_prepare_root_key(STEADKEY_SCOPE_FIDO, NULL, &key);
     if (rc == STEADKEY_OK) rc = record_read_exact(ppuat_path, &key, wire, sizeof(wire), STEADKEY_ERR_FIDO_PPUAT_NOT_FOUND);
     mbedtls_platform_zeroize(&key, sizeof(key));
     if (rc == STEADKEY_OK && (wire[0] != 1 || wire[2] > 1)) rc = STEADKEY_ERR_RECORD_FORMAT_INVALID;
@@ -128,7 +128,7 @@ steadkey_result fido_ppuat_upsert(const fido_ppuat_data *data)
     memcpy(wire + PPUAT_ID, data->identifier, sizeof(data->identifier));
     memcpy(wire + PPUAT_CREDENTIAL_STATE, data->credential_state, sizeof(data->credential_state));
     vault_item_key key = {0};
-    steadkey_result rc = record_prepare_root_key(BK_SCOPE_FIDO, NULL, &key);
+    steadkey_result rc = record_prepare_root_key(STEADKEY_SCOPE_FIDO, NULL, &key);
     if (rc == STEADKEY_OK) rc = vault_write_item(ppuat_path, &key, wire, sizeof(wire));
     mbedtls_platform_zeroize(&key, sizeof(key));
     mbedtls_platform_zeroize(wire, sizeof(wire));
@@ -140,7 +140,7 @@ steadkey_result fido_nr_find_unique(vault_item_key *out)
     if (!out) return STEADKEY_ERR_INVALID_ARGUMENT;
     vault_item_key record;
     vault_item_key key = {0};
-    steadkey_result rc = record_prepare_root_key(BK_SCOPE_FIDO, NULL, &key);
+    steadkey_result rc = record_prepare_root_key(STEADKEY_SCOPE_FIDO, NULL, &key);
     if (rc == STEADKEY_OK) rc = record_read_exact(nr_path, &key, record.bytes, sizeof(record.bytes),
         STEADKEY_ERR_FIDO_NR_KEY_NOT_FOUND);
     mbedtls_platform_zeroize(&key, sizeof(key));
@@ -156,7 +156,7 @@ steadkey_result fido_nr_create(const vault_item_key *prepared_key)
     if (exists != STEADKEY_ERR_VAULT_ITEM_NOT_FOUND)
         return exists == STEADKEY_OK ? STEADKEY_ERR_ALREADY_EXISTS : exists;
     vault_item_key key = {0};
-    steadkey_result rc = record_prepare_root_key(BK_SCOPE_FIDO, NULL, &key);
+    steadkey_result rc = record_prepare_root_key(STEADKEY_SCOPE_FIDO, NULL, &key);
     if (rc == STEADKEY_OK) rc = vault_write_item(nr_path, &key, prepared_key->bytes, sizeof(prepared_key->bytes));
     mbedtls_platform_zeroize(&key, sizeof(key));
     return rc;

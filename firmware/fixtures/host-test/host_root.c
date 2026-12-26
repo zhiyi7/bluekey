@@ -34,7 +34,7 @@ steadkey_result platform_root_hmac(uint8_t block, const void *input, size_t leng
 {
     static const uint8_t simulated_key[32] = {0xb1, 0x9d, 0x64, 0x91, 0x42};
     if (block != 2 || getenv("STEADKEY_TEST_ROOT_UNAVAILABLE")) return STEADKEY_ERR_ACCESS_DENIED;
-    return steadkey_hmac(BK_HASH_SHA256, simulated_key, sizeof(simulated_key), input, length, output) ? STEADKEY_ERR_IO_FAILURE : STEADKEY_OK;
+    return steadkey_hmac(STEADKEY_HASH_SHA256, simulated_key, sizeof(simulated_key), input, length, output) ? STEADKEY_ERR_IO_FAILURE : STEADKEY_OK;
 }
 
 const char *platform_board_name(void) { return "esp32-s3-supermini"; }

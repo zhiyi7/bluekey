@@ -5,7 +5,7 @@
 #include <string.h>
 
 static smartcard_oath_session session;
-static uint8_t device_id[8] = "BKOTEST1";
+static uint8_t device_id[8] = "SKOTEST1";
 /* Synthetic fixture password: steadkey-oath-fixture. This image has no Vault. */
 static uint8_t access_key[OATH_AUTH_KEY_BYTES] = {
     0x82, 0xd3, 0xbf, 0xb1, 0xf8, 0xbe, 0x99, 0x2e, 0xe2, 0x8c, 0xf6, 0x05, 0xb2, 0x39, 0x68, 0x34

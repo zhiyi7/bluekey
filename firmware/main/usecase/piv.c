@@ -189,7 +189,7 @@ static steadkey_result slot_public_key(const piv_slot_key *blob, uint8_t *out, s
         return steadkey_crypto_result(steadkey_x25519_public_key(blob->bytes, out));
     }
     steadkey_p256_key key = {0};
-    steadkey_result rc = steadkey_crypto_result(steadkey_p256_key_import(&key, BK_P256_EXPORT,
+    steadkey_result rc = steadkey_crypto_result(steadkey_p256_key_import(&key, STEADKEY_P256_EXPORT,
         blob->bytes, blob->length));
     if (rc == STEADKEY_OK) rc = steadkey_crypto_result(steadkey_p256_key_public(&key, out));
     steadkey_p256_key_clear(&key);
@@ -325,7 +325,7 @@ steadkey_result steadkey_piv_import(uint8_t slot, uint8_t algorithm, uint8_t pin
     if (algorithm == STEADKEY_PIV_P256) {
         steadkey_p256_key test = {0};
         bool valid = !steadkey_p256_key_import(&test,
-            steadkey_piv_key_management_slot(slot) ? BK_P256_DERIVE : BK_P256_SIGN_HASH, scalar, 32);
+            steadkey_piv_key_management_slot(slot) ? STEADKEY_P256_DERIVE : STEADKEY_P256_SIGN_HASH, scalar, 32);
         steadkey_p256_key_clear(&test);
         if (!valid) return STEADKEY_ERR_INVALID_ARGUMENT;
     }
@@ -368,7 +368,7 @@ steadkey_result steadkey_piv_prepare_key_use(uint8_t slot, uint8_t algorithm, bo
     if (rc == STEADKEY_OK) {
         if (algorithm == STEADKEY_PIV_P256) {
             rc = steadkey_crypto_result(steadkey_p256_key_import(&use->key,
-                agreement ? BK_P256_DERIVE : BK_P256_SIGN_HASH, blob.bytes, blob.length));
+                agreement ? STEADKEY_P256_DERIVE : STEADKEY_P256_SIGN_HASH, blob.bytes, blob.length));
         } else {
             memcpy(use->raw_key, blob.bytes, blob.length);
         }
@@ -390,7 +390,7 @@ steadkey_result steadkey_piv_finish_key_use(steadkey_piv_key_use *use, const uin
     if (output && (input || (!use->agreement && use->algorithm == STEADKEY_PIV_ED25519))) {
         steadkey_result result;
         if (piv_rsa_bytes(use->algorithm)) {
-            result = steadkey_rsa_use(BK_RSA_RAW, piv_rsa_bytes(use->algorithm), use->raw_key,
+            result = steadkey_rsa_use(STEADKEY_RSA_RAW, piv_rsa_bytes(use->algorithm), use->raw_key,
                 input, input_length, output, NULL);
         } else if (use->algorithm == STEADKEY_PIV_P384) {
             result = steadkey_nist_use(48, use->raw_key, use->agreement, input, input_length, output);
@@ -416,13 +416,13 @@ static steadkey_result sign_certificate(const void *context, const uint8_t *mess
 {
     const piv_slot_key *key = context;
     if (piv_rsa_bytes(key->algorithm))
-        return steadkey_rsa_use(BK_RSA_SIGN_CERT, piv_rsa_bytes(key->algorithm), key->bytes, message, length, raw, NULL);
+        return steadkey_rsa_use(STEADKEY_RSA_SIGN_CERT, piv_rsa_bytes(key->algorithm), key->bytes, message, length, raw, NULL);
     if (key->algorithm == STEADKEY_PIV_P384)
         return steadkey_p384_sign_message(true, key->bytes, message, length, raw);
     if (key->algorithm == STEADKEY_PIV_ED25519)
         return steadkey_crypto_result(steadkey_ed25519_sign(key->bytes, message, length, raw));
     steadkey_p256_key signer = {0};
-    steadkey_result rc = steadkey_crypto_result(steadkey_p256_key_import(&signer, BK_P256_SIGN_MESSAGE,
+    steadkey_result rc = steadkey_crypto_result(steadkey_p256_key_import(&signer, STEADKEY_P256_SIGN_MESSAGE,
         key->bytes, key->length));
     if (rc == STEADKEY_OK) rc = steadkey_crypto_result(steadkey_p256_key_sign_message(&signer, message, length, raw));
     steadkey_p256_key_clear(&signer);

@@ -336,7 +336,7 @@ steadkey_result totp_find_many(const vault_record_context *storage, vault_item_c
 steadkey_result totp_prepare_key(const uint8_t *access_key, vault_item_key *out)
 {
     vault_item_key base = {0};
-    steadkey_result rc = record_prepare_root_key(BK_SCOPE_OATH, "totp-storage", &base);
+    steadkey_result rc = record_prepare_root_key(STEADKEY_SCOPE_OATH, "totp-storage", &base);
     if (rc == STEADKEY_OK && access_key) rc = record_mix_key(&base, access_key, OATH_AUTH_KEY_BYTES, out);
     else if (rc == STEADKEY_OK) *out = base;
     mbedtls_platform_zeroize(&base, sizeof(base));

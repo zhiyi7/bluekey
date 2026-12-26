@@ -56,7 +56,7 @@ steadkey_result usb_otp_slots_load(usb_otp_slots_state *out)
     if (!out) return STEADKEY_ERR_INVALID_ARGUMENT;
     uint8_t wire[WIRE_SIZE];
     vault_item_key key = {0};
-    steadkey_result rc = record_prepare_root_key(BK_SCOPE_USB_OTP, NULL, &key);
+    steadkey_result rc = record_prepare_root_key(STEADKEY_SCOPE_USB_OTP, NULL, &key);
     if (rc == STEADKEY_OK) rc = load(&key, wire);
     if (rc == STEADKEY_OK) {
         *out = (usb_otp_slots_state){.programming_sequence = wire[1]};
@@ -91,7 +91,7 @@ steadkey_result usb_otp_slots_store(const usb_otp_slots_state *state)
             memcpy(wire + V1_SIZE + i * CODE_SIZE, state->slots[i].access_code, CODE_SIZE);
     }
     vault_item_key key = {0};
-    steadkey_result rc = record_prepare_root_key(BK_SCOPE_USB_OTP, NULL, &key);
+    steadkey_result rc = record_prepare_root_key(STEADKEY_SCOPE_USB_OTP, NULL, &key);
     if (rc == STEADKEY_OK) rc = vault_write_item(path, &key, wire, sizeof(wire));
     mbedtls_platform_zeroize(wire, sizeof(wire));
     mbedtls_platform_zeroize(&key, sizeof(key));

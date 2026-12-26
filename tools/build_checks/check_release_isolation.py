@@ -18,7 +18,7 @@ SYMBOL = re.compile(r"(?:steadkey_ble_credit_trace_.*|steadkey_crypto_test_.*|va
                     r"__cyg_profile_func_(?:enter|exit)|business_trace_.*|board_trace_.*|"
                     r"__wrap_(?:cbor_parse|cbor_text_is|steadkey_fido_cbor_request|steadkey_private_session_binding|steadkey_private_receive|usb_ccid_poll)|"
                     r"__wrap_ble_hs_hci_evt_process|__wrap_ble_transport_to_ll_acl_impl)(?:\..*)?$")
-MARKERS = (b"BKTRACE BEGIN", b"SteadKey OATH fixture:")
+MARKERS = (b"STEADKEY_TRACE BEGIN", b"STEADKEY_TOUCH BEGIN", b"SteadKey OATH fixture:")
 
 
 def deny(condition, message):

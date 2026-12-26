@@ -574,7 +574,7 @@ async def run(port, pin, pair, full, only=None, peer_id=None, initialize_pin=Fal
             recent = await asyncio.to_thread(buttons.read_available_log, 8192)
             lines = recent.decode(errors="replace").splitlines()
             relevant = [line for line in lines if any(marker in line for marker in
-                        ("BLE connected", "BLE disconnected", "ENC change", "timeout", "BKTRACE", "item", "Vault", "assert", "abort"))]
+                        ("BLE connected", "BLE disconnected", "ENC change", "timeout", "STEADKEY_TRACE", "item", "Vault", "assert", "abort"))]
             if relevant:
                 print("ITEM_DIAGNOSTIC\n" + "\n".join(relevant[-40:]), flush=True)
             raise

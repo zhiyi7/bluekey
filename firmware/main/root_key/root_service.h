@@ -16,4 +16,4 @@ bool root_service_is_software(void);
  * STEADKEY_ERR_RANDOM_GENERATION_FAILED means the binding and hardware root are absent. */
 steadkey_result root_service_entropy_mac(const void *data, size_t length, uint8_t out[KEY_SIZE]);
 bool root_service_bond_keys(uint8_t encryption[KEY_SIZE], uint8_t tweak[KEY_SIZE]);
-bool root_service_scope_generation(bk_scope scope, uint8_t out[16]);
+bool root_service_scope_generation(steadkey_scope scope, uint8_t out[16]);

@@ -40,11 +40,11 @@ static void print_trace(void *unused)
     static const char *const names[] = {"dispatch", "wait", "button", "wait_result", "usb_reply"};
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        printf("BKTOUCH BEGIN command=%02x max_poll_gap_us=%" PRIi64 " lost=%u\n",
+        printf("STEADKEY_TOUCH BEGIN command=%02x max_poll_gap_us=%" PRIi64 " lost=%u\n",
                command, max_gap, dropped);
         for (unsigned i = 0; i < count; ++i)
-            printf("BKTOUCH %" PRIi64 " %s %d\n", events[i].at, names[events[i].kind], events[i].value);
-        puts("BKTOUCH END");
+            printf("STEADKEY_TOUCH %" PRIi64 " %s %d\n", events[i].at, names[events[i].kind], events[i].value);
+        puts("STEADKEY_TOUCH END");
         fflush(stdout);
         portENTER_CRITICAL(&guard);
         ready = false;
@@ -56,7 +56,7 @@ extern void __real_board_hardware_init(void);
 void __wrap_board_hardware_init(void)
 {
     __real_board_hardware_init();
-    (void)xTaskCreate(print_trace, "bk_touch", 3072, NULL, tskIDLE_PRIORITY + 1, &printer);
+    (void)xTaskCreate(print_trace, "steadkey_touch", 3072, NULL, tskIDLE_PRIORITY + 1, &printer);
 }
 
 extern void __real_steadkey_usb_ctaphid_dispatch(const usb_hid_message *, bool, const char *);

@@ -28,7 +28,7 @@ static bool valid_area(vault_item_area area)
 static steadkey_result purpose_key(const char *path, vault_item_key *key)
 {
     const char *name = strrchr(path, '/');
-    const steadkey_result rc = root_service_named_record_key(BK_SCOPE_VAULT, name + 1, key->bytes);
+    const steadkey_result rc = root_service_named_record_key(STEADKEY_SCOPE_VAULT, name + 1, key->bytes);
     return rc == STEADKEY_ERR_CRYPTO_PROVIDER_STATE_INVALID ? STEADKEY_ERR_PIN_ROOT_KEY_UNAVAILABLE : steadkey_crypto_result(rc);
 }
 

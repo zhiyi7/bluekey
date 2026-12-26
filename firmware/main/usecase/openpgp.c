@@ -351,7 +351,7 @@ static openpgp_outcome public_key(pgp_storage_state *state, openpgp_role role, b
     }
     out->key_length = 65;
     steadkey_p256_key key = {0};
-    const bool okay = !steadkey_p256_key_import(&key, role == OPENPGP_DECRYPTION ? BK_P256_DERIVE : BK_P256_SIGN_HASH,
+    const bool okay = !steadkey_p256_key_import(&key, role == OPENPGP_DECRYPTION ? STEADKEY_P256_DERIVE : STEADKEY_P256_SIGN_HASH,
         slot->scalar, 32) && !steadkey_p256_key_public(&key, out->data.key);
     steadkey_p256_key_clear(&key);
     return okay ? OPENPGP_OK : OPENPGP_STORAGE_FAILURE;
@@ -384,7 +384,7 @@ static openpgp_outcome import_key(pgp_storage_state *state, const openpgp_reques
         } else {
             steadkey_p256_key test = {0};
             valid = !steadkey_p256_key_import(&test,
-                request->role == OPENPGP_DECRYPTION ? BK_P256_DERIVE : BK_P256_SIGN_HASH, scalar, width);
+                request->role == OPENPGP_DECRYPTION ? STEADKEY_P256_DERIVE : STEADKEY_P256_SIGN_HASH, scalar, width);
             steadkey_p256_key_clear(&test);
         }
         if (!valid) {
@@ -425,7 +425,7 @@ static openpgp_outcome private_operation(pgp_storage_state *state, const openpgp
     out->key_length = result_size;
     if (rsa) {
         out->key_length = rsa;
-        okay = !steadkey_rsa_use(agreement ? BK_RSA_DECRYPT : BK_RSA_SIGN, rsa, slot->scalar,
+        okay = !steadkey_rsa_use(agreement ? STEADKEY_RSA_DECRYPT : STEADKEY_RSA_SIGN, rsa, slot->scalar,
             request->value, request->length, agreement ? out->data.agreement : out->data.signature, &out->key_length);
     } else if (slot->algorithm == PGP_ALG_X25519) {
         okay = steadkey_x25519_agree(slot->scalar, request->value, out->data.agreement) == STEADKEY_OK;
@@ -436,7 +436,7 @@ static openpgp_outcome private_operation(pgp_storage_state *state, const openpgp
                                  agreement ? out->data.agreement : out->data.signature);
     } else {
         steadkey_p256_key key = {0};
-        if (steadkey_p256_key_import(&key, agreement ? BK_P256_DERIVE : BK_P256_SIGN_HASH,
+        if (steadkey_p256_key_import(&key, agreement ? STEADKEY_P256_DERIVE : STEADKEY_P256_SIGN_HASH,
                                     slot->scalar, 32)) {
             steadkey_p256_key_clear(&key);
             return OPENPGP_NOT_FOUND;

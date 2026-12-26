@@ -255,14 +255,14 @@ async def test_keyboard(buttons, pin, peer, serial, event_path):
         async with management_session(buttons, pin, peer) as (board, _):
             await ble.expect(ble.STATUS_CODE["notFound"], named_call(board, "shortcut.read", {2: 0}))
             try:
-                await named_call(board, "shortcut.write", {2: 0, 3: "bkrshort"})
-                require((await named_call(board, "shortcut.read", {2: 0}))[1] == "bkrshort", "Shortcut readback")
-                await capture_gesture(keyboard, "bkrshort", "请短按 BOOT 一次，验证实体快捷输入。", buttons)
+                await named_call(board, "shortcut.write", {2: 0, 3: "skrshort"})
+                require((await named_call(board, "shortcut.read", {2: 0}))[1] == "skrshort", "Shortcut readback")
+                await capture_gesture(keyboard, "skrshort", "请短按 BOOT 一次，验证实体快捷输入。", buttons)
                 try:
-                    config = StaticPasswordSlotConfiguration(encode("bkrotp", KEYBOARD_LAYOUT.US)).append_cr(False)
+                    config = StaticPasswordSlotConfiguration(encode("skrotp", KEYBOARD_LAYOUT.US)).append_cr(False)
                     otp.put_configuration(SLOT.ONE, config)
                     require(otp.get_config_state().is_configured(SLOT.ONE), "OTP slot 1 must be configured")
-                    await capture_gesture(keyboard, "bkrotp", "请短按 BOOT 一次，验证 USB 静态 OTP 优先。", buttons)
+                    await capture_gesture(keyboard, "skrotp", "请短按 BOOT 一次，验证 USB 静态 OTP 优先。", buttons)
                 finally:
                     if otp.get_config_state().is_configured(SLOT.ONE):
                         otp.delete_slot(SLOT.ONE)

@@ -85,7 +85,7 @@ steadkey_result platform_root_hmac(uint8_t block, const void *input, size_t leng
     if ((!input && length) || !output) return STEADKEY_ERR_INVALID_ARGUMENT;
     uint8_t key[32];
     if (!read_root_key(block, key)) return STEADKEY_ERR_ROOT_BINDING_HARDWARE_SLOT_UNAVAILABLE;
-    steadkey_result status = steadkey_hmac(BK_HASH_SHA256, key, sizeof(key), input, length, output);
+    steadkey_result status = steadkey_hmac(STEADKEY_HASH_SHA256, key, sizeof(key), input, length, output);
     mbedtls_platform_zeroize(key, sizeof(key));
     return status == STEADKEY_OK ? STEADKEY_OK : STEADKEY_ERR_IO_FAILURE;
 }

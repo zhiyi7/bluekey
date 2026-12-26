@@ -61,7 +61,7 @@ static bool key_management_slot(uint8_t slot)
 
 static bool new_key(uint8_t slot, steadkey_p256_key *key)
 {
-    return !steadkey_p256_key_generate(key, key_management_slot(slot) ? BK_P256_DERIVE : BK_P256_SIGN_HASH);
+    return !steadkey_p256_key_generate(key, key_management_slot(slot) ? STEADKEY_P256_DERIVE : STEADKEY_P256_SIGN_HASH);
 }
 
 static bool initialize_key(piv_slot *slot, uint8_t reference)

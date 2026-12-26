@@ -30,9 +30,9 @@ static struct { uint8_t data[8192]; size_t length; } vault;
 static bool fail_write, fail_next_read;
 static unsigned reads, writes;
 
-steadkey_result record_prepare_root_key(bk_scope scope, const char *name, vault_item_key *key)
+steadkey_result record_prepare_root_key(steadkey_scope scope, const char *name, vault_item_key *key)
 {
-    assert(scope == BK_SCOPE_OPENPGP && !name);
+    assert(scope == STEADKEY_SCOPE_OPENPGP && !name);
     memset(key, 0x29, sizeof(*key));
     return STEADKEY_OK;
 }
@@ -102,7 +102,7 @@ steadkey_result steadkey_p256_key_import(steadkey_p256_key *key, steadkey_p256_u
     const uint8_t *scalar, size_t length)
 {
     assert(scalar[0] == 0x33 && length == 32);
-    assert(use == BK_P256_DERIVE || use == BK_P256_SIGN_HASH);
+    assert(use == STEADKEY_P256_DERIVE || use == STEADKEY_P256_SIGN_HASH);
     key->opaque = use + 1;
     return STEADKEY_OK;
 }
@@ -120,7 +120,7 @@ steadkey_result steadkey_p256_key_public(const steadkey_p256_key *key, uint8_t p
 steadkey_result steadkey_p256_key_sign_hash(const steadkey_p256_key *key,
     const uint8_t hash[32], uint8_t signature[64])
 {
-    assert(key->opaque == BK_P256_SIGN_HASH + 1 && !hash[0]);
+    assert(key->opaque == STEADKEY_P256_SIGN_HASH + 1 && !hash[0]);
     memset(signature, 0x5a, 64);
     return STEADKEY_OK;
 }
@@ -128,7 +128,7 @@ steadkey_result steadkey_p256_key_sign_hash(const steadkey_p256_key *key,
 steadkey_result steadkey_p256_key_agree(const steadkey_p256_key *key,
     const uint8_t point[65], uint8_t output[32])
 {
-    assert(key->opaque == BK_P256_DERIVE + 1 && point[0] == 4);
+    assert(key->opaque == STEADKEY_P256_DERIVE + 1 && point[0] == 4);
     memset(output, 0x5b, 32);
     return STEADKEY_OK;
 }

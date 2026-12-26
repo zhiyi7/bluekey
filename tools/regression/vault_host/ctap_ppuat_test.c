@@ -143,8 +143,8 @@ static void ppuat_decrypt_field(const uint8_t ppuat[32], const char *info,
     size_t info_len = strlen(info);
     memcpy(labeled, info, info_len);
     labeled[info_len] = 0x01;
-    assert(!steadkey_hmac(BK_HASH_SHA256, salt, sizeof(salt), ppuat, 32, prk));
-    assert(!steadkey_hmac(BK_HASH_SHA256, prk, sizeof(prk), labeled, info_len + 1, okm));
+    assert(!steadkey_hmac(STEADKEY_HASH_SHA256, salt, sizeof(salt), ppuat, 32, prk));
+    assert(!steadkey_hmac(STEADKEY_HASH_SHA256, prk, sizeof(prk), labeled, info_len + 1, okm));
     aes_cbc_op(false, okm, 16, enc, enc + 16, plain, 16);
 }
 
@@ -193,9 +193,9 @@ static void establish_pin_v2_secret(const ctap_ui *ui, uint8_t client_pub[65], u
     static const uint8_t salt[32] = {0};
     static const uint8_t hmac_info[] = "CTAP2 HMAC key\x01";
     static const uint8_t aes_info[] = "CTAP2 AES key\x01";
-    assert(!steadkey_hmac(BK_HASH_SHA256, salt, sizeof(salt), raw, 32, prk));
-    assert(!steadkey_hmac(BK_HASH_SHA256, prk, 32, hmac_info, sizeof(hmac_info) - 1, secret));
-    assert(!steadkey_hmac(BK_HASH_SHA256, prk, 32, aes_info, sizeof(aes_info) - 1, secret + 32));
+    assert(!steadkey_hmac(STEADKEY_HASH_SHA256, salt, sizeof(salt), raw, 32, prk));
+    assert(!steadkey_hmac(STEADKEY_HASH_SHA256, prk, 32, hmac_info, sizeof(hmac_info) - 1, secret));
+    assert(!steadkey_hmac(STEADKEY_HASH_SHA256, prk, 32, aes_info, sizeof(aes_info) - 1, secret + 32));
 }
 
 static uint8_t pin_v2_set_or_change(const ctap_ui *ui, const char *old_pin, const char *new_pin)
@@ -222,7 +222,7 @@ static uint8_t pin_v2_set_or_change(const ctap_ui *ui, const char *old_pin, cons
         auth_len = 112;
     }
     uint8_t mac[32];
-    assert(!steadkey_hmac(BK_HASH_SHA256, secret, 32, auth_msg, auth_len, mac));
+    assert(!steadkey_hmac(STEADKEY_HASH_SHA256, secret, 32, auth_msg, auth_len, mac));
 
     uint8_t req[300], rsp[CTAP_LIMIT];
     req[0] = 0x06;
@@ -276,7 +276,7 @@ static void register_resident(const ctap_ui *ui, const char *pin, const char *rp
     uint8_t tok[32], client_hash[32], mac[32];
     assert(pin_v2_get_token(ui, pin, 0x01, rp, tok) == 0x00);
     assert(random_bytes(client_hash, sizeof(client_hash)) == STEADKEY_OK);
-    assert(!steadkey_hmac(BK_HASH_SHA256, tok, 32, client_hash, 32, mac));
+    assert(!steadkey_hmac(STEADKEY_HASH_SHA256, tok, 32, client_hash, 32, mac));
 
     uint8_t req[512], rsp[CTAP_LIMIT];
     req[0] = 0x01;
@@ -339,7 +339,7 @@ static uint8_t register_non_resident(int alg, const ctap_ui *ui, const char *pin
     uint8_t tok[32], client_hash[32], mac[32];
     assert(pin_v2_get_token(ui, pin, 0x01, rp, tok) == 0x00);
     assert(random_bytes(client_hash, sizeof(client_hash)) == STEADKEY_OK);
-    assert(!steadkey_hmac(BK_HASH_SHA256, tok, 32, client_hash, 32, mac));
+    assert(!steadkey_hmac(STEADKEY_HASH_SHA256, tok, 32, client_hash, 32, mac));
 
     uint8_t req[640], rsp[CTAP_LIMIT];
     req[0] = 0x01;
@@ -435,7 +435,7 @@ static uint8_t assert_with_key(const ctap_ui *ui, const char *pin, const char *r
     }
     uint8_t tok[32];
     assert(pin_v2_get_token(ui, pin, 0x02, rp, tok) == 0x00);
-    assert(!steadkey_hmac(BK_HASH_SHA256, tok, 32, challenge, 32, mac));
+    assert(!steadkey_hmac(STEADKEY_HASH_SHA256, tok, 32, challenge, 32, mac));
     cbor_head(&w, 5, 4 + (cred_id != NULL) + get_cred_blob);
     cbor_int(&w, 1); cbor_text(&w, rp);
     cbor_int(&w, 2); cbor_bytes(&w, challenge, 32);
@@ -519,7 +519,7 @@ static void malformed_extension(const ctap_ui *ui, const uint8_t id[RESIDENT_ID_
 {
     uint8_t token[32], challenge[32] = {1}, mac[32], req[256] = {2}, rsp[CTAP_LIMIT];
     assert(!pin_v2_get_token(ui, "1111", 2, "google.com", token));
-    assert(!steadkey_hmac(BK_HASH_SHA256, token, sizeof(token), challenge, sizeof(challenge), mac));
+    assert(!steadkey_hmac(STEADKEY_HASH_SHA256, token, sizeof(token), challenge, sizeof(challenge), mac));
     cbor_writer w = {.data = req + 1, .capacity = sizeof(req) - 1};
     cbor_head(&w, 5, 6);
     cbor_int(&w, 1); cbor_text(&w, "google.com");
@@ -557,7 +557,7 @@ static uint8_t cm_call(const ctap_ui *ui, uint8_t sub, const uint8_t *params_cbo
         msg[0] = sub;
         if (params_cbor) memcpy(msg + 1, params_cbor, params_len);
         uint8_t mac[32];
-        assert(!steadkey_hmac(BK_HASH_SHA256, tok, 32, msg, 1 + params_len, mac));
+        assert(!steadkey_hmac(STEADKEY_HASH_SHA256, tok, 32, msg, 1 + params_len, mac));
         cbor_int(&w, 3); cbor_int(&w, protocol);
         cbor_int(&w, 4); cbor_bytes(&w, mac, protocol == 2 ? 32 : 16);
     }
@@ -594,7 +594,7 @@ static uint8_t write_blob(const ctap_ui *ui, const uint8_t token[32],
     transcript[33] = 0;
     for (size_t i = 0; i < 4; ++i) transcript[34 + i] = (uint8_t)(offset >> (8 * i));
     assert(!steadkey_sha256(chunk, length, transcript + 38));
-    assert(!steadkey_hmac(BK_HASH_SHA256, token, 32, transcript, sizeof(transcript), mac));
+    assert(!steadkey_hmac(STEADKEY_HASH_SHA256, token, 32, transcript, sizeof(transcript), mac));
     cbor_writer w = {.data = req + 1, .capacity = sizeof(req) - 1};
     cbor_head(&w, 5, total ? 5 : 4);
     cbor_int(&w, 2); cbor_bytes(&w, chunk, length);
@@ -614,7 +614,7 @@ static uint8_t configure(const ctap_ui *ui, const uint8_t token[32],
     memset(transcript, 0xff, 32);
     transcript[32] = 0x0d; transcript[33] = subcommand;
     if (length) memcpy(transcript + 34, params, length);
-    assert(!steadkey_hmac(BK_HASH_SHA256, token, 32, transcript, 34 + length, mac));
+    assert(!steadkey_hmac(STEADKEY_HASH_SHA256, token, 32, transcript, 34 + length, mac));
     cbor_writer w = {.data = req + 1, .capacity = sizeof(req) - 1};
     cbor_head(&w, 5, length ? 4 : 3);
     cbor_int(&w, 1); cbor_int(&w, subcommand);
@@ -1348,7 +1348,7 @@ static void run_ctap_ppuat_test(void)
 
     /* GetAssertion signed with PPUAT must be rejected! */
     uint8_t challenge[32] = {7}, ga_mac[32];
-    assert(!steadkey_hmac(BK_HASH_SHA256, ppuat, 32, challenge, 32, ga_mac));
+    assert(!steadkey_hmac(STEADKEY_HASH_SHA256, ppuat, 32, challenge, 32, ga_mac));
     req[0] = 0x02;
     cbor_writer gw = {.data = req + 1, .capacity = sizeof(req) - 1};
     cbor_head(&gw, 5, 4);
@@ -1544,10 +1544,10 @@ static void run_ctap_ppuat_test(void)
         memset(salt, 0x5a, sizeof(salt));
         assert(random_bytes(salt_enc, 16) == STEADKEY_OK);
         aes_cbc_op(true, secret + 32, 32, salt_enc, salt, salt_enc + 16, 32);
-        assert(!steadkey_hmac(BK_HASH_SHA256, secret, 32, salt_enc, sizeof(salt_enc), salt_auth));
+        assert(!steadkey_hmac(STEADKEY_HASH_SHA256, secret, 32, salt_enc, sizeof(salt_enc), salt_auth));
 
         uint8_t cdh[32] = {0x22}, mac[32];
-        assert(!steadkey_hmac(BK_HASH_SHA256, tok, 32, cdh, 32, mac));
+        assert(!steadkey_hmac(STEADKEY_HASH_SHA256, tok, 32, cdh, 32, mac));
         uint8_t mc_req[512];
         mc_req[0] = 0x01;
         cbor_writer w = {.data = mc_req + 1, .capacity = sizeof(mc_req) - 1};
@@ -1596,7 +1596,7 @@ static void run_ctap_ppuat_test(void)
         /* GetAssertion on the Ed25519 credential with hmac-secret; verify sig AND matching secret output. */
         assert(pin_v2_get_token(&usb, "123456", 2, "eddsa.example", tok) == 0x00);
         uint8_t ga_cdh[32] = {0x33}, ga_mac[32];
-        assert(!steadkey_hmac(BK_HASH_SHA256, tok, 32, ga_cdh, 32, ga_mac));
+        assert(!steadkey_hmac(STEADKEY_HASH_SHA256, tok, 32, ga_cdh, 32, ga_mac));
         uint8_t ga_req[512];
         ga_req[0] = 0x02;
         w = (cbor_writer){.data = ga_req + 1, .capacity = sizeof(ga_req) - 1};
@@ -1661,10 +1661,10 @@ static void run_ctap_ppuat_test(void)
         memset(salt, 0x3c, sizeof(salt));
         assert(random_bytes(salt_enc, 16) == STEADKEY_OK);
         aes_cbc_op(true, secret + 32, 32, salt_enc, salt, salt_enc + 16, 32);
-        assert(!steadkey_hmac(BK_HASH_SHA256, secret, 32, salt_enc, sizeof(salt_enc), salt_auth));
+        assert(!steadkey_hmac(STEADKEY_HASH_SHA256, secret, 32, salt_enc, sizeof(salt_enc), salt_auth));
 
         uint8_t cdh[32] = {0x44}, mac[32];
-        assert(!steadkey_hmac(BK_HASH_SHA256, tok, 32, cdh, 32, mac));
+        assert(!steadkey_hmac(STEADKEY_HASH_SHA256, tok, 32, cdh, 32, mac));
         uint8_t mc_req[512];
         mc_req[0] = 0x01;
         cbor_writer w = {.data = mc_req + 1, .capacity = sizeof(mc_req) - 1};

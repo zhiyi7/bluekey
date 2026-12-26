@@ -73,7 +73,7 @@ static steadkey_result binding_tag(const uint8_t wire[ROOT_FRAME], uint8_t tag[K
         else rc = platform_root_hmac(wire[SLOT], input, sizeof(input), tag) == STEADKEY_OK ?
             STEADKEY_OK : STEADKEY_ERR_CRYPTO_OPERATION_FAILED;
     } else {
-        rc = steadkey_hmac(BK_HASH_SHA256, wire + SOFTWARE, KEY_SIZE, input, sizeof(input), tag) == STEADKEY_OK ?
+        rc = steadkey_hmac(STEADKEY_HASH_SHA256, wire + SOFTWARE, KEY_SIZE, input, sizeof(input), tag) == STEADKEY_OK ?
             STEADKEY_OK : STEADKEY_ERR_CRYPTO_OPERATION_FAILED;
     }
     mbedtls_platform_zeroize(input, sizeof(input));

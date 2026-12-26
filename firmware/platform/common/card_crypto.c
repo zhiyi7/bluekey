@@ -91,22 +91,22 @@ steadkey_result steadkey_rsa_use(steadkey_rsa_operation op, size_t bytes, const 
     bool ok = false;
     if (transfer(&ctx, bytes, key, NULL)) {
         switch (op) {
-        case BK_RSA_RAW:
+        case STEADKEY_RSA_RAW:
             ok = length == bytes && !mbedtls_rsa_private(&ctx, rng, NULL, input, output);
             break;
-        case BK_RSA_SIGN:
+        case STEADKEY_RSA_SIGN:
             /* OpenPGP supplies DigestInfo or the authentication challenge. */
             ok = length && length <= bytes - 11 &&
                 !mbedtls_rsa_rsassa_pkcs1_v15_sign(&ctx, rng, NULL, MBEDTLS_MD_NONE, length, input, output);
             break;
-        case BK_RSA_SIGN_CERT: {
+        case STEADKEY_RSA_SIGN_CERT: {
             uint8_t hash[32];
             size_t n;
             ok = !psa_hash_compute(PSA_ALG_SHA_256, input, length, hash, sizeof(hash), &n) && n == sizeof(hash) &&
                 !mbedtls_rsa_rsassa_pkcs1_v15_sign(&ctx, rng, NULL, MBEDTLS_MD_SHA256, n, hash, output);
             break;
         }
-        case BK_RSA_DECRYPT:
+        case STEADKEY_RSA_DECRYPT:
             ok = length == bytes && written &&
                 !mbedtls_rsa_rsaes_pkcs1_v15_decrypt(&ctx, rng, NULL, written, input, output, bytes);
             break;

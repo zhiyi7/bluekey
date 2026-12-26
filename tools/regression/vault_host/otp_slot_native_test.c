@@ -44,9 +44,9 @@ void mbedtls_platform_zeroize(void *p, size_t n)
     for (volatile uint8_t *bytes = p; n; --n) *bytes++ = 0;
 }
 
-steadkey_result record_prepare_root_key(bk_scope type, const char *label, vault_item_key *out)
+steadkey_result record_prepare_root_key(steadkey_scope type, const char *label, vault_item_key *out)
 {
-    assert(type == BK_SCOPE_USB_OTP && !label);
+    assert(type == STEADKEY_SCOPE_USB_OTP && !label);
     memset(out->bytes, 0x15, sizeof(out->bytes));
     return STEADKEY_OK;
 }
@@ -156,7 +156,7 @@ uint16_t usb_device_write_config(const uint8_t *data, size_t length)
 steadkey_result steadkey_hmac(steadkey_hash hash, const uint8_t *key, size_t key_length,
     const uint8_t *input, size_t length, uint8_t *output)
 {
-    assert(hash == BK_HASH_SHA1 && key[0] == 0x42 && key[16] == 0x91 && key_length == 20);
+    assert(hash == STEADKEY_HASH_SHA1 && key[0] == 0x42 && key[16] == 0x91 && key_length == 20);
     assert(length == 2 && input[0] == 0x37 && input[1] == 0x85);
     ++hmac_calls;
     memset(output, 0x53, 20);

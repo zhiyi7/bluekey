@@ -19,7 +19,7 @@ steadkey_result oath_id_delete(void)
 static steadkey_result oath_state_read(const char *path, void *data, size_t size, steadkey_result missing)
 {
     vault_item_key key = {0};
-    steadkey_result rc = record_prepare_root_key(BK_SCOPE_OATH, path + sizeof(STEADKEY_RECORD_NS_STATE), &key);
+    steadkey_result rc = record_prepare_root_key(STEADKEY_SCOPE_OATH, path + sizeof(STEADKEY_RECORD_NS_STATE), &key);
     if (rc == STEADKEY_OK) rc = record_read_exact(path, &key, data, size, missing);
     mbedtls_platform_zeroize(&key, sizeof(key));
     return rc;
@@ -28,7 +28,7 @@ static steadkey_result oath_state_read(const char *path, void *data, size_t size
 static steadkey_result oath_state_write(const char *path, const void *data, size_t size)
 {
     vault_item_key key = {0};
-    steadkey_result rc = record_prepare_root_key(BK_SCOPE_OATH, path + sizeof(STEADKEY_RECORD_NS_STATE), &key);
+    steadkey_result rc = record_prepare_root_key(STEADKEY_SCOPE_OATH, path + sizeof(STEADKEY_RECORD_NS_STATE), &key);
     if (rc == STEADKEY_OK) rc = vault_write_item(path, &key, data, size);
     mbedtls_platform_zeroize(&key, sizeof(key));
     return rc;

@@ -36,9 +36,9 @@ steadkey_result steadkey_crypto_init(void) { return psa_result(psa_crypto_init()
 size_t steadkey_hash_size(steadkey_hash hash)
 {
     switch (hash) {
-        case BK_HASH_SHA1: return 20;
-        case BK_HASH_SHA256: return 32;
-        case BK_HASH_SHA512: return 64;
+        case STEADKEY_HASH_SHA1: return 20;
+        case STEADKEY_HASH_SHA256: return 32;
+        case STEADKEY_HASH_SHA512: return 64;
         default: return 0;
     }
 }
@@ -63,11 +63,11 @@ steadkey_result steadkey_hmac(steadkey_hash hash, const uint8_t *key, size_t key
     const uint8_t *input, size_t length, uint8_t *output)
 {
     switch (hash) {
-        case BK_HASH_SHA1:
+        case STEADKEY_HASH_SHA1:
             return psa_result(steadkey_psa_hmac(PSA_ALG_SHA_1, 20, key, key_length, input, length, output));
-        case BK_HASH_SHA256:
+        case STEADKEY_HASH_SHA256:
             return psa_result(steadkey_backend_hmac_sha256(key, key_length, input, length, output));
-        case BK_HASH_SHA512:
+        case STEADKEY_HASH_SHA512:
             return psa_result(steadkey_psa_hmac(PSA_ALG_SHA_512, 64, key, key_length, input, length, output));
         default: return STEADKEY_ERR_INVALID_ARGUMENT;
     }
@@ -221,14 +221,14 @@ static psa_status_t p256_attributes(steadkey_p256_usage usage, psa_key_attribute
     psa_algorithm_t alg = PSA_ALG_ECDSA(PSA_ALG_SHA_256);
     psa_key_usage_t flags;
     switch (usage) {
-        case BK_P256_DERIVE: alg = PSA_ALG_ECDH; flags = PSA_KEY_USAGE_DERIVE; break;
-        case BK_P256_SIGN_MESSAGE: flags = PSA_KEY_USAGE_SIGN_MESSAGE; break;
-        case BK_P256_SIGN_HASH: flags = PSA_KEY_USAGE_SIGN_HASH; break;
-        case BK_P256_VERIFY_MESSAGE: flags = PSA_KEY_USAGE_VERIFY_MESSAGE; break;
-        case BK_P256_EXPORT: alg = 0; flags = PSA_KEY_USAGE_EXPORT; break;
+        case STEADKEY_P256_DERIVE: alg = PSA_ALG_ECDH; flags = PSA_KEY_USAGE_DERIVE; break;
+        case STEADKEY_P256_SIGN_MESSAGE: flags = PSA_KEY_USAGE_SIGN_MESSAGE; break;
+        case STEADKEY_P256_SIGN_HASH: flags = PSA_KEY_USAGE_SIGN_HASH; break;
+        case STEADKEY_P256_VERIFY_MESSAGE: flags = PSA_KEY_USAGE_VERIFY_MESSAGE; break;
+        case STEADKEY_P256_EXPORT: alg = 0; flags = PSA_KEY_USAGE_EXPORT; break;
         default: return PSA_ERROR_INVALID_ARGUMENT;
     }
-    psa_set_key_type(attr, usage == BK_P256_VERIFY_MESSAGE
+    psa_set_key_type(attr, usage == STEADKEY_P256_VERIFY_MESSAGE
         ? PSA_KEY_TYPE_ECC_PUBLIC_KEY(PSA_ECC_FAMILY_SECP_R1)
         : PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1));
     psa_set_key_bits(attr, 256);
@@ -239,7 +239,7 @@ static psa_status_t p256_attributes(steadkey_p256_usage usage, psa_key_attribute
 
 steadkey_result steadkey_p256_key_generate(steadkey_p256_key *key, steadkey_p256_usage usage)
 {
-    if (!key || steadkey_p256_key_ready(key) || usage == BK_P256_VERIFY_MESSAGE)
+    if (!key || steadkey_p256_key_ready(key) || usage == STEADKEY_P256_VERIFY_MESSAGE)
         return STEADKEY_ERR_INVALID_ARGUMENT;
     psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
     mbedtls_svc_key_id_t id = MBEDTLS_SVC_KEY_ID_INIT;
@@ -325,7 +325,7 @@ steadkey_result steadkey_p256_generate(uint8_t scalar[32], uint8_t public_key[65
     steadkey_result rc = STEADKEY_ERR_INVALID_ARGUMENT;
     steadkey_p256_key key = {0};
     if (scalar && public_key) {
-        rc = steadkey_p256_key_generate(&key, BK_P256_EXPORT);
+        rc = steadkey_p256_key_generate(&key, STEADKEY_P256_EXPORT);
         if (!rc) rc = steadkey_p256_key_scalar(&key, scalar);
         if (!rc) rc = steadkey_p256_key_public(&key, public_key);
         if (!rc && public_key[0] != 0x04) rc = STEADKEY_ERR_CRYPTO_CORRUPTION_DETECTED;

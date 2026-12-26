@@ -106,7 +106,7 @@ steadkey_result platform_root_hmac(uint8_t block, const void *input, size_t leng
     if ((!input && length) || !output) return STEADKEY_ERR_INVALID_ARGUMENT;
     uint8_t key[32];
     if (!read_root_key(block, key)) return STEADKEY_ERR_ROOT_BINDING_HARDWARE_SLOT_UNAVAILABLE;
-    steadkey_result status = steadkey_hmac(BK_HASH_SHA256, key, sizeof(key), input, length, output);
+    steadkey_result status = steadkey_hmac(STEADKEY_HASH_SHA256, key, sizeof(key), input, length, output);
     mbedtls_platform_zeroize(key, sizeof(key));
     return status == STEADKEY_OK ? STEADKEY_OK : STEADKEY_ERR_IO_FAILURE;
 }
@@ -177,7 +177,7 @@ int main(void)
     const uint8_t msg[] = "SteadKey RP2350 OTP root verification";
     uint8_t got[32], expected[32];
     assert(platform_root_hmac(0, msg, sizeof(msg) - 1, got) == STEADKEY_OK);
-    assert(steadkey_hmac(BK_HASH_SHA256, root, sizeof(root), msg, sizeof(msg) - 1, expected) == PSA_SUCCESS);
+    assert(steadkey_hmac(STEADKEY_HASH_SHA256, root, sizeof(root), msg, sizeof(msg) - 1, expected) == PSA_SUCCESS);
     assert(memcmp(got, expected, 32) == 0);
 
     /* 6. Setting CRIT1 enables secure boot & full read-protection lock status */

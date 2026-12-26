@@ -8,15 +8,15 @@
 enum {
     SOURCE_AT = 5, SLOT_AT = 6, DEVICE_AT = 7, DEVICE_BYTES = 6,
     GENERATIONS_AT = DEVICE_AT + DEVICE_BYTES, GENERATION_BYTES = 16,
-    SOFTWARE_AT = GENERATIONS_AT + (BK_SCOPE_COUNT - 1) * GENERATION_BYTES,
+    SOFTWARE_AT = GENERATIONS_AT + (STEADKEY_SCOPE_COUNT - 1) * GENERATION_BYTES,
     BINDING_BYTES = SOFTWARE_AT + KEY_SIZE,
 };
 static uint8_t binding[BINDING_BYTES];
 static bool ready;
 /* Board entry points serialize application operations. Cache only keying
  * material that is independent of the user PIN and current session. */
-static uint8_t scope_keys[BK_SCOPE_COUNT - 1][KEY_SIZE];
-static bool scope_cached[BK_SCOPE_COUNT - 1];
+static uint8_t scope_keys[STEADKEY_SCOPE_COUNT - 1][KEY_SIZE];
+static bool scope_cached[STEADKEY_SCOPE_COUNT - 1];
 
 void root_service_close(void)
 {
@@ -26,7 +26,7 @@ void root_service_close(void)
     memset(scope_cached, 0, sizeof(scope_cached));
 }
 
-static uint8_t *generation(uint8_t bytes[BINDING_BYTES], bk_scope scope)
+static uint8_t *generation(uint8_t bytes[BINDING_BYTES], steadkey_scope scope)
 {
     return bytes + GENERATIONS_AT + (scope - 1) * GENERATION_BYTES;
 }
@@ -39,7 +39,7 @@ static steadkey_result root_mac(const uint8_t record[BINDING_BYTES], const void 
             ? STEADKEY_OK : STEADKEY_ERR_CRYPTO_HARDWARE_FAILURE;
     if (record[SOURCE_AT] != ROOT_SOFTWARE || record[SLOT_AT] != ROOT_NO_BLOCK)
         return STEADKEY_ERR_CRYPTO_DATA_INVALID;
-    return steadkey_hmac(BK_HASH_SHA256, record + SOFTWARE_AT, KEY_SIZE, data, length, out);
+    return steadkey_hmac(STEADKEY_HASH_SHA256, record + SOFTWARE_AT, KEY_SIZE, data, length, out);
 }
 
 static void activate(const vault_root_binding *root)
@@ -143,17 +143,17 @@ bool root_service_info(uint8_t *source, uint8_t *slot)
 
 /* PIN prekey already carries its fixed label and device ID, assembled by
  * vault_derive. Do not change those bytes or the PBKDF2 input here. */
-static const char *const mac_labels[BK_MAC_COUNT] = {
-    [BK_MAC_FIDO_PREFLIGHT] = "SteadKey vault preflight v2",
-    [BK_MAC_FIDO_UV_PREFLIGHT] = "SteadKey vault preflight v3",
-    [BK_MAC_ENTROPY_FALLBACK] = "SteadKey recovery RNG output v2",
+static const char *const mac_labels[STEADKEY_MAC_COUNT] = {
+    [STEADKEY_MAC_FIDO_PREFLIGHT] = "SteadKey vault preflight v2",
+    [STEADKEY_MAC_FIDO_UV_PREFLIGHT] = "SteadKey vault preflight v3",
+    [STEADKEY_MAC_ENTROPY_FALLBACK] = "SteadKey recovery RNG output v2",
 };
 
-static steadkey_result root_service_mac_from(const uint8_t record[BINDING_BYTES], bk_mac_purpose purpose,
+static steadkey_result root_service_mac_from(const uint8_t record[BINDING_BYTES], steadkey_mac_purpose purpose,
                                                    const void *data, size_t length, uint8_t out[KEY_SIZE])
 {
-    if ((unsigned)purpose >= BK_MAC_COUNT || !data || !out) return STEADKEY_ERR_INVALID_ARGUMENT;
-    if (purpose == BK_MAC_PIN_PREKEY) {
+    if ((unsigned)purpose >= STEADKEY_MAC_COUNT || !data || !out) return STEADKEY_ERR_INVALID_ARGUMENT;
+    if (purpose == STEADKEY_MAC_PIN_PREKEY) {
         static const char prefix[] = STEADKEY_PIN_PREKEY_LABEL;
         const size_t prefix_length = sizeof(prefix) - 1;
         if (length != prefix_length + PIN_MATERIAL_SIZE + 1 + DEVICE_BYTES ||
@@ -175,21 +175,21 @@ static steadkey_result root_service_mac_from(const uint8_t record[BINDING_BYTES]
     return status;
 }
 
-steadkey_result root_service_mac(bk_mac_purpose purpose, const void *data, size_t length, uint8_t out[KEY_SIZE])
+steadkey_result root_service_mac(steadkey_mac_purpose purpose, const void *data, size_t length, uint8_t out[KEY_SIZE])
 {
     return ready ? root_service_mac_from(binding, purpose, data, length, out) : STEADKEY_ERR_CRYPTO_PROVIDER_STATE_INVALID;
 }
 
 steadkey_result root_service_entropy_mac(const void *data, size_t length, uint8_t out[KEY_SIZE])
 {
-    if (ready) return root_service_mac(BK_MAC_ENTROPY_FALLBACK, data, length, out);
+    if (ready) return root_service_mac(STEADKEY_MAC_ENTROPY_FALLBACK, data, length, out);
 
     vault_root_binding root;
     steadkey_result opened = root_binding_find_unique(&root);
     if (opened == STEADKEY_OK) {
         activate(&root);
         mbedtls_platform_zeroize(&root, sizeof(root));
-        steadkey_result rc = root_service_mac(BK_MAC_ENTROPY_FALLBACK, data, length, out);
+        steadkey_result rc = root_service_mac(STEADKEY_MAC_ENTROPY_FALLBACK, data, length, out);
         root_service_close();
         return rc;
     }
@@ -204,12 +204,12 @@ steadkey_result root_service_entropy_mac(const void *data, size_t length, uint8_
         return STEADKEY_ERR_CRYPTO_PROVIDER_STATE_INVALID;
     if (!count) return STEADKEY_ERR_RANDOM_GENERATION_FAILED;
     uint8_t record[BINDING_BYTES] = {[SOURCE_AT] = ROOT_HARDWARE, [SLOT_AT] = candidates[0].slot};
-    return root_service_mac_from(record, BK_MAC_ENTROPY_FALLBACK, data, length, out);
+    return root_service_mac_from(record, STEADKEY_MAC_ENTROPY_FALLBACK, data, length, out);
 }
 
-static steadkey_result derive_scope_key(bk_scope scope, uint8_t out[KEY_SIZE])
+static steadkey_result derive_scope_key(steadkey_scope scope, uint8_t out[KEY_SIZE])
 {
-    if (!ready || scope < BK_SCOPE_VAULT || scope >= BK_SCOPE_COUNT) return STEADKEY_ERR_CRYPTO_PROVIDER_STATE_INVALID;
+    if (!ready || scope < STEADKEY_SCOPE_VAULT || scope >= STEADKEY_SCOPE_COUNT) return STEADKEY_ERR_CRYPTO_PROVIDER_STATE_INVALID;
     unsigned index = scope - 1;
     if (scope_cached[index]) {
         memcpy(out, scope_keys[index], KEY_SIZE);
@@ -230,17 +230,17 @@ static steadkey_result derive_scope_key(bk_scope scope, uint8_t out[KEY_SIZE])
     return rc;
 }
 
-static steadkey_result scope_expand(bk_scope scope, const uint8_t *label, size_t length, uint8_t out[KEY_SIZE])
+static steadkey_result scope_expand(steadkey_scope scope, const uint8_t *label, size_t length, uint8_t out[KEY_SIZE])
 {
     uint8_t scope_key[KEY_SIZE];
     steadkey_result rc = derive_scope_key(scope, scope_key);
     if (rc == STEADKEY_OK)
-        rc = steadkey_hmac(BK_HASH_SHA256, scope_key, sizeof(scope_key), label, length, out);
+        rc = steadkey_hmac(STEADKEY_HASH_SHA256, scope_key, sizeof(scope_key), label, length, out);
     mbedtls_platform_zeroize(scope_key, sizeof(scope_key));
     return rc;
 }
 
-steadkey_result root_service_named_record_key(bk_scope scope, const char *name, uint8_t out[KEY_SIZE])
+steadkey_result root_service_named_record_key(steadkey_scope scope, const char *name, uint8_t out[KEY_SIZE])
 {
     static const uint8_t record_label[] = "SteadKey named record v2";
     uint8_t enc_key[KEY_SIZE], record[sizeof(record_label) - 1 + 15];
@@ -251,12 +251,12 @@ steadkey_result root_service_named_record_key(bk_scope scope, const char *name, 
     memcpy(record + sizeof(record_label) - 1, name, name_len);
     steadkey_result rc = root_service_scope_enc_key(scope, enc_key);
     if (rc == STEADKEY_OK)
-        rc = steadkey_hmac(BK_HASH_SHA256, enc_key, sizeof(enc_key), record, sizeof(record_label) - 1 + name_len, out);
+        rc = steadkey_hmac(STEADKEY_HASH_SHA256, enc_key, sizeof(enc_key), record, sizeof(record_label) - 1 + name_len, out);
     mbedtls_platform_zeroize(enc_key, sizeof(enc_key));
     return rc;
 }
 
-steadkey_result root_service_scope_enc_key(bk_scope scope, uint8_t out[KEY_SIZE])
+steadkey_result root_service_scope_enc_key(steadkey_scope scope, uint8_t out[KEY_SIZE])
 {
     static const uint8_t label[] = "SteadKey enc v2";
     return scope_expand(scope, label, sizeof(label) - 1, out);
@@ -266,13 +266,13 @@ bool root_service_bond_keys(uint8_t encryption[KEY_SIZE], uint8_t tweak[KEY_SIZE
 {
     static const uint8_t enc_label[] = "SteadKey bond encryption v2";
     static const uint8_t tweak_label[] = "SteadKey bond tweak v2";
-    return scope_expand(BK_SCOPE_BOND, enc_label, sizeof(enc_label) - 1, encryption) == STEADKEY_OK &&
-           scope_expand(BK_SCOPE_BOND, tweak_label, sizeof(tweak_label) - 1, tweak) == STEADKEY_OK;
+    return scope_expand(STEADKEY_SCOPE_BOND, enc_label, sizeof(enc_label) - 1, encryption) == STEADKEY_OK &&
+           scope_expand(STEADKEY_SCOPE_BOND, tweak_label, sizeof(tweak_label) - 1, tweak) == STEADKEY_OK;
 }
 
-bool root_service_scope_generation(bk_scope scope, uint8_t out[16])
+bool root_service_scope_generation(steadkey_scope scope, uint8_t out[16])
 {
-    if (!ready || !out || scope < BK_SCOPE_VAULT || scope >= BK_SCOPE_COUNT) return false;
+    if (!ready || !out || scope < STEADKEY_SCOPE_VAULT || scope >= STEADKEY_SCOPE_COUNT) return false;
     memcpy(out, generation(binding, scope), GENERATION_BYTES);
     return true;
 }

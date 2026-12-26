@@ -17,7 +17,7 @@ int mbedtls_ct_memcmp(const void *a, const void *b, size_t len) { return memcmp(
 steadkey_result random_bytes(void *ptr, size_t len) { memset(ptr, 0x76, len); return STEADKEY_OK; }
 size_t steadkey_hash_size(steadkey_hash hash)
 {
-    return hash == BK_HASH_SHA1 ? 20 : hash == BK_HASH_SHA256 ? 32 : 64;
+    return hash == STEADKEY_HASH_SHA1 ? 20 : hash == STEADKEY_HASH_SHA256 ? 32 : 64;
 }
 steadkey_result steadkey_hmac(steadkey_hash hash, const uint8_t *key, size_t key_length,
     const uint8_t *data, size_t length, uint8_t *out)
