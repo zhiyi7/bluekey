@@ -2,7 +2,7 @@
 
 ## Web 管理页部署
 
-服务端只托管 `web/` 下的静态前端（推荐部署到 Cloudflare Pages 或任意支持 HTTPS 与正确 `.mjs` MIME 类型的静态托管平台）。首次更换 HTTPS 域名时，Chrome／Edge 需重新授权设备，原 `http://127.0.0.1:8766/` 的浏览器授权不会迁移。
+服务端只托管 `web/` 下的静态前端（推荐部署到 Cloudflare Pages 或任意支持 HTTPS 与正确 `.mjs` MIME 类型的静态托管平台）。首次更换 HTTPS 域名时，Chrome／Edge 需重新授权设备，旧域名和本地预览地址 `http://127.0.0.1:8766/` 的浏览器授权不会迁移。
 
 发布时只包含 `web/` 的运行时文件，不发布测试文件（`*.test.*`）、依赖目录、固件或密钥：
 
@@ -10,11 +10,11 @@
 
 发布后确认首页和修改过的资源均返回 HTTP 200；至少检查 `byte-format.mjs` 返回 JavaScript MIME（`application/javascript`），否则浏览器会拒绝执行模块。页面显示旧版本时先强制刷新，不必清除设备授权。
 
-内置的 `web/flash` 刷机页已移除。线上管理页与刷机工具共用同一个 Cloudflare Worker 入口（`https://bluekey-flasher.zhiyi-25c.workers.dev`）：
+内置的 `web/flash` 刷机页已移除。线上管理页与刷机工具共用同一个 Cloudflare Worker 入口（`https://steadkey-flasher.zhiyi-25c.workers.dev`）：
 
 - 入口页：`/`（含「进入管理」与「Web Flasher」两个入口按钮）
-- 网页管理页（蓝牙 / USB）：`/manage/`（[SteadKey Web Manager](https://bluekey-flasher.zhiyi-25c.workers.dev/manage/)），由 `steadkey-web-flasher` 的 GitHub Actions 在 `web/**` 更新并推送到 `main` 时通过 `repository_dispatch` 自动拉取并部署，不在刷机仓库提交重复副本
-- 在线刷机页：`/flash/`（[SteadKey Web Flasher](https://bluekey-flasher.zhiyi-25c.workers.dev/flash/)）
+- 网页管理页（蓝牙 / USB）：`/manage/`（[SteadKey Web Manager](https://steadkey-flasher.zhiyi-25c.workers.dev/manage/)），由 `steadkey-web-flasher` 的 GitHub Actions 在 `web/**` 更新并推送到 `main` 时通过 `repository_dispatch` 自动拉取并部署，不在刷机仓库提交重复副本
+- 在线刷机页：`/flash/`（[SteadKey Web Flasher](https://steadkey-flasher.zhiyi-25c.workers.dev/flash/)）
 
 管理页支持中英双语，默认按浏览器语言显示，可通过右上角按钮切换并记忆在 `localStorage["steadkey.lang"]`（与入口页及刷机页共用）。
 

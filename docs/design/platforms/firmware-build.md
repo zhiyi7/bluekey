@@ -241,10 +241,10 @@ RP2350 使用 Pico SDK 2.2.0、TF-PSA-Crypto 1.0.0、LittleFS 2.11.3，与 ESP-I
 
 ## 网页刷机工具
 
-SteadKey 管理页已移除内置的 `web/flash` 刷机模块；在线管理页与刷机工具共用同一个 Cloudflare Worker 入口（`https://bluekey-flasher.zhiyi-25c.workers.dev`）：
+SteadKey 管理页已移除内置的 `web/flash` 刷机模块；在线管理页与刷机工具共用同一个 Cloudflare Worker 入口（`https://steadkey-flasher.zhiyi-25c.workers.dev`）：
 
-- [SteadKey Web Manager (`/manage/`)](https://bluekey-flasher.zhiyi-25c.workers.dev/manage/)
-- [SteadKey Web Flasher (`/flash/`)](https://bluekey-flasher.zhiyi-25c.workers.dev/flash/)（支持桌面 Chrome／Edge）
+- [SteadKey Web Manager (`/manage/`)](https://steadkey-flasher.zhiyi-25c.workers.dev/manage/)
+- [SteadKey Web Flasher (`/flash/`)](https://steadkey-flasher.zhiyi-25c.workers.dev/flash/)（支持桌面 Chrome／Edge）
 
 ## ESP32 设备根与永久保护
 
